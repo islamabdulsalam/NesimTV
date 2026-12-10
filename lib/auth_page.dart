@@ -120,7 +120,7 @@ class _AuthPageState extends State<AuthPage> {
           SnackBar(
             content: Text(
               AuthService.isAdmin
-                  ? 'مرحباً بك في إدارة ShamFlix'
+                  ? 'مرحباً بك في إدارة ShamTV'
                   : 'تم تسجيل الدخول بنجاح',
             ),
           ),
@@ -229,7 +229,7 @@ class _AuthPageState extends State<AuthPage> {
           backgroundColor: bg,
           foregroundColor: gold,
           elevation: 0,
-          title: const Text('حساب ShamFlix'),
+          title: const Text('حساب ShamTV'),
         ),
         body: Center(
           child: SingleChildScrollView(
@@ -246,7 +246,7 @@ class _AuthPageState extends State<AuthPage> {
                   ),
                   const SizedBox(height: 15),
                   Text(
-                    'SHAM FLIX',
+                    'SHAM TV',
                     style: TextStyle(
                       color: gold,
                       fontSize: 30,
