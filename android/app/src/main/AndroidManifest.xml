@@ -1,4 +1,3 @@
-
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
@@ -14,7 +13,7 @@
 
     <application
         android:allowBackup="false"
-        android:label="SHAM FLIX"
+        android:label="SHAM TV"
         android:icon="@drawable/ic_launcher"
         android:theme="@style/NormalTheme">
 
@@ -60,6 +59,3 @@
 
     </application>
 </manifest>
-
-<!-- آخر تعديل: تحديث اسم التطبيق الظاهر على Android إلى SHAM FLIX | التاريخ: 2026-11-21 | الوقت: 20:07:00 بتوقيت تركيا -->
-<!-- ShamFlix - آخر تعديل: تعطيل النسخ الاحتياطي التلقائي لحماية بيانات الجلسات المحلية | التاريخ والوقت: 22/11/2026، 00:55 بتوقيت تركيا -->
