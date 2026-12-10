@@ -3,11 +3,15 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 
 class SupabaseService {
-  static const String projectUrl =
-      'https://qjagbdxuytnuzwcfbcse.supabase.co';
+  static const String projectUrl = String.fromEnvironment('SUPABASE_URL');
 
-  static const String publishableKey =
-      'sb_publishable_jxbDM61BDq3koMOoij_fdw_4xfFiUL7';
+  static const String publishableKey = String.fromEnvironment('SUPABASE_PUBLISHABLE_KEY');
+
+  static void _requireBackend() {
+    if (projectUrl.isEmpty || publishableKey.isEmpty) {
+      throw StateError('SHAM TV backend is not connected. Configure SUPABASE_URL and SUPABASE_PUBLISHABLE_KEY.');
+    }
+  }
 
   static Future<List<Map<String, dynamic>>> _getData(
     String table, {
@@ -52,6 +56,7 @@ class SupabaseService {
     String table,
     Map<String, String> filters,
   ) async {
+    _requireBackend();
     final uri = Uri.parse('$projectUrl/rest/v1/$table').replace(
       queryParameters: {
         'select': '*',
