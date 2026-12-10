@@ -23,8 +23,8 @@ import 'app_theme.dart';
 import 'admin_auth_service.dart';
 import 'auth_page.dart';
 import 'admin_page.dart';
-import 'shamflix_cloud_service.dart';
-import 'shamflix_presence_service.dart';
+import 'shamtv_cloud_service.dart';
+import 'shamtv_presence_service.dart';
 import 'stream_source_detector.dart';
 import 'tv_channel_overlay.dart';
 
@@ -37,7 +37,7 @@ final ValueNotifier<Locale> appLocaleNotifier = ValueNotifier<Locale>(const Loca
 
 Future<void> applyAppOrientationPolicy([bool? forceLandscape]) async {
   final prefs = await SharedPreferences.getInstance();
-  final landscapeOnly = forceLandscape ?? (prefs.getBool('shamflix_force_landscape') ?? false);
+  final landscapeOnly = forceLandscape ?? (prefs.getBool('shamtv_force_landscape') ?? false);
   await SystemChrome.setPreferredOrientations(
     landscapeOnly
         ? const [DeviceOrientation.landscapeLeft, DeviceOrientation.landscapeRight]
@@ -59,44 +59,44 @@ Future<void> main() async {
   try {
     MediaKit.ensureInitialized();
   } catch (error) {
-    debugPrint('ShamFlix MediaKit startup warning: $error');
+    debugPrint('ShamTV MediaKit startup warning: $error');
   }
 
   try {
     await AuthService.initialize().timeout(const Duration(seconds: 5));
   } catch (error) {
-    debugPrint('ShamFlix auth startup warning: $error');
+    debugPrint('ShamTV auth startup warning: $error');
   }
 
   try {
-    await ShamFlixLocalStore.initialize().timeout(const Duration(seconds: 4));
+    await ShamTVLocalStore.initialize().timeout(const Duration(seconds: 4));
   } catch (error) {
-    debugPrint('ShamFlix local store startup warning: $error');
+    debugPrint('ShamTV local store startup warning: $error');
   }
 
   try {
     final startupPrefs = await SharedPreferences.getInstance()
         .timeout(const Duration(seconds: 3));
-    final savedLanguage = startupPrefs.getString('shamflix_language') ?? 'ar';
+    final savedLanguage = startupPrefs.getString('shamtv_language') ?? 'ar';
     appLocaleNotifier.value = Locale(savedLanguage);
     await applyAppOrientationPolicy(
-      startupPrefs.getBool('shamflix_force_landscape') ?? false,
+      startupPrefs.getBool('shamtv_force_landscape') ?? false,
     ).timeout(const Duration(seconds: 2));
   } catch (error) {
-    debugPrint('ShamFlix preferences startup warning: $error');
+    debugPrint('ShamTV preferences startup warning: $error');
   }
 
   // اعرض الواجهة أولاً؛ تحميل الألوان والمزامنة السحابية أعمال خلفية.
-  runApp(const ShamFlixApp());
+  runApp(const ShamTVApp());
 
   if (AuthService.isInitialized) {
     unawaited(AppTheme.load().timeout(
       const Duration(seconds: 8),
-      onTimeout: () => debugPrint('ShamFlix theme load timed out'),
+      onTimeout: () => debugPrint('ShamTV theme load timed out'),
     ).catchError((Object error) {
-      debugPrint('ShamFlix theme load warning: $error');
+      debugPrint('ShamTV theme load warning: $error');
     }));
-    unawaited(syncShamFlixCloudData());
+    unawaited(syncShamTVCloudData());
   }
 }
 
@@ -125,9 +125,9 @@ String appText(String arabic, String english, String turkish) {
 
 final ValueNotifier<int> localProfileRefreshNotifier = ValueNotifier<int>(0);
 
-class ShamFlixLocalStore {
-  static const String _profilesKey = 'shamflix_local_profiles';
-  static const String _activeProfileKey = 'shamflix_active_profile';
+class ShamTVLocalStore {
+  static const String _profilesKey = 'shamtv_local_profiles';
+  static const String _activeProfileKey = 'shamtv_active_profile';
   static String activeProfileId = 'main';
   static final Map<String, int> _lastCloudProgressSync = <String, int>{};
 
@@ -165,8 +165,8 @@ class ShamFlixLocalStore {
     await prefs.setString(_activeProfileKey, 'main');
     for (final id in ids.where((id) => id != 'main')) {
       for (final key in prefs.getKeys().toList()) {
-        if (key.startsWith('shamflix_profile_${id}_') ||
-            key.startsWith('shamflix_player_${id}_')) {
+        if (key.startsWith('shamtv_profile_${id}_') ||
+            key.startsWith('shamtv_player_${id}_')) {
           await prefs.remove(key);
         }
       }
@@ -195,8 +195,8 @@ class ShamFlixLocalStore {
     return merged.take(50).toList();
   }
 
-  static String _key(String suffix) => 'shamflix_profile_${activeProfileId}_$suffix';
-  static String _keyForProfile(String profileId, String suffix) => 'shamflix_profile_${profileId}_$suffix';
+  static String _key(String suffix) => 'shamtv_profile_${activeProfileId}_$suffix';
+  static String _keyForProfile(String profileId, String suffix) => 'shamtv_profile_${profileId}_$suffix';
 
   static Future<List<Map<String, dynamic>>> getListForProfile(String profileId, String collection) async {
     final prefs = await SharedPreferences.getInstance();
@@ -218,7 +218,7 @@ class ShamFlixLocalStore {
 
   static String playerPrefix(String progressKey, String title) {
     final base = progressKey.isEmpty ? title.hashCode : progressKey;
-    return activeProfileId == 'main' ? 'shamflix_player_$base' : 'shamflix_player_${activeProfileId}_$base';
+    return activeProfileId == 'main' ? 'shamtv_player_$base' : 'shamtv_player_${activeProfileId}_$base';
   }
 
   static Future<List<Map<String, dynamic>>> getProfiles() async {
@@ -265,10 +265,10 @@ class ShamFlixLocalStore {
     }
     await _writeList('favorites', items);
     if (exists) {
-      unawaited(ShamFlixCloudService.removeRecord(profileId: activeProfileId, collection: 'favorites', contentType: type, contentId: id).catchError((_) {}));
+      unawaited(ShamTVCloudService.removeRecord(profileId: activeProfileId, collection: 'favorites', contentType: type, contentId: id).catchError((_) {}));
     } else {
       record['updatedAt'] = DateTime.now().millisecondsSinceEpoch;
-      unawaited(ShamFlixCloudService.saveRecord(profileId: activeProfileId, collection: 'favorites', record: record).catchError((_) {}));
+      unawaited(ShamTVCloudService.saveRecord(profileId: activeProfileId, collection: 'favorites', record: record).catchError((_) {}));
     }
     return !exists;
   }
@@ -277,7 +277,7 @@ class ShamFlixLocalStore {
     final items = await getFavorites();
     items.removeWhere((item) => item['contentType']?.toString() == type && item['contentId']?.toString() == id);
     await _writeList('favorites', items);
-    unawaited(ShamFlixCloudService.removeRecord(profileId: activeProfileId, collection: 'favorites', contentType: type, contentId: id).catchError((_) {}));
+    unawaited(ShamTVCloudService.removeRecord(profileId: activeProfileId, collection: 'favorites', contentType: type, contentId: id).catchError((_) {}));
   }
 
   static Future<List<Map<String, dynamic>>> getHistory() => _readList('history');
@@ -292,7 +292,7 @@ class ShamFlixLocalStore {
     items.insert(0, record);
     if (items.length > 50) items.removeRange(50, items.length);
     await _writeList('history', items);
-    unawaited(ShamFlixCloudService.saveRecord(profileId: activeProfileId, collection: 'history', record: record).catchError((_) {}));
+    unawaited(ShamTVCloudService.saveRecord(profileId: activeProfileId, collection: 'history', record: record).catchError((_) {}));
   }
 
   static Future<void> updateProgress(String progressKey, int position) async {
@@ -306,7 +306,7 @@ class ShamFlixLocalStore {
     final lastCloudSync = _lastCloudProgressSync[progressKey] ?? 0;
     if (now - lastCloudSync >= 30000) {
       _lastCloudProgressSync[progressKey] = now;
-      unawaited(ShamFlixCloudService.saveRecord(profileId: activeProfileId, collection: 'history', record: items[index]).catchError((_) {}));
+      unawaited(ShamTVCloudService.saveRecord(profileId: activeProfileId, collection: 'history', record: items[index]).catchError((_) {}));
     }
   }
 
@@ -314,29 +314,29 @@ class ShamFlixLocalStore {
     final items = await getHistory();
     items.removeWhere((item) => item['contentType']?.toString() == type && item['contentId']?.toString() == id);
     await _writeList('history', items);
-    unawaited(ShamFlixCloudService.removeRecord(profileId: activeProfileId, collection: 'history', contentType: type, contentId: id).catchError((_) {}));
+    unawaited(ShamTVCloudService.removeRecord(profileId: activeProfileId, collection: 'history', contentType: type, contentId: id).catchError((_) {}));
   }
   static Future<void> clearHistory() async {
     await _writeList('history', []);
-    unawaited(ShamFlixCloudService.clearCollection(profileId: activeProfileId, collection: 'history').catchError((_) {}));
+    unawaited(ShamTVCloudService.clearCollection(profileId: activeProfileId, collection: 'history').catchError((_) {}));
   }
 }
 
-Future<void> syncShamFlixCloudData() async {
-  if (!ShamFlixCloudService.isAvailable) return;
+Future<void> syncShamTVCloudData() async {
+  if (!ShamTVCloudService.isAvailable) return;
   try {
     final prefs = await SharedPreferences.getInstance();
     final userId = AuthService.client.auth.currentUser?.id;
     if (userId == null) return;
-    final previousOwner = prefs.getString('shamflix_cloud_owner_id');
-    var profiles = await ShamFlixLocalStore.getProfiles();
+    final previousOwner = prefs.getString('shamtv_cloud_owner_id');
+    var profiles = await ShamTVLocalStore.getProfiles();
     if (previousOwner != null && previousOwner != userId) {
       profiles = [{'id': 'main', 'name': 'ملفي الرئيسي'}];
-      await ShamFlixLocalStore.setProfiles(profiles);
-      await ShamFlixLocalStore.setListForProfile('main', 'favorites', []);
-      await ShamFlixLocalStore.setListForProfile('main', 'history', []);
+      await ShamTVLocalStore.setProfiles(profiles);
+      await ShamTVLocalStore.setListForProfile('main', 'favorites', []);
+      await ShamTVLocalStore.setListForProfile('main', 'history', []);
     }
-    profiles = await ShamFlixCloudService.syncProfiles(profiles);
+    profiles = await ShamTVCloudService.syncProfiles(profiles);
     if (!profiles.any((p) => p['id'] == 'main')) {
       profiles.insert(0, {'id': 'main', 'name': 'ملفي الرئيسي'});
     }
@@ -344,32 +344,32 @@ Future<void> syncShamFlixCloudData() async {
       final combined = <Map<String, dynamic>>[];
       for (final profile in profiles) {
         final id = profile['id'].toString();
-        final local = await ShamFlixLocalStore.getListForProfile(id, collection);
-        final merged = await ShamFlixCloudService.syncCollection(
+        final local = await ShamTVLocalStore.getListForProfile(id, collection);
+        final merged = await ShamTVCloudService.syncCollection(
           profileId: id,
           collection: collection,
           localRecords: local,
         );
         combined.addAll(merged);
       }
-      final consolidated = ShamFlixLocalStore.mergeRecords(combined);
-      final mainRecords = await ShamFlixCloudService.syncCollection(
+      final consolidated = ShamTVLocalStore.mergeRecords(combined);
+      final mainRecords = await ShamTVCloudService.syncCollection(
         profileId: 'main',
         collection: collection,
         localRecords: consolidated,
       );
-      await ShamFlixLocalStore.setListForProfile('main', collection, mainRecords);
+      await ShamTVLocalStore.setListForProfile('main', collection, mainRecords);
     }
     for (final profile in profiles) {
       final id = profile['id'].toString();
       if (id != 'main') {
-        await ShamFlixCloudService.removeProfile(id);
+        await ShamTVCloudService.removeProfile(id);
       }
     }
-    await ShamFlixLocalStore.setProfiles([{'id': 'main', 'name': 'ملفي الرئيسي'}]);
-    ShamFlixLocalStore.activeProfileId = 'main';
-    await prefs.setString('shamflix_active_profile', 'main');
-    await prefs.setString('shamflix_cloud_owner_id', userId);
+    await ShamTVLocalStore.setProfiles([{'id': 'main', 'name': 'ملفي الرئيسي'}]);
+    ShamTVLocalStore.activeProfileId = 'main';
+    await prefs.setString('shamtv_active_profile', 'main');
+    await prefs.setString('shamtv_cloud_owner_id', userId);
     localProfileRefreshNotifier.value++;
   } catch (_) {
     // تبقى البيانات المحلية متاحة إذا تعذر الاتصال بالسحابة.
@@ -418,7 +418,7 @@ Future<void> saveWatchRecord({
   if (id.isEmpty) return;
   final savedItem = Map<String, dynamic>.from(item);
   if (valueOf(savedItem['poster_url']).isEmpty && (fallbackPoster ?? '').isNotEmpty) savedItem['poster_url'] = fallbackPoster;
-  await ShamFlixLocalStore.addHistory({
+  await ShamTVLocalStore.addHistory({
     'contentType': contentType, 'contentId': id, 'progressKey': '$contentType-$id',
     'title': title, 'poster_url': valueOf(savedItem['poster_url'] ?? savedItem['logo_url']),
     'item': savedItem, 'isSeries': isSeries, 'isChannel': isChannel, 'position': 0,
@@ -429,11 +429,11 @@ Future<void> openWatchRecord(BuildContext context, Map<String, dynamic> record) 
   final item = Map<String, dynamic>.from(record['item'] is Map ? record['item'] as Map : <String, dynamic>{});
   final type = record['contentType']?.toString() ?? 'movie';
   final id = record['contentId']?.toString() ?? item['id']?.toString() ?? '';
-  final title = record['title']?.toString() ?? 'ShamFlix';
+  final title = record['title']?.toString() ?? 'ShamTV';
   final progressKey = record['progressKey']?.toString() ?? '$type-$id';
   try {
     final networkPrefs = await SharedPreferences.getInstance();
-    if (networkPrefs.getBool('shamflix_wifi_only') == true) {
+    if (networkPrefs.getBool('shamtv_wifi_only') == true) {
       final connections = await Connectivity().checkConnectivity();
       if (!connections.contains(ConnectivityResult.wifi)) {
         if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(
@@ -464,14 +464,14 @@ Future<void> openWatchRecord(BuildContext context, Map<String, dynamic> record) 
     if (!isDirectMedia) {
       if (uri.scheme == 'http' || uri.scheme == 'https') {
         if (!context.mounted) return;
-        await Navigator.push(context, MaterialPageRoute(builder: (_) => ShamFlixWebPage(url: url, title: title)));
+        await Navigator.push(context, MaterialPageRoute(builder: (_) => ShamTVWebPage(url: url, title: title)));
       } else {
         ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('رابط الاستكمال غير مدعوم')));
       }
       return;
     }
     if (!context.mounted) return;
-    await Navigator.push(context, MaterialPageRoute(builder: (_) => ShamFlixPlayerPage(url: url, title: title, servers: servers, progressKey: progressKey)));
+    await Navigator.push(context, MaterialPageRoute(builder: (_) => ShamTVPlayerPage(url: url, title: title, servers: servers, progressKey: progressKey)));
   } catch (e) {
     if (!context.mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('تعذر استكمال المشاهدة: $e')));
@@ -479,21 +479,21 @@ Future<void> openWatchRecord(BuildContext context, Map<String, dynamic> record) 
 }
 
 
-class ShamFlixApp extends StatefulWidget {
-  const ShamFlixApp({super.key});
+class ShamTVApp extends StatefulWidget {
+  const ShamTVApp({super.key});
 
   @override
-  State<ShamFlixApp> createState() => _ShamFlixAppState();
+  State<ShamTVApp> createState() => _ShamTVAppState();
 }
 
-class _ShamFlixAppState extends State<ShamFlixApp> with WidgetsBindingObserver {
+class _ShamTVAppState extends State<ShamTVApp> with WidgetsBindingObserver {
   StreamSubscription<AuthState>? authSubscription;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    unawaited(ShamFlixPresenceService.start());
+    unawaited(ShamTVPresenceService.start());
 
     if (AuthService.isInitialized) {
       authSubscription =
@@ -501,10 +501,10 @@ class _ShamFlixAppState extends State<ShamFlixApp> with WidgetsBindingObserver {
       (data) {
         authRefreshNotifier.value++;
         if (data.event == AuthChangeEvent.signedIn || data.event == AuthChangeEvent.signedOut || data.event == AuthChangeEvent.initialSession) {
-          unawaited(ShamFlixPresenceService.sendHeartbeat());
+          unawaited(ShamTVPresenceService.sendHeartbeat());
         }
         if (data.event == AuthChangeEvent.signedIn || data.event == AuthChangeEvent.initialSession) {
-          unawaited(syncShamFlixCloudData());
+          unawaited(syncShamTVCloudData());
         }
 
         if (data.event == AuthChangeEvent.passwordRecovery) {
@@ -534,16 +534,16 @@ class _ShamFlixAppState extends State<ShamFlixApp> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
-      unawaited(ShamFlixPresenceService.start());
+      unawaited(ShamTVPresenceService.start());
     } else {
-      unawaited(ShamFlixPresenceService.stop());
+      unawaited(ShamTVPresenceService.stop());
     }
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    unawaited(ShamFlixPresenceService.stop());
+    unawaited(ShamTVPresenceService.stop());
     authSubscription?.cancel();
     super.dispose();
   }
@@ -564,7 +564,7 @@ class _ShamFlixAppState extends State<ShamFlixApp> with WidgetsBindingObserver {
       ],
       scaffoldMessengerKey: messengerKey,
       debugShowCheckedModeBanner: false,
-      title: 'ShamFlix',
+      title: 'ShamTV',
       theme: ThemeData.dark().copyWith(
         scaffoldBackgroundColor: AppTheme.background,
         canvasColor: AppTheme.background,
@@ -662,7 +662,7 @@ class _HomePageState extends State<HomePage> {
     super.initState();
     AppTheme.revision.addListener(_onThemeChanged);
     loadData();
-    recentHistory = ShamFlixLocalStore.getHistory();
+    recentHistory = ShamTVLocalStore.getHistory();
     loadCategoryBadgeSetting();
     authRefreshNotifier.addListener(onAuthChanged);
     localProfileRefreshNotifier.addListener(onProfileChanged);
@@ -685,7 +685,7 @@ class _HomePageState extends State<HomePage> {
       final forceUpdate = value['force_update'] == true;
 
       final uri = Uri.parse(
-        'https://api.github.com/repos/fr3onsham94-code/klencod-flutter-ShamFlix/releases/tags/${Uri.encodeComponent(releaseTag)}',
+        'https://api.github.com/repos/fr3onsham94-code/klencod-flutter-ShamTV/releases/tags/${Uri.encodeComponent(releaseTag)}',
       );
       final client = HttpClient();
       Map<String, dynamic> release;
@@ -693,7 +693,7 @@ class _HomePageState extends State<HomePage> {
         final request = await client.getUrl(uri);
         request.headers.set(HttpHeaders.acceptHeader, 'application/vnd.github+json');
         request.headers.set('X-GitHub-Api-Version', '2022-11-28');
-        request.headers.set(HttpHeaders.userAgentHeader, 'ShamFlix-Android-App');
+        request.headers.set(HttpHeaders.userAgentHeader, 'ShamTV-Android-App');
         final response = await request.close();
         if (response.statusCode != 200) return;
         release = Map<String, dynamic>.from(
@@ -749,8 +749,8 @@ class _HomePageState extends State<HomePage> {
             ),
             content: Text(
               forceUpdate
-                  ? 'لازم تحدّث ShamFlix للمتابعة. الإصدار الجديد: $latestVersion'
-                  : 'يتوفر إصدار جديد من ShamFlix: $latestVersion',
+                  ? 'لازم تحدّث ShamTV للمتابعة. الإصدار الجديد: $latestVersion'
+                  : 'يتوفر إصدار جديد من ShamTV: $latestVersion',
               style: TextStyle(color: homeText),
             ),
             actions: [
@@ -794,7 +794,7 @@ class _HomePageState extends State<HomePage> {
         throw Exception('فشل تنزيل التحديث (${response.statusCode})');
       }
       final directory = await getTemporaryDirectory();
-      final file = File('${directory.path}/shamflix-update.apk');
+      final file = File('${directory.path}/shamtv-update.apk');
       if (await file.exists()) await file.delete();
       await response.pipe(file.openWrite());
       final header = await file.openRead(0, 2).fold<List<int>>(
@@ -850,7 +850,7 @@ class _HomePageState extends State<HomePage> {
   }
 
   void onProfileChanged() {
-    recentHistory = ShamFlixLocalStore.getHistory();
+    recentHistory = ShamTVLocalStore.getHistory();
     if (mounted) setState(() {});
   }
 
@@ -1010,7 +1010,7 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> refreshData() async {
-    setState(() { loadData(); recentHistory = ShamFlixLocalStore.getHistory(); });
+    setState(() { loadData(); recentHistory = ShamTVLocalStore.getHistory(); });
 
     await Future.wait([
       movies.then((_) {}).catchError((_) {}),
@@ -1540,13 +1540,13 @@ class _HomePageState extends State<HomePage> {
                 const Spacer(),
                 IconButton(
                   onPressed: () {
-                    showSearch(context: context, delegate: ShamFlixSearch());
+                    showSearch(context: context, delegate: ShamTVSearch());
                   },
                   icon: Icon(Icons.search, color: homeText),
                 ),
                 IconButton(
                   tooltip: appText('الإشعارات', 'Notifications', 'Bildirimler'),
-                  onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const ShamFlixNotificationsPage())),
+                  onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const ShamTVNotificationsPage())),
                   icon: Icon(Icons.notifications_none, color: homeText),
                 ),
               ],
@@ -1919,15 +1919,15 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
     final prefs = await SharedPreferences.getInstance();
     if (!mounted) return;
     setState(() {
-      sidebarWidth = (prefs.getDouble('shamflix_catalog_sidebar_width') ?? 110).clamp(90, 160).toDouble();
-      sidebarButtonSize = (prefs.getDouble('shamflix_catalog_sidebar_button') ?? 42).clamp(34, 56).toDouble();
-      sidebarButtonX = (prefs.getDouble('shamflix_catalog_button_x') ?? 2).clamp(0, 100).toDouble();
-      sidebarButtonY = (prefs.getDouble('shamflix_catalog_button_y') ?? 2).clamp(0, 100).toDouble();
-      packageFontSize = (prefs.getDouble('shamflix_catalog_package_font') ?? 11).clamp(9, 15).toDouble();
-      sectionFontSize = (prefs.getDouble('shamflix_catalog_section_font') ?? 12).clamp(10, 16).toDouble();
-      packageIconSize = (prefs.getDouble('shamflix_catalog_package_icon') ?? 15).clamp(12, 22).toDouble();
-      packageItemHeight = (prefs.getDouble('shamflix_catalog_package_height') ?? 38).clamp(30, 60).toDouble();
-      swipeSidebarEnabled = prefs.getBool('shamflix_swipe_packages_sidebar') ?? true;
+      sidebarWidth = (prefs.getDouble('shamtv_catalog_sidebar_width') ?? 110).clamp(90, 160).toDouble();
+      sidebarButtonSize = (prefs.getDouble('shamtv_catalog_sidebar_button') ?? 42).clamp(34, 56).toDouble();
+      sidebarButtonX = (prefs.getDouble('shamtv_catalog_button_x') ?? 2).clamp(0, 100).toDouble();
+      sidebarButtonY = (prefs.getDouble('shamtv_catalog_button_y') ?? 2).clamp(0, 100).toDouble();
+      packageFontSize = (prefs.getDouble('shamtv_catalog_package_font') ?? 11).clamp(9, 15).toDouble();
+      sectionFontSize = (prefs.getDouble('shamtv_catalog_section_font') ?? 12).clamp(10, 16).toDouble();
+      packageIconSize = (prefs.getDouble('shamtv_catalog_package_icon') ?? 15).clamp(12, 22).toDouble();
+      packageItemHeight = (prefs.getDouble('shamtv_catalog_package_height') ?? 38).clamp(30, 60).toDouble();
+      swipeSidebarEnabled = prefs.getBool('shamtv_swipe_packages_sidebar') ?? true;
     });
   }
 
@@ -2810,7 +2810,7 @@ class _AccountPageState extends State<AccountPage> {
       await AndroidIntent(
         action: 'android.intent.action.SEND',
         type: 'text/plain',
-        arguments: {'android.intent.extra.TEXT': 'جرّب تطبيق ShamFlix: $link'},
+        arguments: {'android.intent.extra.TEXT': 'جرّب تطبيق ShamTV: $link'},
       ).launch();
     } catch (e) {
       showMessage('تعذر فتح المشاركة: $e');
@@ -2923,7 +2923,7 @@ class _AccountPageState extends State<AccountPage> {
         if (!loggedIn) ...[
           Center(
             child: Text(
-              appText('أهلاً بك في ShamFlix', 'Welcome to ShamFlix', 'ShamFlix\'e hoş geldiniz'),
+              appText('أهلاً بك في ShamTV', 'Welcome to ShamTV', 'ShamTV\'e hoş geldiniz'),
               style: TextStyle(
                 color: Colors.white70,
                 fontSize: 16,
@@ -2953,7 +2953,7 @@ class _AccountPageState extends State<AccountPage> {
             onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const WatchHistoryPage()))),
           accountTile(icon: Icons.settings_outlined, title: appText('إعدادات التطبيق', 'App Settings', 'Uygulama Ayarları'), subtitle: appText('المشغل واللغة والشبكة والتخزين', 'Player, language, network and storage', 'Oynatıcı, dil, ağ ve depolama'),
             onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const AppSettingsPage()))),
-          accountTile(icon: Icons.person_add_alt_1, title: appText('دعوة صديق', 'Invite a Friend', 'Arkadaşını Davet Et'), subtitle: appText('مشاركة رابط ShamFlix', 'Share the ShamFlix link', 'ShamFlix bağlantısını paylaş'),
+          accountTile(icon: Icons.person_add_alt_1, title: appText('دعوة صديق', 'Invite a Friend', 'Arkadaşını Davet Et'), subtitle: appText('مشاركة رابط ShamTV', 'Share the ShamTV link', 'ShamTV bağlantısını paylaş'),
             onTap: inviteFriend),
           accountTile(icon: Icons.policy_outlined, title: appText('حقوق التطبيق والخصوصية', 'Copyright & Privacy', 'Telif Hakkı ve Gizlilik'),
             onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const PrivacyPage()))),
@@ -2971,7 +2971,7 @@ class _AccountPageState extends State<AccountPage> {
                   ),
                   const SizedBox(height: 10),
                   Text(
-                    AuthService.userEmail ?? 'مستخدم ShamFlix',
+                    AuthService.userEmail ?? 'مستخدم ShamTV',
                     textAlign: TextAlign.center,
                     style: TextStyle(
                       color: Colors.white,
@@ -3010,7 +3010,7 @@ class _AccountPageState extends State<AccountPage> {
           if (AuthService.isAdmin)
             accountTile(
               icon: Icons.admin_panel_settings,
-              title: appText('إدارة ShamFlix', 'ShamFlix Admin', 'ShamFlix Yönetimi'),
+              title: appText('إدارة ShamTV', 'ShamTV Admin', 'ShamTV Yönetimi'),
               subtitle: appText('إعدادات وأدوات الإدارة', 'Administration settings and tools', 'Yönetim ayarları ve araçları'),
               onTap: () {
                 Navigator.push(
@@ -3043,7 +3043,7 @@ class _AccountPageState extends State<AccountPage> {
                             StreamSourceDetector.isDirectMediaUrl(valueOf(server['stream_url']).trim()));
                           if (selected < 0) selected = 0;
                           await Navigator.of(context).push(MaterialPageRoute(
-                            builder: (_) => ShamFlixPlayerPage(
+                            builder: (_) => ShamTVPlayerPage(
                               url: valueOf(servers[selected]['stream_url']).trim(),
                               title: valueOf(channel['name'], 'معاينة قناة'),
                               servers: servers,
@@ -3066,7 +3066,7 @@ class _AccountPageState extends State<AccountPage> {
                       openImportPage: (url, title, onSourcesDetected) async {
                         await Navigator.of(context).push(
                           MaterialPageRoute(
-                            builder: (_) => ShamFlixWebPage(
+                            builder: (_) => ShamTVWebPage(
                               url: url,
                               title: title,
                               onSourcesDetected: onSourcesDetected,
@@ -3086,7 +3086,7 @@ class _AccountPageState extends State<AccountPage> {
             onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const WatchHistoryPage()))),
           accountTile(icon: Icons.settings_outlined, title: appText('إعدادات التطبيق', 'App Settings', 'Uygulama Ayarları'), subtitle: appText('المشغل واللغة والشبكة والتخزين', 'Player, language, network and storage', 'Oynatıcı, dil, ağ ve depolama'),
             onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const AppSettingsPage()))),
-          accountTile(icon: Icons.person_add_alt_1, title: appText('دعوة صديق', 'Invite a Friend', 'Arkadaşını Davet Et'), subtitle: appText('مشاركة رابط ShamFlix', 'Share the ShamFlix link', 'ShamFlix bağlantısını paylaş'),
+          accountTile(icon: Icons.person_add_alt_1, title: appText('دعوة صديق', 'Invite a Friend', 'Arkadaşını Davet Et'), subtitle: appText('مشاركة رابط ShamTV', 'Share the ShamTV link', 'ShamTV bağlantısını paylaş'),
             onTap: inviteFriend),
           accountTile(icon: Icons.policy_outlined, title: appText('حقوق التطبيق والخصوصية', 'Copyright & Privacy', 'Telif Hakkı ve Gizlilik'),
             onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const PrivacyPage()))),
@@ -3169,25 +3169,25 @@ class _AppSettingsPageState extends State<AppSettingsPage> {
     final prefs = await SharedPreferences.getInstance();
     if (!mounted) return;
     setState(() {
-      wifiOnly = prefs.getBool('shamflix_wifi_only') ?? false;
-      forceLandscape = prefs.getBool('shamflix_force_landscape') ?? false;
-      language = prefs.getString('shamflix_language') ?? 'ar';
-      sidebarWidth = (prefs.getDouble('shamflix_catalog_sidebar_width') ?? 110).clamp(90, 160).toDouble();
-      sidebarButtonSize = (prefs.getDouble('shamflix_catalog_sidebar_button') ?? 42).clamp(34, 56).toDouble();
-      sidebarButtonX = (prefs.getDouble('shamflix_catalog_button_x') ?? 2).clamp(0, 100).toDouble();
-      sidebarButtonY = (prefs.getDouble('shamflix_catalog_button_y') ?? 2).clamp(0, 100).toDouble();
-      packageFontSize = (prefs.getDouble('shamflix_catalog_package_font') ?? 11).clamp(9, 15).toDouble();
-      sectionFontSize = (prefs.getDouble('shamflix_catalog_section_font') ?? 12).clamp(10, 16).toDouble();
-      packageIconSize = (prefs.getDouble('shamflix_catalog_package_icon') ?? 15).clamp(12, 22).toDouble();
-      packageItemHeight = (prefs.getDouble('shamflix_catalog_package_height') ?? 38).clamp(30, 60).toDouble();
-      swipeSidebarEnabled = prefs.getBool('shamflix_swipe_packages_sidebar') ?? true;
+      wifiOnly = prefs.getBool('shamtv_wifi_only') ?? false;
+      forceLandscape = prefs.getBool('shamtv_force_landscape') ?? false;
+      language = prefs.getString('shamtv_language') ?? 'ar';
+      sidebarWidth = (prefs.getDouble('shamtv_catalog_sidebar_width') ?? 110).clamp(90, 160).toDouble();
+      sidebarButtonSize = (prefs.getDouble('shamtv_catalog_sidebar_button') ?? 42).clamp(34, 56).toDouble();
+      sidebarButtonX = (prefs.getDouble('shamtv_catalog_button_x') ?? 2).clamp(0, 100).toDouble();
+      sidebarButtonY = (prefs.getDouble('shamtv_catalog_button_y') ?? 2).clamp(0, 100).toDouble();
+      packageFontSize = (prefs.getDouble('shamtv_catalog_package_font') ?? 11).clamp(9, 15).toDouble();
+      sectionFontSize = (prefs.getDouble('shamtv_catalog_section_font') ?? 12).clamp(10, 16).toDouble();
+      packageIconSize = (prefs.getDouble('shamtv_catalog_package_icon') ?? 15).clamp(12, 22).toDouble();
+      packageItemHeight = (prefs.getDouble('shamtv_catalog_package_height') ?? 38).clamp(30, 60).toDouble();
+      swipeSidebarEnabled = prefs.getBool('shamtv_swipe_packages_sidebar') ?? true;
       loading = false;
     });
   }
 
   Future<void> _setSwipeSidebar(bool value) async {
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setBool('shamflix_swipe_packages_sidebar', value);
+    await prefs.setBool('shamtv_swipe_packages_sidebar', value);
     if (mounted) setState(() => swipeSidebarEnabled = value);
     appSettingsRefreshNotifier.value++;
   }
@@ -3200,13 +3200,13 @@ class _AppSettingsPageState extends State<AppSettingsPage> {
 
   Future<void> _setWifiOnly(bool value) async {
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setBool('shamflix_wifi_only', value);
+    await prefs.setBool('shamtv_wifi_only', value);
     if (mounted) setState(() => wifiOnly = value);
   }
 
   Future<void> _setForceLandscape(bool value) async {
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setBool('shamflix_force_landscape', value);
+    await prefs.setBool('shamtv_force_landscape', value);
     await applyAppOrientationPolicy(value);
     if (mounted) setState(() => forceLandscape = value);
   }
@@ -3214,7 +3214,7 @@ class _AppSettingsPageState extends State<AppSettingsPage> {
   Future<void> _setLanguage(String? value) async {
     if (value == null) return;
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setString('shamflix_language', value);
+    await prefs.setString('shamtv_language', value);
     appLocaleNotifier.value = Locale(value);
     if (mounted) setState(() => language = value);
     appSettingsRefreshNotifier.value++;
@@ -3254,9 +3254,9 @@ class _AppSettingsPageState extends State<AppSettingsPage> {
       ),
     );
     if (confirm != true) return;
-    await ShamFlixLocalStore.clearHistory();
+    await ShamTVLocalStore.clearHistory();
     try {
-      await ShamFlixCloudService.clearCollection(profileId: ShamFlixLocalStore.activeProfileId, collection: 'history');
+      await ShamTVCloudService.clearCollection(profileId: ShamTVLocalStore.activeProfileId, collection: 'history');
     } catch (_) {}
     localProfileRefreshNotifier.value++;
     if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تم مسح سجل المشاهدة بالكامل')));
@@ -3307,7 +3307,7 @@ class _AppSettingsPageState extends State<AppSettingsPage> {
           canPop: false,
           child: AlertDialog(
             backgroundColor: panel,
-            title: Text('جارٍ تنزيل تحديث ShamFlix', style: TextStyle(color: gold)),
+            title: Text('جارٍ تنزيل تحديث ShamTV', style: TextStyle(color: gold)),
             content: ValueListenableBuilder<int>(
               valueListenable: receivedBytes,
               builder: (context, received, _) => ValueListenableBuilder<int>(
@@ -3343,12 +3343,12 @@ class _AppSettingsPageState extends State<AppSettingsPage> {
       client = HttpClient()..connectionTimeout = const Duration(seconds: 20);
       final request = await client.getUrl(uri);
       request.followRedirects = true;
-      request.headers.set(HttpHeaders.userAgentHeader, 'ShamFlix-Android-App');
+      request.headers.set(HttpHeaders.userAgentHeader, 'ShamTV-Android-App');
       final response = await request.close();
       if (response.statusCode != 200) throw Exception('فشل تنزيل التحديث (${response.statusCode})');
       totalBytes.value = response.contentLength;
       final directory = await getTemporaryDirectory();
-      final apkFile = File('${directory.path}/shamflix-update.apk');
+      final apkFile = File('${directory.path}/shamtv-update.apk');
       if (await apkFile.exists()) await apkFile.delete();
       final sink = apkFile.openWrite();
       try {
@@ -3411,7 +3411,7 @@ class _AppSettingsPageState extends State<AppSettingsPage> {
       }
 
       final releaseUri = Uri.parse(
-        'https://api.github.com/repos/fr3onsham94-code/klencod-flutter-ShamFlix/releases/tags/${Uri.encodeComponent(releaseTag)}',
+        'https://api.github.com/repos/fr3onsham94-code/klencod-flutter-ShamTV/releases/tags/${Uri.encodeComponent(releaseTag)}',
       );
       final githubClient = HttpClient();
       Map<String, dynamic> release;
@@ -3419,7 +3419,7 @@ class _AppSettingsPageState extends State<AppSettingsPage> {
         final request = await githubClient.getUrl(releaseUri);
         request.headers.set(HttpHeaders.acceptHeader, 'application/vnd.github+json');
         request.headers.set('X-GitHub-Api-Version', '2022-11-28');
-        request.headers.set(HttpHeaders.userAgentHeader, 'ShamFlix-Android-App');
+        request.headers.set(HttpHeaders.userAgentHeader, 'ShamTV-Android-App');
         final response = await request.close();
         if (response.statusCode != 200) {
           throw Exception('تعذر جلب إصدار GitHub (${response.statusCode})');
@@ -3559,7 +3559,7 @@ class _AppSettingsPageState extends State<AppSettingsPage> {
         ),
         body: ListView(padding: const EdgeInsets.all(16), children: [
           _tile(Icons.tune, appText('إعدادات ضبط المشغل', 'Player Settings', 'Oynatıcı Ayarları'), 'اختيار المشغل الداخلي أو VLC أو MX Player', () {
-            Navigator.push(context, MaterialPageRoute(builder: (_) => const ShamFlixPlayerSettingsPage()));
+            Navigator.push(context, MaterialPageRoute(builder: (_) => const ShamTVPlayerSettingsPage()));
           }),
           Card(
             color: panel,
@@ -3622,7 +3622,7 @@ class _AppSettingsPageState extends State<AppSettingsPage> {
                     unit: '%',
                     onChanged: (value) {
                       setState(() => sidebarButtonX = value);
-                      _saveSidebarSetting('shamflix_catalog_button_x', value);
+                      _saveSidebarSetting('shamtv_catalog_button_x', value);
                     },
                   ),
                   _sidebarSlider(
@@ -3633,7 +3633,7 @@ class _AppSettingsPageState extends State<AppSettingsPage> {
                     unit: '%',
                     onChanged: (value) {
                       setState(() => sidebarButtonY = value);
-                      _saveSidebarSetting('shamflix_catalog_button_y', value);
+                      _saveSidebarSetting('shamtv_catalog_button_y', value);
                     },
                   ),
                 ],
@@ -3680,11 +3680,11 @@ class PrivacyPage extends StatelessWidget {
       backgroundColor: bg,
       appBar: AppBar(backgroundColor: bg, title: Text(appText('حقوق التطبيق والخصوصية', 'Copyright & Privacy', 'Telif Hakkı ve Gizlilik'))),
       body: ListView(padding: const EdgeInsets.all(20), children: [
-        Text('SHAM FLIX', style: TextStyle(color: gold, fontSize: 25, fontWeight: FontWeight.bold)),
+        Text('SHAM TV', style: TextStyle(color: gold, fontSize: 25, fontWeight: FontWeight.bold)),
         SizedBox(height: 14),
         Text(appText('حقوق النشر', 'Copyright', 'Telif Hakkı'), style: TextStyle(color: gold, fontSize: 18, fontWeight: FontWeight.bold)),
         SizedBox(height: 8),
-        Text(appText('حقوق تصميم تطبيق ShamFlix واسمه وواجهته محفوظة لأصحاب التطبيق. المحتوى وروابط البث تخضع لحقوق أصحابها ومصادرها.', 'The SHAM FLIX name, design and interface are protected by their owners. Displayed content and streaming links remain subject to their respective rights holders.', 'ShamFlix adı, tasarımı ve arayüzü sahiplerine aittir. Gösterilen içerikler ve yayın bağlantıları ilgili hak sahiplerinin koşullarına tabidir.'), style: TextStyle(color: Colors.white70, height: 1.7)),
+        Text(appText('حقوق تصميم تطبيق ShamTV واسمه وواجهته محفوظة لأصحاب التطبيق. المحتوى وروابط البث تخضع لحقوق أصحابها ومصادرها.', 'The SHAM TV name, design and interface are protected by their owners. Displayed content and streaming links remain subject to their respective rights holders.', 'ShamTV adı, tasarımı ve arayüzü sahiplerine aittir. Gösterilen içerikler ve yayın bağlantıları ilgili hak sahiplerinin koşullarına tabidir.'), style: TextStyle(color: Colors.white70, height: 1.7)),
         SizedBox(height: 20),
         Text(appText('الخصوصية', 'Privacy', 'Gizlilik'), style: TextStyle(color: gold, fontSize: 18, fontWeight: FontWeight.bold)),
         SizedBox(height: 8),
@@ -3694,23 +3694,23 @@ class PrivacyPage extends StatelessWidget {
   );
 }
 
-class ShamFlixNotificationsPage extends StatefulWidget {
-  const ShamFlixNotificationsPage({super.key});
+class ShamTVNotificationsPage extends StatefulWidget {
+  const ShamTVNotificationsPage({super.key});
   @override
-  State<ShamFlixNotificationsPage> createState() => _ShamFlixNotificationsPageState();
+  State<ShamTVNotificationsPage> createState() => _ShamTVNotificationsPageState();
 }
-class _ShamFlixNotificationsPageState extends State<ShamFlixNotificationsPage> {
+class _ShamTVNotificationsPageState extends State<ShamTVNotificationsPage> {
   late Future<List<Map<String, dynamic>>> notifications;
   @override
-  void initState() { super.initState(); notifications = ShamFlixCloudService.getNotifications(); }
-  void reload() { setState(() => notifications = ShamFlixCloudService.getNotifications()); }
+  void initState() { super.initState(); notifications = ShamTVCloudService.getNotifications(); }
+  void reload() { setState(() => notifications = ShamTVCloudService.getNotifications()); }
 
   @override
   Widget build(BuildContext context) => Directionality(
     textDirection: appLocaleNotifier.value.languageCode == 'ar' ? TextDirection.rtl : TextDirection.ltr,
     child: Scaffold(
       backgroundColor: bg,
-      appBar: AppBar(backgroundColor: bg, title: Text(appText('إشعارات ShamFlix', 'ShamFlix Notifications', 'ShamFlix Bildirimleri')),
+      appBar: AppBar(backgroundColor: bg, title: Text(appText('إشعارات ShamTV', 'ShamTV Notifications', 'ShamTV Bildirimleri')),
         actions: [IconButton(onPressed: reload, icon: Icon(Icons.refresh, color: gold))]),
       body: FutureBuilder<List<Map<String, dynamic>>>(
         future: notifications,
@@ -3731,8 +3731,8 @@ class _ShamFlixNotificationsPageState extends State<ShamFlixNotificationsPage> {
                 trailing: PopupMenuButton<String>(
                   icon: Icon(Icons.more_vert, color: Colors.white70),
                   onSelected: (value) async {
-                    if (value == 'read') await ShamFlixCloudService.markNotificationRead(item['id'].toString());
-                    if (value == 'delete') await ShamFlixCloudService.deleteNotification(item['id'].toString());
+                    if (value == 'read') await ShamTVCloudService.markNotificationRead(item['id'].toString());
+                    if (value == 'delete') await ShamTVCloudService.deleteNotification(item['id'].toString());
                     if (mounted) reload();
                   },
                   itemBuilder: (_) => [
@@ -3741,7 +3741,7 @@ class _ShamFlixNotificationsPageState extends State<ShamFlixNotificationsPage> {
                   ],
                 ),
                 onTap: () async {
-                  if (!read) await ShamFlixCloudService.markNotificationRead(item['id'].toString());
+                  if (!read) await ShamTVCloudService.markNotificationRead(item['id'].toString());
                   if (mounted) reload();
                 },
               ));
@@ -3761,8 +3761,8 @@ class FavoritesPage extends StatefulWidget {
 class _FavoritesPageState extends State<FavoritesPage> {
   late Future<List<Map<String, dynamic>>> favorites;
   @override
-  void initState() { super.initState(); favorites = ShamFlixLocalStore.getFavorites(); localProfileRefreshNotifier.addListener(reload); }
-  void reload() { if (mounted) setState(() => favorites = ShamFlixLocalStore.getFavorites()); }
+  void initState() { super.initState(); favorites = ShamTVLocalStore.getFavorites(); localProfileRefreshNotifier.addListener(reload); }
+  void reload() { if (mounted) setState(() => favorites = ShamTVLocalStore.getFavorites()); }
   @override
   void dispose() { localProfileRefreshNotifier.removeListener(reload); super.dispose(); }
 
@@ -3791,7 +3791,7 @@ class _FavoritesPageState extends State<FavoritesPage> {
             subtitle: Text(record['isSeries'] == true ? appText('مسلسل', 'Series', 'Dizi') : record['isChannel'] == true ? appText('قناة', 'Channel', 'Kanal') : appText('فيلم', 'Movie', 'Film'),
               style: TextStyle(color: gold)),
             trailing: IconButton(icon: Icon(Icons.favorite, color: gold), tooltip: 'إزالة من المفضلة',
-              onPressed: () async => ShamFlixLocalStore.removeFavorite(record['contentType'].toString(), record['contentId'].toString())),
+              onPressed: () async => ShamTVLocalStore.removeFavorite(record['contentType'].toString(), record['contentId'].toString())),
             onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => DetailsPage(
               item: item, isSeries: record['isSeries'] == true, isChannel: record['isChannel'] == true))),
           ));
@@ -3809,8 +3809,8 @@ class WatchHistoryPage extends StatefulWidget {
 class _WatchHistoryPageState extends State<WatchHistoryPage> {
   late Future<List<Map<String, dynamic>>> history;
   @override
-  void initState() { super.initState(); history = ShamFlixLocalStore.getHistory(); localProfileRefreshNotifier.addListener(reload); }
-  void reload() { if (mounted) setState(() => history = ShamFlixLocalStore.getHistory()); }
+  void initState() { super.initState(); history = ShamTVLocalStore.getHistory(); localProfileRefreshNotifier.addListener(reload); }
+  void reload() { if (mounted) setState(() => history = ShamTVLocalStore.getHistory()); }
   @override
   void dispose() { localProfileRefreshNotifier.removeListener(reload); super.dispose(); }
 
@@ -3821,7 +3821,7 @@ class _WatchHistoryPageState extends State<WatchHistoryPage> {
       backgroundColor: bg,
       appBar: AppBar(backgroundColor: bg, title: Text(appText('سجل المشاهدة', 'Watch History', 'İzleme Geçmişi')),
         actions: [IconButton(tooltip: 'مسح السجل', icon: Icon(Icons.delete_sweep_outlined, color: gold),
-          onPressed: () async => ShamFlixLocalStore.clearHistory())]),
+          onPressed: () async => ShamTVLocalStore.clearHistory())]),
       body: FutureBuilder<List<Map<String, dynamic>>>(future: history, builder: (context, snapshot) {
         if (snapshot.connectionState == ConnectionState.waiting) return Center(child: CircularProgressIndicator(color: gold));
         final items = snapshot.data ?? [];
@@ -3835,7 +3835,7 @@ class _WatchHistoryPageState extends State<WatchHistoryPage> {
             title: Text(valueOf(record['title'], appText('محتوى', 'Content', 'İçerik')), style: TextStyle(color: Colors.white)),
             subtitle: Text('${appText('آخر مشاهدة:', 'Last watched:', 'Son izleme:')} ${formatWatchPosition(record['position'])}', style: TextStyle(color: Colors.white70)),
             trailing: IconButton(icon: Icon(Icons.close, color: Colors.white70),
-              onPressed: () async => ShamFlixLocalStore.removeHistory(record['contentType'].toString(), record['contentId'].toString())),
+              onPressed: () async => ShamTVLocalStore.removeHistory(record['contentType'].toString(), record['contentId'].toString())),
             onTap: () => openWatchRecord(context, record),
           ));
         });
@@ -3880,7 +3880,7 @@ class _DetailsPageState extends State<DetailsPage> {
   Future<void> _loadFavoriteState() async {
     final type = widget.isChannel ? 'channel' : widget.isSeries ? 'series' : 'movie';
     final id = widget.item['id']?.toString() ?? '';
-    final saved = id.isNotEmpty && await ShamFlixLocalStore.isFavorite(type, id);
+    final saved = id.isNotEmpty && await ShamTVLocalStore.isFavorite(type, id);
     if (mounted) setState(() => isFavorite = saved);
   }
 
@@ -3888,7 +3888,7 @@ class _DetailsPageState extends State<DetailsPage> {
     final type = widget.isChannel ? 'channel' : widget.isSeries ? 'series' : 'movie';
     final id = widget.item['id']?.toString() ?? '';
     if (id.isEmpty) return;
-    final saved = await ShamFlixLocalStore.toggleFavorite({
+    final saved = await ShamTVLocalStore.toggleFavorite({
       'contentType': type, 'contentId': id,
       'title': valueOf(widget.item['title'] ?? widget.item['name'], appText('محتوى', 'Content', 'İçerik')),
       'poster_url': valueOf(widget.item['poster_url'] ?? widget.item['logo_url']),
@@ -3906,8 +3906,8 @@ class _DetailsPageState extends State<DetailsPage> {
     final id = widget.item['id']?.toString() ?? '';
     if (id.isEmpty) return;
     try {
-      final summary = await ShamFlixCloudService.getRatingSummary(contentType: type, contentId: id);
-      final mine = await ShamFlixCloudService.getMyRating(contentType: type, contentId: id);
+      final summary = await ShamTVCloudService.getRatingSummary(contentType: type, contentId: id);
+      final mine = await ShamTVCloudService.getMyRating(contentType: type, contentId: id);
       if (!mounted) return;
       setState(() {
         ratingSummary = summary;
@@ -3925,7 +3925,7 @@ class _DetailsPageState extends State<DetailsPage> {
     final type = widget.isChannel ? 'channel' : widget.isSeries ? 'series' : 'movie';
     final id = widget.item['id']?.toString() ?? '';
     try {
-      await ShamFlixCloudService.saveRating(
+      await ShamTVCloudService.saveRating(
         contentType: type,
         contentId: id,
         rating: (rating ?? (myRating == 0 ? 5 : myRating)).round(),
@@ -4061,7 +4061,7 @@ class _DetailsPageState extends State<DetailsPage> {
     }
     if (!mounted) return;
     final serverPrefs = await SharedPreferences.getInstance();
-    final preferredServer = serverPrefs.getString('shamflix_preferred_server_$contentType-$contentId');
+    final preferredServer = serverPrefs.getString('shamtv_preferred_server_$contentType-$contentId');
     if (preferredServer != null && preferredServer.isNotEmpty) {
       servers.sort((a, b) {
         final aKey = valueOf(a['id'] ?? a['server_name']);
@@ -4199,7 +4199,7 @@ class _DetailsPageState extends State<DetailsPage> {
     int episodeIndex = -1,
   }) async {
     final prefsForNetwork = await SharedPreferences.getInstance();
-    if (prefsForNetwork.getBool('shamflix_wifi_only') == true) {
+    if (prefsForNetwork.getBool('shamtv_wifi_only') == true) {
       final connections = await Connectivity().checkConnectivity();
       if (!connections.contains(ConnectivityResult.wifi)) {
         if (mounted) ScaffoldMessenger.of(context).showSnackBar(
@@ -4223,7 +4223,7 @@ class _DetailsPageState extends State<DetailsPage> {
         final resolved = await Navigator.push<Map<String, dynamic>>(
           context,
           MaterialPageRoute(
-            builder: (_) => ShamFlixServerResolverPage(url: url, title: title),
+            builder: (_) => ShamTVServerResolverPage(url: url, title: title),
           ),
         );
         if (!mounted || resolved == null) return;
@@ -4242,7 +4242,7 @@ class _DetailsPageState extends State<DetailsPage> {
         );
       } else if (uri.scheme == 'http' || uri.scheme == 'https') {
         Navigator.push(context, MaterialPageRoute(
-          builder: (_) => ShamFlixWebPage(url: url, title: title, playerOnly: true),
+          builder: (_) => ShamTVWebPage(url: url, title: title, playerOnly: true),
         ));
       } else if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -4256,7 +4256,7 @@ class _DetailsPageState extends State<DetailsPage> {
     if (!mounted) return;
     if (selectedPlayer == 'internal') {
       Navigator.push(context, MaterialPageRoute(
-        builder: (_) => ShamFlixPlayerPage(
+        builder: (_) => ShamTVPlayerPage(
           url: url,
           title: title,
           servers: servers,
@@ -4296,7 +4296,7 @@ class _DetailsPageState extends State<DetailsPage> {
           action: SnackBarAction(
             label: appText('داخلي', 'Built-in', 'Dahili'),
             onPressed: () => Navigator.push(context, MaterialPageRoute(
-              builder: (_) => ShamFlixPlayerPage(
+              builder: (_) => ShamTVPlayerPage(
                 url: url,
                 title: title,
                 servers: servers,
@@ -4407,7 +4407,7 @@ class _DetailsPageState extends State<DetailsPage> {
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                 decoration: BoxDecoration(color: gold, borderRadius: BorderRadius.circular(4)),
-                child: Text(isChannel ? appText('مباشر', 'LIVE', 'CANLI') : 'SHAM FLIX',
+                child: Text(isChannel ? appText('مباشر', 'LIVE', 'CANLI') : 'SHAM TV',
                   style: TextStyle(color: Colors.white, fontSize: 9, fontWeight: FontWeight.bold))),
               const SizedBox(height: 8),
               Text(title, maxLines: isLandscape ? 2 : 3, overflow: TextOverflow.ellipsis,
@@ -4572,16 +4572,16 @@ class _DetailsPageState extends State<DetailsPage> {
   }
 }
 
-const String _playerPreferenceKey = 'shamflix_player_preference';
+const String _playerPreferenceKey = 'shamtv_player_preference';
 
-class ShamFlixPlayerSettingsPage extends StatefulWidget {
-  const ShamFlixPlayerSettingsPage({super.key});
+class ShamTVPlayerSettingsPage extends StatefulWidget {
+  const ShamTVPlayerSettingsPage({super.key});
 
   @override
-  State<ShamFlixPlayerSettingsPage> createState() => _ShamFlixPlayerSettingsPageState();
+  State<ShamTVPlayerSettingsPage> createState() => _ShamTVPlayerSettingsPageState();
 }
 
-class _ShamFlixPlayerSettingsPageState extends State<ShamFlixPlayerSettingsPage> {
+class _ShamTVPlayerSettingsPageState extends State<ShamTVPlayerSettingsPage> {
   String selectedPlayer = 'internal';
   bool loading = true;
 
@@ -4639,7 +4639,7 @@ class _ShamFlixPlayerSettingsPageState extends State<ShamFlixPlayerSettingsPage>
                 children: [
                   Text(appText('اختر المشغل الافتراضي لجميع الأفلام والحلقات والقنوات', 'Choose the default player for movies, episodes and channels', 'Film, bölüm ve kanallar için varsayılan oynatıcıyı seçin'), style: TextStyle(color: settingsSecondaryText)),
                   const SizedBox(height: 14),
-                  _playerOption('internal', 'المشغل الداخلي', 'تشغيل داخل تطبيق ShamFlix', Icons.smart_display),
+                  _playerOption('internal', 'المشغل الداخلي', 'تشغيل داخل تطبيق ShamTV', Icons.smart_display),
                   _playerOption('vlc', 'VLC', 'يتطلب تثبيت تطبيق VLC', Icons.play_circle),
                   _playerOption('mx', 'MX Player', 'يتطلب تثبيت تطبيق MX Player', Icons.ondemand_video),
                 ],
@@ -4767,14 +4767,14 @@ class _ChannelsPackagesPageState extends State<ChannelsPackagesPage> {
     final prefs = await SharedPreferences.getInstance();
     if (!mounted) return;
     setState(() {
-      sidebarWidth = (prefs.getDouble('shamflix_catalog_sidebar_width') ?? 110).clamp(90, 160).toDouble();
-      sidebarButtonSize = (prefs.getDouble('shamflix_catalog_sidebar_button') ?? 42).clamp(34, 56).toDouble();
-      sidebarButtonX = (prefs.getDouble('shamflix_catalog_button_x') ?? 2).clamp(0, 100).toDouble();
-      sidebarButtonY = (prefs.getDouble('shamflix_catalog_button_y') ?? 2).clamp(0, 100).toDouble();
-      packageFontSize = (prefs.getDouble('shamflix_catalog_package_font') ?? 11).clamp(9, 15).toDouble();
-      sectionFontSize = (prefs.getDouble('shamflix_catalog_section_font') ?? 12).clamp(10, 16).toDouble();
-      packageIconSize = (prefs.getDouble('shamflix_catalog_package_icon') ?? 15).clamp(12, 22).toDouble();
-      packageItemHeight = (prefs.getDouble('shamflix_catalog_package_height') ?? 38).clamp(30, 60).toDouble();
+      sidebarWidth = (prefs.getDouble('shamtv_catalog_sidebar_width') ?? 110).clamp(90, 160).toDouble();
+      sidebarButtonSize = (prefs.getDouble('shamtv_catalog_sidebar_button') ?? 42).clamp(34, 56).toDouble();
+      sidebarButtonX = (prefs.getDouble('shamtv_catalog_button_x') ?? 2).clamp(0, 100).toDouble();
+      sidebarButtonY = (prefs.getDouble('shamtv_catalog_button_y') ?? 2).clamp(0, 100).toDouble();
+      packageFontSize = (prefs.getDouble('shamtv_catalog_package_font') ?? 11).clamp(9, 15).toDouble();
+      sectionFontSize = (prefs.getDouble('shamtv_catalog_section_font') ?? 12).clamp(10, 16).toDouble();
+      packageIconSize = (prefs.getDouble('shamtv_catalog_package_icon') ?? 15).clamp(12, 22).toDouble();
+      packageItemHeight = (prefs.getDouble('shamtv_catalog_package_height') ?? 38).clamp(30, 60).toDouble();
     });
   }
 
@@ -5220,7 +5220,7 @@ class _ChannelsPackagesPageState extends State<ChannelsPackagesPage> {
     setState(() => starting = true);
     try {
       final prefs = await SharedPreferences.getInstance();
-      if (prefs.getBool('shamflix_wifi_only') == true) {
+      if (prefs.getBool('shamtv_wifi_only') == true) {
         final connections = await Connectivity().checkConnectivity();
         if (!connections.contains(ConnectivityResult.wifi)) {
           if (mounted) ScaffoldMessenger.of(context).showSnackBar(
@@ -5271,7 +5271,7 @@ class _ChannelsPackagesPageState extends State<ChannelsPackagesPage> {
         );
         return;
       }
-      await ShamFlixLocalStore.addHistory({
+      await ShamTVLocalStore.addHistory({
         'contentType': 'channel',
         'contentId': id,
         'title': valueOf(channel['name'], appText('قناة', 'Channel', 'Kanal')),
@@ -5284,7 +5284,7 @@ class _ChannelsPackagesPageState extends State<ChannelsPackagesPage> {
       await Navigator.push(
         context,
         MaterialPageRoute(
-          builder: (_) => ShamFlixPlayerPage(
+          builder: (_) => ShamTVPlayerPage(
             url: url,
             title: valueOf(channel['name'], appText('قناة', 'Channel', 'Kanal')),
             servers: servers,
@@ -5641,7 +5641,7 @@ class _HlsQualityVariant {
   const _HlsQualityVariant({required this.label, required this.url, this.height, this.bandwidth, this.serverIndex});
 }
 
-class ShamFlixPlayerPage extends StatefulWidget {
+class ShamTVPlayerPage extends StatefulWidget {
   final String url;
   final String title;
   final List<Map<String, dynamic>> servers;
@@ -5661,7 +5661,7 @@ class ShamFlixPlayerPage extends StatefulWidget {
   final VoidCallback? onClose;
   final Map<String, String> headers;
 
-  const ShamFlixPlayerPage({
+  const ShamTVPlayerPage({
     super.key,
     required this.url,
     required this.title,
@@ -5684,10 +5684,10 @@ class ShamFlixPlayerPage extends StatefulWidget {
   });
 
   @override
-  State<ShamFlixPlayerPage> createState() => _ShamFlixPlayerPageState();
+  State<ShamTVPlayerPage> createState() => _ShamTVPlayerPageState();
 }
 
-class _ShamFlixPlayerPageState extends State<ShamFlixPlayerPage> {
+class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
   // قائمة سرعات موحدة للوضعين العمودي والأفقي.
   static const List<double> _playbackSpeeds = [0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0];
   late final Player player;
@@ -5699,7 +5699,7 @@ class _ShamFlixPlayerPageState extends State<ShamFlixPlayerPage> {
   bool _welcomeVisible = false;
   bool _welcomeDontShowAgain = false;
   String _welcomeMessage = 'اهلا وسهلا بكم في تطبيق sham flix جميع الافلام والمسلسلات سيرفراتها تعمل باستمرار يرجى الانتظار عشر ثواني لجلب احدث سيرفر للمشاهدة';
-  static const String _welcomeDismissedKey = 'shamflix_player_welcome_dismissed';
+  static const String _welcomeDismissedKey = 'shamtv_player_welcome_dismissed';
   bool seeking = false;
   double seekValue = 0;
   bool landscape = true;
@@ -5743,7 +5743,7 @@ class _ShamFlixPlayerPageState extends State<ShamFlixPlayerPage> {
   List<VideoTrack> _dashQualityTracks = const [];
 
   String get _settingsPrefix =>
-      ShamFlixLocalStore.playerPrefix(widget.progressKey, widget.title);
+      ShamTVLocalStore.playerPrefix(widget.progressKey, widget.title);
 
   @override
   void initState() {
@@ -5816,7 +5816,7 @@ class _ShamFlixPlayerPageState extends State<ShamFlixPlayerPage> {
     if (saved == true) await _loadCurrentChannelOverlay();
   }
 
-  String get _liveFavoritesKey => 'shamflix_live_favorites_${AuthService.client.auth.currentUser?.id ?? 'guest'}';
+  String get _liveFavoritesKey => 'shamtv_live_favorites_${AuthService.client.auth.currentUser?.id ?? 'guest'}';
 
   Future<void> _loadLiveHiddenItems() async {
     try {
@@ -6037,7 +6037,7 @@ class _ShamFlixPlayerPageState extends State<ShamFlixPlayerPage> {
 
   Future<void> _setLandscape(bool value) async {
     final prefs = await SharedPreferences.getInstance();
-    final landscapeOnly = prefs.getBool('shamflix_force_landscape') ?? false;
+    final landscapeOnly = prefs.getBool('shamtv_force_landscape') ?? false;
     final shouldUseLandscape = landscapeOnly || value;
     landscape = shouldUseLandscape;
     await SystemChrome.setPreferredOrientations(
@@ -6246,7 +6246,7 @@ class _ShamFlixPlayerPageState extends State<ShamFlixPlayerPage> {
       final response = await request.close().timeout(const Duration(seconds: 15));
       if (response.statusCode < 200 || response.statusCode >= 400) {
         await response.drain<void>();
-        debugPrint('ShamFlix channel resolver: HTTP ${response.statusCode} for $uri');
+        debugPrint('ShamTV channel resolver: HTTP ${response.statusCode} for $uri');
         return key;
       }
 
@@ -6267,7 +6267,7 @@ class _ShamFlixPlayerPageState extends State<ShamFlixPlayerPage> {
         await iterator.cancel();
       }
       final body = utf8.decode(bytes, allowMalformed: true).trim();
-      debugPrint('ShamFlix channel resolver: ${response.statusCode} $contentType ${finalUri.path} (${bytes.length} bytes)');
+      debugPrint('ShamTV channel resolver: ${response.statusCode} $contentType ${finalUri.path} (${bytes.length} bytes)');
 
       if (body.startsWith('#EXTM3U')) return finalUri.toString();
 
@@ -6335,7 +6335,7 @@ class _ShamFlixPlayerPageState extends State<ShamFlixPlayerPage> {
     try {
       return await inspect(initialUri, 0);
     } catch (error) {
-      debugPrint('ShamFlix channel resolver failed: $error');
+      debugPrint('ShamTV channel resolver failed: $error');
       return rawUrl;
     } finally {
       client.close(force: true);
@@ -6613,7 +6613,7 @@ class _ShamFlixPlayerPageState extends State<ShamFlixPlayerPage> {
     final key = valueOf(server['id'] ?? server['server_name']);
     if (key.isEmpty) return;
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setString('shamflix_preferred_server_${widget.progressKey}', key);
+    await prefs.setString('shamtv_preferred_server_${widget.progressKey}', key);
   }
 
   Future<void> _restorePlaybackPosition(SharedPreferences prefs) async {
@@ -6682,7 +6682,7 @@ class _ShamFlixPlayerPageState extends State<ShamFlixPlayerPage> {
     if (duration <= Duration.zero) return;
     final prefs = await SharedPreferences.getInstance();
     await prefs.setInt('${_settingsPrefix}_position', position.inMilliseconds);
-    if (widget.progressKey.isNotEmpty) await ShamFlixLocalStore.updateProgress(widget.progressKey, position.inMilliseconds);
+    if (widget.progressKey.isNotEmpty) await ShamTVLocalStore.updateProgress(widget.progressKey, position.inMilliseconds);
   }
 
   Future<void> _savePlayerSetting(String key, Object value) async {
@@ -6711,7 +6711,7 @@ class _ShamFlixPlayerPageState extends State<ShamFlixPlayerPage> {
           ? valueOf(orderedServers.first['stream_url'])
           : valueOf(episode['stream_url']);
       if (url.isEmpty) { setState(() { opening = false; controlsVisible = true; }); return; }
-      await Navigator.of(context).pushReplacement(MaterialPageRoute(builder: (_) => ShamFlixPlayerPage(
+      await Navigator.of(context).pushReplacement(MaterialPageRoute(builder: (_) => ShamTVPlayerPage(
         url: url, title: title, servers: orderedServers, progressKey: 'episode-$id',
         contentType: 'episode', contentId: id,
         episodeQueue: widget.episodeQueue, episodeIndex: targetIndex,
@@ -7841,7 +7841,7 @@ class _ShamFlixPlayerPageState extends State<ShamFlixPlayerPage> {
       }
       final temporaryDirectory = await getTemporaryDirectory();
       final subtitleDirectory = Directory(
-        '${temporaryDirectory.path}${Platform.pathSeparator}shamflix_subtitles',
+        '${temporaryDirectory.path}${Platform.pathSeparator}shamtv_subtitles',
       );
       await subtitleDirectory.create(recursive: true);
       final safeName = picked.name.replaceAll(
@@ -7951,7 +7951,7 @@ class _ShamFlixPlayerPageState extends State<ShamFlixPlayerPage> {
       // بإعادة سياسة اتجاه التطبيق عند الرجوع إلى مشغل القناة.
       await _setLandscape(true);
       await Navigator.push(context, MaterialPageRoute(
-        builder: (_) => ShamFlixWebPage(
+        builder: (_) => ShamTVWebPage(
           url: url,
           title: widget.title,
           playerOnly: true,
@@ -8235,7 +8235,7 @@ void _toggleControlsLock() {
                                                   children: [
                                                     Text(_currentChannelTitle, maxLines: 1, overflow: TextOverflow.ellipsis,
                                                       style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.bold)),
-                                                    Text('SHAM FLIX PLAYER', style: TextStyle(color: gold, fontSize: 9, letterSpacing: 2, fontWeight: FontWeight.w700)),
+                                                    Text('SHAM TV PLAYER', style: TextStyle(color: gold, fontSize: 9, letterSpacing: 2, fontWeight: FontWeight.w700)),
                                                   ],
                                                 ),
                                               ),
@@ -8774,12 +8774,12 @@ void _toggleControlsLock() {
 }
 
 
-class ShamFlixServerResolverPage extends StatefulWidget {
+class ShamTVServerResolverPage extends StatefulWidget {
   final String url;
   final String title;
   final Map<String, String> headers;
 
-  const ShamFlixServerResolverPage({
+  const ShamTVServerResolverPage({
     super.key,
     required this.url,
     required this.title,
@@ -8787,10 +8787,10 @@ class ShamFlixServerResolverPage extends StatefulWidget {
   });
 
   @override
-  State<ShamFlixServerResolverPage> createState() => _ShamFlixServerResolverPageState();
+  State<ShamTVServerResolverPage> createState() => _ShamTVServerResolverPageState();
 }
 
-class _ShamFlixServerResolverPageState extends State<ShamFlixServerResolverPage> {
+class _ShamTVServerResolverPageState extends State<ShamTVServerResolverPage> {
   late final WebViewController controller;
   Timer? timeoutTimer;
   String currentUrl = '';
@@ -9019,7 +9019,7 @@ class _ShamFlixServerResolverPageState extends State<ShamFlixServerResolverPage>
 
   void _openOriginalPage() {
     Navigator.pushReplacement(context, MaterialPageRoute(
-      builder: (_) => ShamFlixWebPage(
+      builder: (_) => ShamTVWebPage(
         url: widget.url,
         title: widget.title,
         headers: _safeHeaders(),
@@ -9063,7 +9063,7 @@ class _ShamFlixServerResolverPageState extends State<ShamFlixServerResolverPage>
                       Text(
                         fallbackVisible
                             ? 'تعذّر استخراج رابط فيديو مباشر من هذا السيرفر.'
-                            : 'جارٍ استخراج رابط البث لتشغيله داخل ShamFlix…',
+                            : 'جارٍ استخراج رابط البث لتشغيله داخل ShamTV…',
                         textAlign: TextAlign.center,
                         style: const TextStyle(color: Colors.white70, fontSize: 14),
                       ),
@@ -9094,18 +9094,18 @@ class _ShamFlixServerResolverPageState extends State<ShamFlixServerResolverPage>
 }
 
 
-class ShamFlixWebPage extends StatefulWidget {
+class ShamTVWebPage extends StatefulWidget {
   final String url;
   final String title;
   final Map<String, String> headers;
   final bool playerOnly;
   final bool returnToPlayer;
   final ValueChanged<List<Map<String, dynamic>>>? onSourcesDetected;
-  const ShamFlixWebPage({super.key, required this.url, required this.title, this.headers = const {}, this.playerOnly = false, this.returnToPlayer = false, this.onSourcesDetected});
+  const ShamTVWebPage({super.key, required this.url, required this.title, this.headers = const {}, this.playerOnly = false, this.returnToPlayer = false, this.onSourcesDetected});
   @override
-  State<ShamFlixWebPage> createState() => _ShamFlixWebPageState();
+  State<ShamTVWebPage> createState() => _ShamTVWebPageState();
 }
-class _ShamFlixWebPageState extends State<ShamFlixWebPage> {
+class _ShamTVWebPageState extends State<ShamTVWebPage> {
   late final WebViewController controller;
   bool inspectingSources = false;
 
@@ -9309,7 +9309,7 @@ class _ShamFlixWebPageState extends State<ShamFlixWebPage> {
                         Navigator.pop(sheetContext);
                         if (direct) {
                           await Navigator.push(context, MaterialPageRoute(
-                            builder: (_) => ShamFlixPlayerPage(url: url, title: widget.title),
+                            builder: (_) => ShamTVPlayerPage(url: url, title: widget.title),
                           ));
                         } else {
                           await controller.loadRequest(Uri.parse(url));
@@ -9443,7 +9443,7 @@ class _ShamFlixWebPageState extends State<ShamFlixWebPage> {
   }
 }
 
-class ShamFlixSearch extends SearchDelegate {
+class ShamTVSearch extends SearchDelegate {
   String categoryFilter = 'الكل';
   String yearFilter = '';
   List<String> availableCategories = ['الكل'];
@@ -9693,4 +9693,4 @@ class ShamFlixSearch extends SearchDelegate {
 
 // آخر تعديل: إصلاح مراجع ألوان الصفحات العامة والتفاصيل والإعدادات والقنوات خارج صفحة الباقات | التاريخ: 2026-11-21 | الوقت: 23:50:00 بتوقيت تركيا
 
-// ShamFlix - آخر تعديل: استعادة الملف الأساسي وإضافة دعم الترجمات الخارجية وروابط البث الموسعة ومعالجة بدء التشغيل دون اتصال | التاريخ والوقت: 22/11/2026، 01:15 بتوقيت تركيا.
+// ShamTV - آخر تعديل: استعادة الملف الأساسي وإضافة دعم الترجمات الخارجية وروابط البث الموسعة ومعالجة بدء التشغيل دون اتصال | التاريخ والوقت: 22/11/2026، 01:15 بتوقيت تركيا.
