@@ -1,4 +1,4 @@
-name: Build ShamFlix test APK
+name: Build SHAM TV test APK
 # Test branch APK build: verify the owner dashboard changes before merge.
 
 on:
@@ -60,7 +60,7 @@ jobs:
       - name: Upload test APK
         uses: actions/upload-artifact@v4
         with:
-          name: ShamFlix-test-debug-apk
+          name: SHAM-TV-test-debug-apk
           path: build/app/outputs/flutter-apk/app-debug.apk
           if-no-files-found: error
           retention-days: 14
