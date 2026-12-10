@@ -1,0 +1,48 @@
+name: Check ShamFlix Edge Functions
+
+on:
+  push:
+    branches:
+      - fix/cleanup-stale-managed-playback-links
+  pull_request:
+    branches:
+      - main
+      - feature/universal-website-engine
+    paths:
+      - "supabase/functions/refresh-playback-link/**"
+      - "supabase/functions/movie-auto-monitor/**"
+      - "supabase/functions/series-auto-monitor/**"
+      - "supabase/functions/tv-channels-auto-sync/**"
+      - "supabase/functions/content-monitor-trigger/**"
+      - ".github/workflows/edge-function-check.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  deno-check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Setup Deno
+        uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+
+      - name: Type-check playback refresh function
+        run: deno check supabase/functions/refresh-playback-link/index.ts
+
+      - name: Type-check movie monitor
+        run: deno check supabase/functions/movie-auto-monitor/index.ts
+
+      - name: Type-check series monitor
+        run: deno check supabase/functions/series-auto-monitor/index.ts
+
+      - name: Type-check TV channel sync
+        run: deno check supabase/functions/tv-channels-auto-sync/index.ts
+
+      - name: Type-check background monitor trigger
+        run: deno check supabase/functions/content-monitor-trigger/index.ts

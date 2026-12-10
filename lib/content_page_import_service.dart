@@ -1,0 +1,690 @@
+import 'dart:convert';
+
+import 'package:http/http.dart' as http;
+
+import 'stream_source_detector.dart';
+
+/// Raised when a URL resolves to an authentication or site landing page,
+/// rather than an actual movie or series detail page.
+class ContentPageNotImportableException implements Exception {
+  const ContentPageNotImportableException(this.message);
+  final String message;
+  @override
+  String toString() => message;
+}
+
+/// Generic metadata importer for public movie/series pages.
+///
+/// Reads public page metadata and visible direct-media/iframe candidates.
+/// It does not extract protected player URLs, cookies, tokens, DRM data,
+/// or bypass site access controls.
+class ContentPageImportService {
+  static const int _maxHtmlBytes = 2 * 1024 * 1024;
+  static const int _maxRedirects = 4;
+
+  /// Rejects authentication routes and generic landing pages. Also checks
+  /// the returned title because some sites serve a login/home page at a
+  /// movie URL without changing the address.
+  static bool isRejectedContentPage(String rawUrl, {String? title}) {
+    final uri = Uri.tryParse(rawUrl.trim());
+    if (uri == null || uri.host.isEmpty) return true;
+
+    final path = uri.path.toLowerCase();
+    final segments = path.split('/').where((part) => part.isNotEmpty).toList();
+    const blockedRoutes = {
+      'login', 'signin', 'sign-in', 'log-in', 'auth', 'account',
+      'register', 'signup', 'sign-up', 'user', 'users',
+    };
+    if (segments.any(blockedRoutes.contains)) return true;
+    if (segments.isEmpty ||
+        (segments.length == 1 &&
+            const {'home', 'homepage', 'index', 'default'}.contains(segments.first))) {
+      return true;
+    }
+
+    final normalizedTitle = (title ?? '')
+        .toLowerCase()
+        .replaceAll(RegExp(r'[|ـ_]+'), ' ')
+        .replaceAll(RegExp(r'\\s+'), ' ')
+        .trim();
+    if (normalizedTitle.isEmpty) return false;
+
+    const loginMarkers = [
+      'تسجيل الدخول', 'تسجيل دخول', 'دخول إلى الحساب',
+      'login', 'sign in', 'signin', 'log in',
+    ];
+    if (loginMarkers.any(normalizedTitle.contains)) return true;
+
+    const homeMarkers = [
+      'الصفحة الرئيسية', 'الرئيسية', 'أحدث الأفلام والمسلسلات',
+      'latest movies and series', 'home page', 'homepage',
+    ];
+    final looksLikeHome = homeMarkers.any(normalizedTitle.contains);
+    if (looksLikeHome) return true;
+
+    // Akwam's SEO landing title can appear on arbitrary detail paths.
+    if (_isAkwamHost(uri.host) &&
+        normalizedTitle.contains('أكوام') &&
+        (normalizedTitle.contains('أحدث الأفلام') ||
+         normalizedTitle.contains('أحدث المسلسلات'))) {
+      return true;
+    }
+    return false;
+  }
+
+  static bool isRejectedContentHtml(String rawUrl, String html) {
+    final title = RegExp(
+      r'<title\b[^>]*>([\s\S]*?)</title>',
+      caseSensitive: false,
+    ).firstMatch(html)?.group(1)?.replaceAll(RegExp(r'<[^>]*>'), ' ').trim();
+    return isRejectedContentPage(rawUrl, title: title);
+  }
+
+  static bool _isAkwamHost(String host) {
+    final value = host.toLowerCase();
+    return value == 'akwam.ss' || value.endsWith('.akwam.ss') ||
+        RegExp(r'(^|\.)akwam\.[a-z]{2,}$').hasMatch(value);
+  }
+
+  static Future<Map<String, dynamic>> inspect(String rawUrl) async {
+    if (isRejectedContentPage(rawUrl)) {
+      throw const ContentPageNotImportableException(
+        'تم تجاهل صفحة تسجيل الدخول أو الصفحة الرئيسية؛ أدخل رابط صفحة الفيلم أو المسلسل نفسه.',
+      );
+    }
+    final initial = _validatedUri(rawUrl);
+    final client = http.Client();
+    try {
+      var uri = initial;
+      http.Response? response;
+      for (var redirect = 0; redirect <= _maxRedirects; redirect++) {
+        final request = http.Request('GET', uri)
+          ..followRedirects = false
+          ..headers.addAll({
+            'User-Agent': 'Mozilla/5.0 (Linux; Android 10) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36',
+            'Accept': 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.5',
+          });
+        final streamed = await client.send(request).timeout(
+          const Duration(seconds: 18),
+        );
+        if (streamed.statusCode >= 300 && streamed.statusCode < 400) {
+          final location = streamed.headers['location'];
+          await streamed.stream.drain();
+          if (location == null || location.isEmpty) {
+            throw Exception('الموقع أعاد تحويل غير صالح للرابط');
+          }
+          if (redirect == _maxRedirects) {
+            throw Exception('الموقع يحوّل بين صفحات كثيرة');
+          }
+          uri = _validatedUri(uri.resolve(location).toString());
+          continue;
+        }
+        response = await http.Response.fromStream(streamed);
+        break;
+      }
+
+      if (response == null) throw Exception('تعذر قراءة صفحة الموقع');
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        throw Exception('الموقع رفض قراءة الصفحة (HTTP ${response.statusCode})');
+      }
+      if (response.bodyBytes.length > _maxHtmlBytes) {
+        throw Exception('حجم صفحة الموقع أكبر من الحد المسموح للتحليل');
+      }
+      final contentType = response.headers['content-type']?.toLowerCase() ?? '';
+      if (contentType.isNotEmpty &&
+          !contentType.contains('text/html') &&
+          !contentType.contains('application/xhtml')) {
+        throw Exception('الرابط لا يشير إلى صفحة ويب HTML');
+      }
+
+      final html = utf8.decode(response.bodyBytes, allowMalformed: true);
+      final metadata = _parseHtml(html);
+      if (isRejectedContentPage(uri.toString(), title: metadata['title']?.toString())) {
+        throw const ContentPageNotImportableException(
+          'الصفحة التي أعادها الموقع هي تسجيل دخول أو صفحة رئيسية وليست صفحة فيلم أو مسلسل.',
+        );
+      }
+      final sources = <Map<String, dynamic>>[
+        ..._extractStreamSources(html, uri),
+      ];
+
+      // Akwam movie pages commonly keep the playable page behind a public
+      // /watch/ link. Follow that ordinary page just like the episode importer.
+      final isAkwam = uri.host.toLowerCase() == 'akwam.ss' ||
+          uri.host.toLowerCase().endsWith('.akwam.ss');
+      if (isAkwam && uri.path.toLowerCase().contains('/movie/')) {
+        String? watchUrl;
+        for (final match in RegExp(r'<a\b[^>]*>', caseSensitive: false).allMatches(html)) {
+          final attrs = _attributes(match.group(0)!);
+          final href = (attrs['href'] ?? '').trim();
+          if (href.isEmpty) continue;
+          final candidate = uri.resolve(href);
+          if (candidate.host.toLowerCase() == uri.host.toLowerCase() &&
+              candidate.path.toLowerCase().contains('/watch/')) {
+            try {
+              _validatedUri(candidate.toString());
+              watchUrl = candidate.toString();
+              break;
+            } catch (_) {}
+          }
+        }
+        if (watchUrl != null) {
+          final watchUri = _validatedUri(watchUrl);
+          final watchHtml = await _fetchPublicHtml(watchUri);
+          sources.addAll(_extractStreamSources(watchHtml, watchUri));
+          // لا نضيف صفحة المشاهدة على أكوام كسيرفر؛ نحتفظ فقط بمصادر البث المستخرجة من الصفحة العامة.
+        }
+      }
+
+      final uniqueSources = <String, Map<String, dynamic>>{};
+      for (final source in sources) {
+        final sourceUrl = source['url']?.toString() ?? '';
+        if (sourceUrl.isNotEmpty) uniqueSources[sourceUrl] = source;
+      }
+      metadata['stream_sources'] = uniqueSources.values.toList();
+      metadata['poster_url'] = _resolveImage(uri, metadata['poster_url']?.toString() ?? '');
+      metadata['backdrop_url'] = _resolveImage(uri, metadata['backdrop_url']?.toString() ?? '');
+      metadata['page_url'] = uri.toString();
+      metadata['source_host'] = uri.host;
+      if ((metadata['title']?.toString() ?? '').trim().isEmpty) {
+        throw Exception('وصلنا إلى الصفحة، لكن لم نجد عنواناً واضحاً للعمل');
+      }
+      return metadata;
+    } on http.ClientException {
+      throw Exception('تعذر الاتصال بالموقع');
+    } finally {
+      client.close();
+    }
+  }
+
+  /// Imports publicly visible episode links from an Akwam series page.
+  /// Only follows ordinary public episode/watch pages; it does not bypass
+  /// authentication, anti-bot challenges, DRM, or protected player controls.
+  static Future<List<Map<String, dynamic>>> inspectAkwamSeries(String rawUrl) async {
+    final seriesUri = _validatedUri(rawUrl);
+    if (seriesUri.host.toLowerCase() != 'akwam.ss' &&
+        !seriesUri.host.toLowerCase().endsWith('.akwam.ss')) {
+      throw Exception('استيراد الحلقات التلقائي متاح حالياً لصفحات أكوام');
+    }
+    final html = await _fetchPublicHtml(seriesUri);
+    final episodeLinks = <String, Map<String, String>>{};
+
+    void addEpisodeLink(String rawValue, String title) {
+      final normalized = rawValue.trim().replaceAll(r'\/', '/').replaceAll('&amp;', '&');
+      final routeMatch = RegExp(
+        r'''(?:https?://[^\s"'<>]+)?(/episode/[^\s"'<>\\]+)''',
+        caseSensitive: false,
+      ).firstMatch(normalized);
+      if (routeMatch == null) return;
+      final rawRoute = routeMatch.group(0)!;
+      final uri = Uri.tryParse(rawRoute.startsWith('/episode/')
+          ? seriesUri.resolve(rawRoute).toString()
+          : rawRoute);
+      if (uri == null || uri.host.toLowerCase() != seriesUri.host.toLowerCase()) return;
+      try { _validatedUri(uri.toString()); } catch (_) { return; }
+      final numberMatch = RegExp(r'(?:episode|الحلقة)[^0-9]{0,12}(\d+)', caseSensitive: false)
+              .firstMatch('$title $normalized') ??
+          RegExp(r'-(\d+)(?:[/?#]|$)').firstMatch(normalized);
+      final number = int.tryParse(numberMatch?.group(1) ?? '');
+      if (number == null || number < 1) return;
+      episodeLinks[uri.toString()] = {
+        'title': title.trim().isEmpty ? 'الحلقة $number' : title.trim(),
+        'number': '$number',
+      };
+    }
+
+    final anchorPattern = RegExp(r'<a\b[^>]*>[\s\S]*?</a>', caseSensitive: false);
+    for (final match in anchorPattern.allMatches(html)) {
+      final tag = match.group(0)!;
+      final opening = RegExp(r'<a\b[^>]*>', caseSensitive: false).firstMatch(tag)?.group(0);
+      if (opening == null) continue;
+      final attrs = _attributes(opening);
+      final title = _clean(attrs['title'] ?? attrs['aria-label'] ??
+          tag.replaceAll(RegExp(r'<[^>]*>'), ' '));
+      for (final key in ['href', 'data-href', 'data-url', 'data-link', 'data-src', 'onclick']) {
+        final value = attrs[key];
+        if (value != null && value.toLowerCase().contains('/episode/')) {
+          addEpisodeLink(value, title);
+        }
+      }
+      if (episodeLinks.length >= 80) break;
+    }
+
+    // Some layouts use buttons/cards with data attributes instead of anchors.
+    if (episodeLinks.length < 80) {
+      final tagPattern = RegExp(r'<(?:button|div|li)[^>]*>', caseSensitive: false);
+      for (final match in tagPattern.allMatches(html)) {
+        final attrs = _attributes(match.group(0)!);
+        final title = _clean(attrs['title'] ?? attrs['aria-label'] ?? attrs['data-title'] ?? '');
+        for (final key in ['href', 'data-href', 'data-url', 'data-link', 'data-src', 'onclick']) {
+          final value = attrs[key];
+          if (value != null && value.toLowerCase().contains('/episode/')) {
+            addEpisodeLink(value, title);
+          }
+        }
+        if (episodeLinks.length >= 80) break;
+      }
+    }
+
+    // Also collect public episode routes exposed in inline scripts/JSON.
+    if (episodeLinks.length < 80) {
+      final rawPattern = RegExp(
+        r'''(?:https?://[^\s"'<>]+)?/episode/[^\s"'<>\\]+''',
+        caseSensitive: false,
+      );
+      for (final match in rawPattern.allMatches(html.replaceAll(r'\/', '/'))) {
+        addEpisodeLink(match.group(0)!, '');
+        if (episodeLinks.length >= 80) break;
+      }
+    }
+    if (episodeLinks.isEmpty) {
+      throw Exception('لم أجد روابط حلقات ظاهرة في صفحة أكوام');
+    }
+
+    final episodes = <Map<String, dynamic>>[];
+    final ordered = episodeLinks.entries.toList()
+      ..sort((a, b) => int.parse(a.value['number']!).compareTo(int.parse(b.value['number']!)));
+    Future<Map<String, dynamic>> inspectEpisode(
+      MapEntry<String, Map<String, String>> entry,
+    ) async {
+      final episodeUri = _validatedUri(entry.key);
+      final episodeHtml = await _fetchPublicHtml(episodeUri);
+      final episodePageTitle = _clean(_parseHtml(episodeHtml)['title']);
+      final linkTitle = _clean(entry.value['title']);
+      final episodeNumberPattern = RegExp(
+        r'(?:الحلقة|حلقة|episode)\s*[:#-]?\s*(\d+)',
+        caseSensitive: false,
+      );
+      final pageNumberMatch = episodeNumberPattern.firstMatch(episodePageTitle) ??
+          episodeNumberPattern.firstMatch(linkTitle);
+      final resolvedEpisodeNumber = int.tryParse(pageNumberMatch?.group(1) ?? '') ??
+          int.parse(entry.value['number']!);
+      final resolvedEpisodeTitle = 'الحلقة $resolvedEpisodeNumber';
+      final watchUrl = _findPublicWatchUrl(episodeHtml, episodeUri);
+      final servers = <Map<String, dynamic>>[];
+      if (watchUrl != null) {
+        final watchUri = _validatedUri(watchUrl);
+        try {
+          final watchHtml = await _fetchPublicHtml(watchUri);
+          servers.addAll(_extractStreamSources(watchHtml, watchUri));
+        } catch (_) {}
+        // صفحة /watch/ ليست رابط بث، لذلك لا تُضاف إلى قائمة سيرفرات الحلقة.
+      }
+      return {
+        'episode_number': resolvedEpisodeNumber,
+        'title': resolvedEpisodeTitle,
+        'source_page_url': episodeUri.toString(),
+        'watch_url': watchUrl,
+        'servers': servers,
+      };
+    }
+
+    // Process small batches independently; one failed episode cannot cancel its siblings.
+    final failedEpisodeNumbers = <int>[];
+    for (var start = 0; start < ordered.length; start += 4) {
+      final batch = ordered.skip(start).take(4);
+      final inspected = await Future.wait(batch.map((entry) async {
+        try {
+          return await inspectEpisode(entry);
+        } catch (_) {
+          failedEpisodeNumbers.add(int.tryParse(entry.value['number'] ?? '') ?? 0);
+          return null;
+        }
+      }));
+      episodes.addAll(inspected.whereType<Map<String, dynamic>>());
+    }
+    if (episodes.isEmpty && failedEpisodeNumbers.isNotEmpty) {
+      throw Exception('تعذر قراءة صفحات الحلقات المتاحة؛ فشل فحص ${failedEpisodeNumbers.length} حلقة');
+    }
+    return episodes;
+  }
+
+  static Future<String> _fetchPublicHtml(Uri initial) async {
+    final client = http.Client();
+    try {
+      var uri = initial;
+      for (var redirect = 0; redirect <= _maxRedirects; redirect++) {
+        final request = http.Request('GET', uri)
+          ..followRedirects = false
+          ..headers.addAll({
+            'User-Agent': 'Mozilla/5.0 (Linux; Android 10) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36',
+            'Accept': 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.5',
+          });
+        final streamed = await client.send(request).timeout(const Duration(seconds: 18));
+        if (streamed.statusCode >= 300 && streamed.statusCode < 400) {
+          final location = streamed.headers['location'];
+          await streamed.stream.drain();
+          if (location == null || redirect == _maxRedirects) {
+            throw Exception('تعذر متابعة رابط إحدى الحلقات');
+          }
+          uri = _validatedUri(uri.resolve(location).toString());
+          continue;
+        }
+        final response = await http.Response.fromStream(streamed);
+        if (response.statusCode < 200 || response.statusCode >= 300) {
+          throw Exception('تعذر قراءة صفحة حلقة (HTTP ${response.statusCode})');
+        }
+        if (response.bodyBytes.length > _maxHtmlBytes) {
+          throw Exception('صفحة إحدى الحلقات أكبر من الحد المسموح');
+        }
+        return utf8.decode(response.bodyBytes, allowMalformed: true);
+      }
+      throw Exception('تجاوز الموقع عدد التحويلات المسموح');
+    } finally {
+      client.close();
+    }
+  }
+
+  static Uri _validatedUri(String raw) {
+    final uri = Uri.tryParse(raw.trim());
+    if (uri == null ||
+        (uri.scheme != 'https' && uri.scheme != 'http') ||
+        uri.host.isEmpty ||
+        uri.userInfo.isNotEmpty ||
+        (uri.hasPort && uri.port != 80 && uri.port != 443)) {
+      throw Exception('أدخل رابط صفحة صحيح يبدأ بـ HTTPS أو HTTP');
+    }
+    final host = uri.host.toLowerCase();
+    if (host == 'localhost' ||
+        host.endsWith('.localhost') ||
+        host == '0.0.0.0' ||
+        host == '::1' ||
+        host.startsWith('127.') ||
+        host.startsWith('10.') ||
+        host.startsWith('192.168.') ||
+        RegExp(r'^172\.(1[6-9]|2[0-9]|3[0-1])\.').hasMatch(host)) {
+      throw Exception('لا يمكن تحليل روابط الشبكات المحلية');
+    }
+    return uri;
+  }
+
+
+  static String? _findPublicWatchUrl(String html, Uri pageUri) {
+    final normalizedHtml = html.replaceAll(r'\/', '/').replaceAll('&amp;', '&');
+    final candidateValues = <String>[];
+    final tagPattern = RegExp(
+      r'<(?:a|button|iframe|frame|form|div|span)[^>]*>',
+      caseSensitive: false,
+    );
+    const urlAttributes = [
+      'href', 'src', 'action', 'data-href', 'data-url', 'data-src',
+      'data-lazy-src', 'data-embed', 'data-video', 'data-file', 'value',
+      'onclick',
+    ];
+    for (final match in tagPattern.allMatches(normalizedHtml)) {
+      final attrs = _attributes(match.group(0)!);
+      for (final key in urlAttributes) {
+        final value = attrs[key];
+        if (value != null && value.trim().isNotEmpty) candidateValues.add(value.trim());
+      }
+    }
+    final routePattern = RegExp(
+      r'''(?:https?://[^\s"'<>]+)?/watch/[^\s"'<>\\]+''',
+      caseSensitive: false,
+    );
+    for (final match in routePattern.allMatches(normalizedHtml)) {
+      candidateValues.add(match.group(0)!);
+    }
+    for (final value in candidateValues) {
+      final cleaned = value.replaceAll(r'\/', '/')
+          .replaceAll('&amp;', '&').replaceAll(r'\u0026', '&');
+      final routeMatch = RegExp(
+        r'''(?:https?://[^\s"'<>]+)?(/watch/[^\s"'<>\\]+)''',
+        caseSensitive: false,
+      ).firstMatch(cleaned);
+      if (routeMatch == null) continue;
+      final rawRoute = routeMatch.group(0)!;
+      final uri = Uri.tryParse(rawRoute.startsWith('/watch/')
+          ? pageUri.resolve(rawRoute).toString()
+          : rawRoute);
+      if (uri == null ||
+          uri.host.toLowerCase() != pageUri.host.toLowerCase() ||
+          !uri.path.toLowerCase().contains('/watch/')) continue;
+      try {
+        _validatedUri(uri.toString());
+        return uri.toString();
+      } catch (_) {}
+    }
+    return null;
+  }
+
+  static List<Map<String, dynamic>> _extractStreamSources(String html, Uri pageUri) {
+    final found = <String, Map<String, dynamic>>{};
+
+    bool isDirectMedia(Uri uri) => RegExp(
+      r'\.(?:m3u8|mp4|mkv|m4v|mov|webm|avi|wmv|flv|mpg|mpeg|3gp|ts|mpd)$',
+      caseSensitive: false,
+    ).hasMatch(uri.path);
+
+    bool isGenericPage(Uri uri) =>
+        uri.path == '/' ||
+        RegExp(r'\.(?:jpe?g|png|gif|webp|svg|css|js|pdf|zip|woff2?|ico)$', caseSensitive: false).hasMatch(uri.path) ||
+        RegExp(r'/(?:movies?|films?|series|shows?|episodes?|episode|seasons?|profile|favorite|favorites|contactus|recent|category|categories|tag|genre|login|register|search|about)(?:/|$)', caseSensitive: false).hasMatch(uri.path);
+
+    bool isPlayerEmbed(Uri uri) {
+      if (isDirectMedia(uri)) return true;
+      if (isGenericPage(uri)) return false;
+      final playerPath = RegExp(r'/(?:embed|player|video|stream|e|d|v)/[^/]+(?:/|$)', caseSensitive: false).hasMatch(uri.path) ||
+          RegExp(r'/(?:embed|player)\.php$', caseSensitive: false).hasMatch(uri.path);
+      if (!playerPath) return false;
+      if (uri.host.toLowerCase() == pageUri.host.toLowerCase() &&
+          !RegExp(r'/(?:embed|player|video|stream)/', caseSensitive: false).hasMatch(uri.path)) return false;
+      if (RegExp(r'(?:facebook\.com|fbcdn\.net|instagram\.com|twitter\.com|x\.com|tiktok\.com)$', caseSensitive: false).hasMatch(uri.host)) return false;
+      return true;
+    }
+
+    void add(String? raw, {required String kind, required bool embed}) {
+      if (raw == null || raw.trim().isEmpty) return;
+      final cleaned = raw.trim().replaceAll('&amp;', '&').replaceAll(r'\/', '/');
+      final resolved = Uri.tryParse(cleaned);
+      if (resolved == null) return;
+      final uri = pageUri.resolveUri(resolved);
+      if ((uri.scheme != 'http' && uri.scheme != 'https') ||
+          (embed ? !isPlayerEmbed(uri) : !isDirectMedia(uri))) return;
+      try { _validatedUri(uri.toString()); } catch (_) { return; }
+      final url = uri.toString();
+      found[url] = {
+        'url': url,
+        'name': StreamSourceDetector.sourceName(url),
+        'kind': isDirectMedia(uri) ? 'media' : kind,
+      };
+    }
+
+    for (final match in RegExp(r'<(?:iframe|frame|embed)\b[^>]*>', caseSensitive: false).allMatches(html)) {
+      final attrs = _attributes(match.group(0)!);
+      for (final key in ['src','data-src','data-lazy-src','data-url','data-embed','data-video','data-href','data-file']) {
+        add(attrs[key], kind: 'iframe', embed: true);
+      }
+    }
+    for (final match in RegExp(r'<(?:video|source)\b[^>]*>', caseSensitive: false).allMatches(html)) {
+      final attrs = _attributes(match.group(0)!);
+      for (final key in ['src','data-src','data-lazy-src','data-url','data-file']) {
+        add(attrs[key], kind: 'media', embed: false);
+      }
+    }
+    final normalized = html.replaceAll(r'\/', '/').replaceAll(r'\u0026', '&').replaceAll('&amp;', '&');
+    final directPattern = RegExp(
+      r'''https?://[^\s"'<>\\]+?\.(?:m3u8|mp4|mkv|m4v|mov|webm|avi|wmv|flv|mpg|mpeg|3gp|ts|mpd)(?:\?[^\s"'<>]*)?''',
+      caseSensitive: false,
+    );
+    for (final match in directPattern.allMatches(normalized)) {
+      add(match.group(0), kind: 'media', embed: false);
+      if (found.length >= 80) break;
+    }
+    return found.values.take(80).toList();
+  }
+
+  static Map<String, dynamic> _parseHtml(String html) {
+    final meta = <String, String>{};
+    for (final match in RegExp(r'<meta\b[^>]*>', caseSensitive: false).allMatches(html)) {
+      final tag = match.group(0)!;
+      final attrs = _attributes(tag);
+      final key = (attrs['property'] ?? attrs['name'] ?? attrs['itemprop'] ?? '').toLowerCase();
+      final value = attrs['content'] ?? '';
+      if (key.isNotEmpty && value.isNotEmpty) meta[key] = _clean(value);
+    }
+
+    final titleTag = RegExp(r'<title\b[^>]*>([\s\S]*?)</title>', caseSensitive: false)
+        .firstMatch(html)?.group(1);
+    final jsonLd = <Map<String, dynamic>>[];
+    for (final match in RegExp(
+      r"""<script\b[^>]*type=["\']application/ld\+json["\'][^>]*>([\s\S]*?)</script>""",
+      caseSensitive: false,
+    ).allMatches(html)) {
+      try {
+        final decoded = jsonDecode(match.group(1)!.trim());
+        _collectJsonLd(decoded, jsonLd);
+      } catch (_) {
+        // Ignore malformed structured data and keep standard page metadata.
+      }
+    }
+
+    final structured = jsonLd.firstWhere(
+      (item) => _hasMediaType(item),
+      orElse: () => jsonLd.isNotEmpty ? jsonLd.first : <String, dynamic>{},
+    );
+    final title = _firstNonEmpty([
+      structured['name'],
+      structured['headline'],
+      meta['og:title'],
+      meta['twitter:title'],
+      meta['title'],
+      titleTag,
+    ]);
+    final description = _firstNonEmpty([
+      structured['description'],
+      meta['og:description'],
+      meta['twitter:description'],
+      meta['description'],
+    ]);
+    final structuredImage = _firstImage(structured['image']);
+    final image = structuredImage.isNotEmpty
+        ? structuredImage
+        : _firstNonEmpty([meta['og:image'], meta['twitter:image'], meta['image']]);
+    final date = _firstNonEmpty([
+      structured['datePublished'],
+      structured['dateCreated'],
+      meta['article:published_time'],
+      meta['release_date'],
+    ]);
+    final ratingValue = _nestedValue(structured['aggregateRating'], 'ratingValue') ??
+        meta['rating'];
+    final genres = structured['genre'] ?? meta['genre'];
+    final director = _personNames(structured['director']);
+    final actors = _personNames(structured['actor']);
+
+    return {
+      'title': _clean(title),
+      'description': _clean(description),
+      'poster_url': image,
+      'backdrop_url': _firstNonEmpty([
+        meta['og:image:secure_url'],
+        meta['twitter:image'],
+      ]),
+      'release_year': _year(date),
+      'rating': double.tryParse(ratingValue?.toString() ?? ''),
+      'category': genres is List ? genres.map(_clean).join('، ') : _clean(genres),
+      'director': director,
+      'cast': actors,
+      'media_type': _mediaType(structured),
+    };
+  }
+
+  static Map<String, String> _attributes(String tag) {
+    final result = <String, String>{};
+    final pattern = RegExp(r'''([a-zA-Z_:][-a-zA-Z0-9_:.]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))''');
+    for (final match in pattern.allMatches(tag)) {
+      result[match.group(1)!.toLowerCase()] =
+          match.group(2) ?? match.group(3) ?? match.group(4) ?? '';
+    }
+    return result;
+  }
+
+  static void _collectJsonLd(dynamic value, List<Map<String, dynamic>> output) {
+    if (value is List) {
+      for (final item in value) {
+        _collectJsonLd(item, output);
+      }
+    } else if (value is Map) {
+      final map = Map<String, dynamic>.from(value);
+      output.add(map);
+      final graph = map['@graph'];
+      if (graph != null) _collectJsonLd(graph, output);
+      final main = map['mainEntity'];
+      if (main != null) _collectJsonLd(main, output);
+    }
+  }
+
+  static bool _hasMediaType(Map<String, dynamic> item) =>
+      _mediaType(item) != 'unknown';
+
+  static String _mediaType(Map<String, dynamic> item) {
+    final raw = item['@type'];
+    final types = raw is List ? raw.map((e) => e.toString()).join(' ') : raw?.toString() ?? '';
+    final value = types.toLowerCase();
+    if (value.contains('movie') || value.contains('tvseries') || value.contains('series')) {
+      return value.contains('movie') ? 'movie' : 'series';
+    }
+    return 'unknown';
+  }
+
+  static dynamic _nestedValue(dynamic value, String key) {
+    if (value is Map) return value[key];
+    return null;
+  }
+
+  static String _firstImage(dynamic value) {
+    if (value is String) return value;
+    if (value is List && value.isNotEmpty) return _firstImage(value.first);
+    if (value is Map) return _firstNonEmpty([value['url'], value['contentUrl']]);
+    return '';
+  }
+
+  static String _personNames(dynamic value) {
+    if (value == null) return '';
+    final values = value is List ? value : [value];
+    return values.map((person) {
+      if (person is Map) return _clean(person['name']);
+      return _clean(person);
+    }).where((name) => name.isNotEmpty).join('، ');
+  }
+
+  static String _firstNonEmpty(Iterable<dynamic> values) {
+    for (final value in values) {
+      if (value == null) continue;
+      final text = value.toString().trim();
+      if (text.isNotEmpty && text != 'null') return text;
+    }
+    return '';
+  }
+
+  static String _resolveImage(Uri pageUri, String value) {
+    if (value.trim().isEmpty) return '';
+    final imageUri = Uri.tryParse(value.trim());
+    if (imageUri == null) return '';
+    return pageUri.resolveUri(imageUri).toString();
+  }
+
+  static String _year(String value) {
+    final match = RegExp(r'\b(19|20)\d{2}\b').firstMatch(value);
+    return match?.group(0) ?? '';
+  }
+
+  static String _clean(dynamic value) {
+    if (value == null) return '';
+    var text = value.toString().replaceAll(RegExp(r'<[^>]*>'), ' ').trim();
+    const entities = {
+      '&amp;': '&',
+      '&quot;': '"',
+      '&#39;': "'",
+      '&apos;': "'",
+      '&lt;': '<',
+      '&gt;': '>',
+      '&nbsp;': ' ',
+    };
+    entities.forEach((key, replacement) {
+      text = text.replaceAll(key, replacement);
+    });
+    return text.replaceAll(RegExp(r'\s+'), ' ').trim();
+  }
+}

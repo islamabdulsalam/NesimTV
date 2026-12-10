@@ -1,0 +1,292 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+
+import 'admin_auth_service.dart';
+import 'app_theme.dart';
+import 'movie_monitor_page.dart';
+import 'series_monitor_page.dart';
+import 'tv_sources_settings_page.dart';
+
+class AutomaticMonitoringPage extends StatefulWidget {
+  const AutomaticMonitoringPage({super.key});
+
+  @override
+  State<AutomaticMonitoringPage> createState() => _AutomaticMonitoringPageState();
+}
+
+class _AutomaticMonitoringPageState extends State<AutomaticMonitoringPage> {
+  Map<String, dynamic>? _latestRun;
+  bool _loading = true;
+  bool _starting = false;
+  String? _error;
+  Timer? _pollTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadLatest();
+    _pollTimer = Timer.periodic(const Duration(seconds: 5), (_) {
+      _loadLatest(silent: true);
+    });
+  }
+
+  @override
+  void dispose() {
+    _pollTimer?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _loadLatest({bool silent = false}) async {
+    if (!AuthService.isLoggedIn || !AuthService.isAdmin) return;
+    if (!silent && mounted) setState(() => _loading = true);
+    try {
+      final rows = await AuthService.client.from('content_monitor_runs')
+          .select('id,status,movies_done,series_done,channels_done,movies_error,series_error,channels_error,started_at,finished_at,created_at')
+          .order('created_at', ascending: false)
+          .limit(1);
+      if (!mounted) return;
+      setState(() {
+        _latestRun = rows.isEmpty ? null : Map<String, dynamic>.from(rows.first);
+        _error = null;
+        _loading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = e.toString();
+        _loading = false;
+      });
+    }
+  }
+
+  Future<void> _startScan() async {
+    if (_starting) return;
+    setState(() => _starting = true);
+    try {
+      final response = await AuthService.client.functions.invoke(
+        'content-monitor-trigger',
+        body: const <String, dynamic>{},
+      );
+      if (response.status < 200 || response.status >= 300) {
+        throw Exception(response.data?.toString() ?? 'تعذر بدء الفحص');
+      }
+      await _loadLatest(silent: true);
+      if (!mounted) return;
+      final data = response.data;
+      final alreadyRunning = data is Map && data['already_running'] == true;
+      _message(alreadyRunning
+          ? 'الفحص يعمل بالفعل بالخلفية، تم عرض حالته الحالية'
+          : 'بدأ فحص القنوات والأفلام والمسلسلات بالخلفية');
+    } catch (e) {
+      if (mounted) _message('تعذر بدء الفحص: $e', error: true);
+    } finally {
+      if (mounted) setState(() => _starting = false);
+    }
+  }
+
+  void _message(String value, {bool error = false}) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(value),
+      backgroundColor: error ? Colors.red.shade800 : null,
+    ));
+  }
+
+  String _date(dynamic value) {
+    final date = DateTime.tryParse(value?.toString() ?? '')?.toLocal();
+    if (date == null) return 'غير متوفر';
+    String two(int n) => n.toString().padLeft(2, '0');
+    return '${date.year}/${two(date.month)}/${two(date.day)} • ${two(date.hour)}:${two(date.minute)}';
+  }
+
+  String _runLabel(String? status) {
+    switch (status) {
+      case 'running': return 'الفحص يعمل بالخلفية';
+      case 'completed': return 'اكتمل الفحص بنجاح';
+      case 'partial': return 'اكتمل الفحص مع وجود أخطاء';
+      case 'failed': return 'فشل الفحص';
+      default: return 'لم يبدأ فحص يدوي بعد';
+    }
+  }
+
+  Color _runColor(String? status) {
+    switch (status) {
+      case 'running': return Colors.blueAccent;
+      case 'completed': return Colors.green;
+      case 'partial': return Colors.orangeAccent;
+      case 'failed': return Colors.redAccent;
+      default: return AppTheme.secondaryText;
+    }
+  }
+
+  String _partLabel(dynamic done, dynamic error) {
+    if (done != true) return 'قيد التنفيذ أو بانتظار دورها';
+    if (error != null && error.toString().isNotEmpty) return 'انتهى مع أخطاء';
+    return 'اكتمل';
+  }
+
+  Widget _categoryCard({
+    required IconData icon,
+    required String title,
+    required String subtitle,
+    required String status,
+    required VoidCallback onTap,
+  }) {
+    return Card(
+      color: AppTheme.panel,
+      margin: const EdgeInsets.only(bottom: 10),
+      child: ListTile(
+        leading: Icon(icon, color: AppTheme.primary, size: 28),
+        title: Text(title, style: TextStyle(color: AppTheme.text, fontWeight: FontWeight.bold)),
+        subtitle: Text('$subtitle\n$status',
+          style: TextStyle(color: AppTheme.secondaryText, fontSize: 12)),
+        isThreeLine: true,
+        trailing: Icon(Icons.chevron_left, color: AppTheme.primary),
+        onTap: onTap,
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!AuthService.isLoggedIn || !AuthService.isAdmin) {
+      return Scaffold(
+        backgroundColor: AppTheme.background,
+        appBar: AppBar(title: const Text('المراقبة التلقائية')),
+        body: const Center(child: Text('ليس لديك صلاحية الوصول')),
+      );
+    }
+
+    final run = _latestRun;
+    final runStatus = run?['status']?.toString();
+    return Directionality(
+      textDirection: TextDirection.rtl,
+      child: Scaffold(
+        backgroundColor: AppTheme.background,
+        appBar: AppBar(
+          backgroundColor: AppTheme.background,
+          title: Text('المراقبة التلقائية', style: TextStyle(color: AppTheme.primary)),
+          actions: [
+            IconButton(
+              tooltip: 'تحديث الحالة',
+              onPressed: () => _loadLatest(),
+              icon: const Icon(Icons.refresh),
+            ),
+          ],
+        ),
+        body: _loading
+            ? Center(child: CircularProgressIndicator(color: AppTheme.primary))
+            : ListView(
+                padding: const EdgeInsets.all(14),
+                children: [
+                  Card(
+                    color: AppTheme.panel,
+                    child: Padding(
+                      padding: const EdgeInsets.all(16),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Text('فحص جميع السيرفرات', style: TextStyle(
+                            color: AppTheme.primary, fontSize: 17, fontWeight: FontWeight.bold)),
+                          const SizedBox(height: 7),
+                          Text('ابدأ فحص القنوات والأفلام والمسلسلات فوراً. سيستمر الفحص على الخادم بالخلفية حتى لو غادرت هذه الصفحة.',
+                            style: TextStyle(color: AppTheme.secondaryText, fontSize: 12)),
+                          const SizedBox(height: 14),
+                          FilledButton.icon(
+                            onPressed: _starting ? null : _startScan,
+                            icon: _starting
+                                ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                                : const Icon(Icons.radar),
+                            label: Text(_starting ? 'جارٍ بدء الفحص...' : runStatus == 'running' ? 'الفحص يعمل • تحديث الحالة' : 'فحص السيرفرات الآن'),
+                            style: FilledButton.styleFrom(
+                              backgroundColor: AppTheme.primary,
+                              foregroundColor: Colors.black,
+                              padding: const EdgeInsets.symmetric(vertical: 13),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Card(
+                    color: AppTheme.panel,
+                    child: Padding(
+                      padding: const EdgeInsets.all(14),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Row(children: [
+                            Expanded(child: Text(_runLabel(runStatus),
+                              style: TextStyle(color: _runColor(runStatus), fontWeight: FontWeight.bold))),
+                            if (runStatus == 'running')
+                              const SizedBox(width: 16, height: 16,
+                                child: CircularProgressIndicator(strokeWidth: 2)),
+                          ]),
+                          const SizedBox(height: 6),
+                          Text('آخر بدء: ${_date(run?['started_at'])}',
+                            style: TextStyle(color: AppTheme.secondaryText, fontSize: 11)),
+                          if (run?['finished_at'] != null)
+                            Text('انتهى: ${_date(run?['finished_at'])}',
+                              style: TextStyle(color: AppTheme.secondaryText, fontSize: 11)),
+                          if (run != null) ...[
+                            const Divider(height: 20),
+                            Text('القنوات: ${_partLabel(run['channels_done'], run['channels_error'])}',
+                              style: TextStyle(color: AppTheme.text, fontSize: 12)),
+                            if ((run['channels_error']?.toString() ?? '').isNotEmpty)
+                              Text(run['channels_error'].toString(), style: const TextStyle(color: Colors.orangeAccent, fontSize: 11)),
+                            const SizedBox(height: 5),
+                            Text('الأفلام: ${_partLabel(run['movies_done'], run['movies_error'])}',
+                              style: TextStyle(color: AppTheme.text, fontSize: 12)),
+                            if ((run['movies_error']?.toString() ?? '').isNotEmpty)
+                              Text(run['movies_error'].toString(), style: const TextStyle(color: Colors.orangeAccent, fontSize: 11)),
+                            const SizedBox(height: 5),
+                            Text('المسلسلات: ${_partLabel(run['series_done'], run['series_error'])}',
+                              style: TextStyle(color: AppTheme.text, fontSize: 12)),
+                            if ((run['series_error']?.toString() ?? '').isNotEmpty)
+                              Text(run['series_error'].toString(), style: const TextStyle(color: Colors.orangeAccent, fontSize: 11)),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ),
+                  if (_error != null)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 8),
+                      child: Text(_error!, style: const TextStyle(color: Colors.redAccent)),
+                    ),
+                  const SizedBox(height: 12),
+                  Text('حالة كل مصدر بالتفصيل', style: TextStyle(
+                    color: AppTheme.primary, fontWeight: FontWeight.bold, fontSize: 15)),
+                  const SizedBox(height: 8),
+                  _categoryCard(
+                    icon: Icons.tv,
+                    title: 'سيرفرات القنوات التلفزيونية',
+                    subtitle: 'حالة كل مصدر وعدد القنوات التي تمت مزامنتها',
+                    status: 'فحص دوري كل 15 دقيقة',
+                    onTap: () => Navigator.push(context, MaterialPageRoute(
+                      builder: (_) => const TvSourcesSettingsPage())),
+                  ),
+                  _categoryCard(
+                    icon: Icons.movie_outlined,
+                    title: 'سيرفرات الأفلام',
+                    subtitle: 'حالة كل قسم أفلام وعدد الأفلام المضافة',
+                    status: 'فحص دوري كل 15 دقيقة',
+                    onTap: () => Navigator.push(context, MaterialPageRoute(
+                      builder: (_) => const MovieMonitorPage())),
+                  ),
+                  _categoryCard(
+                    icon: Icons.live_tv_outlined,
+                    title: 'سيرفرات المسلسلات',
+                    subtitle: 'حالة كل قسم مسلسل وعدد الحلقات المضافة',
+                    status: 'فحص دوري كل 15 دقيقة',
+                    onTap: () => Navigator.push(context, MaterialPageRoute(
+                      builder: (_) => const SeriesMonitorPage())),
+                  ),
+                ],
+              ),
+      ),
+    );
+  }
+}

@@ -1,0 +1,46 @@
+name: shamflix
+description: ShamFlix - Movies, Series and Live TV
+publish_to: 'none'
+version: 1.0.1+3
+
+environment:
+  sdk: '>=3.3.0 <4.0.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_localizations:
+    sdk: flutter
+  shared_preferences: ^2.2.2
+  connectivity_plus: ^6.1.4
+  http: ^1.2.2
+  supabase_flutter: ^2.8.0
+  app_links: ^6.4.1
+  video_player: ^2.8.2
+  android_intent_plus: ^5.3.1
+  media_kit: ^1.2.6
+  media_kit_video: ^2.0.1
+  file_picker: ^8.3.7
+  media_kit_libs_video: ^1.0.7
+  webview_flutter: ^4.13.1
+  url_launcher: ^6.1.9
+  path_provider: ^2.1.5
+  open_filex: ^5.0.0
+  workmanager: ^0.10.10
+  permission_handler: ^12.0.1
+  package_info_plus: ^8.3.1
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+
+flutter:
+  uses-material-design: true
+# ShamFlix - آخر تحديث: 21-11-2026
+# تمت إضافة اعتمادي video_player و url_launcher للمشغل الداخلي والخارجي.
+# ShamFlix - آخر تحديث: 21-11-2026
+# إضافة media_kit/libmpv لدعم صيغ فيديو متعددة، وWebView لصفحات مواقع المشاهدة.
+# ShamFlix - آخر تحديث: 21-11-2026
+# استخدام path_provider لمسح الملفات المؤقتة وتجهيز تحديث التطبيق الداخلي.
+# ShamFlix - آخر تحديث: إضافة file_picker لاختيار ملفات الترجمة الخارجية | التاريخ والوقت: 22/11/2026, 00:29:37 بتوقيت تركيا.
+# تم تحديث file_picker إلى 8.3.7 لدعم Flutter Android embedding الحديث مع الحفاظ على API المستخدمة.

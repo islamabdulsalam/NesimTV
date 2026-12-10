@@ -1,0 +1,144 @@
+name: Build Flutter APK
+
+on:
+  pull_request:
+    branches:
+      - main
+      - feature/player-external-subtitles
+  push:
+    branches:
+      - main
+      - feature/player-external-subtitles
+  workflow_dispatch:
+    inputs:
+      flutter_version:
+        description: 'Flutter version'
+        required: true
+        default: '3.47.2'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: shamflix-release-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Setup Gradle Cache
+        uses: actions/cache@v5
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-gradle-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties') }}
+          restore-keys: |
+            ${{ runner.os }}-gradle-
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ github.event.inputs.flutter_version || '3.47.2' }}
+          cache: true
+          channel: stable
+
+      - name: Get dependencies
+        run: flutter pub get
+
+      - name: Analyze Dart code
+        run: flutter analyze --no-fatal-warnings --no-fatal-infos
+
+      - name: Configure Android release signing
+        if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          set -euo pipefail
+          : "${ANDROID_KEYSTORE_BASE64:?Missing ANDROID_KEYSTORE_BASE64 secret}"
+          : "${ANDROID_KEYSTORE_PASSWORD:?Missing ANDROID_KEYSTORE_PASSWORD secret}"
+          : "${ANDROID_KEY_PASSWORD:?Missing ANDROID_KEY_PASSWORD secret}"
+          : "${ANDROID_KEY_ALIAS:?Missing ANDROID_KEY_ALIAS secret}"
+          umask 077
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > android/app/upload-keystore.jks
+          {
+            printf 'storePassword=%s\n' "$ANDROID_KEYSTORE_PASSWORD"
+            printf 'keyPassword=%s\n' "$ANDROID_KEY_PASSWORD"
+            printf 'keyAlias=%s\n' "$ANDROID_KEY_ALIAS"
+            printf 'storeFile=app/upload-keystore.jks\n'
+          } > android/key.properties
+
+      - name: Calculate unique Android build number
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        id: version
+        run: |
+          set -euo pipefail
+          VERSION="$(sed -n 's/^version: *//p' pubspec.yaml | tr -d '[:space:]')"
+          VERSION_NAME="${VERSION%%+*}"
+          BASE_BUILD="${VERSION##*+}"
+          if [ -z "$VERSION_NAME" ] || [ -z "$BASE_BUILD" ] || [ "$VERSION_NAME" = "$BASE_BUILD" ] || ! [[ "$BASE_BUILD" =~ ^[0-9]+$ ]]; then
+            echo "Invalid pubspec.yaml version. Expected format: 1.2.3+45"
+            exit 1
+          fi
+          LATEST_TAG_BUILD="$(git ls-remote --tags origin "refs/tags/v${VERSION_NAME}+*" | awk -F+ '{print $NF}' | grep -E '^[0-9]+$' | sort -n | tail -1 || true)"
+          MAX_BUILD="$BASE_BUILD"
+          if [ -n "$LATEST_TAG_BUILD" ] && [ "$LATEST_TAG_BUILD" -gt "$MAX_BUILD" ]; then
+            MAX_BUILD="$LATEST_TAG_BUILD"
+          fi
+          BUILD_NUMBER=$((MAX_BUILD + 1))
+          echo "VERSION_NAME=$VERSION_NAME" >> "$GITHUB_ENV"
+          echo "BUILD_NUMBER=$BUILD_NUMBER" >> "$GITHUB_ENV"
+          echo "Using unique ShamFlix version $VERSION_NAME+$BUILD_NUMBER"
+
+      - name: Build APK
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: flutter build apk --release --build-name "$VERSION_NAME" --build-number "$BUILD_NUMBER"
+
+      - name: Verify APK signature
+        if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
+        run: |
+          APK=build/app/outputs/flutter-apk/app-release.apk
+          test -f "$APK"
+          "$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -n 1)/apksigner" verify --verbose --print-certs "$APK"
+
+      - name: Upload APK artifact
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-release
+          path: build/app/outputs/flutter-apk/*.apk
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Publish permanent GitHub Release
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG="v${VERSION_NAME}+${BUILD_NUMBER}"
+          APK="build/app/outputs/flutter-apk/app-release.apk"
+          test -s "$APK"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG already exists. Automatic version calculation failed."
+            exit 1
+          fi
+          cp "$APK" ShamFlix.apk
+          gh release create "$TAG" ShamFlix.apk \
+            --title "ShamFlix ${VERSION_NAME} (Build ${BUILD_NUMBER})" \
+            --notes "ShamFlix version ${VERSION_NAME}, Android build ${BUILD_NUMBER}."
+
+# ShamFlix - automatic unique Android build number and permanent release.

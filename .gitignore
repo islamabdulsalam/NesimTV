@@ -1,0 +1,18 @@
+*.iml
+.dart_tool/
+.idea/
+.packages
+.pub/
+build/
+*.swp
+.flutter-plugins
+.flutter-plugins-dependencies
+
+# Android release signing secrets - never commit these files
+android/key.properties
+android/*.jks
+android/*.keystore
+*.jks
+*.keystore
+
+/android/local.properties

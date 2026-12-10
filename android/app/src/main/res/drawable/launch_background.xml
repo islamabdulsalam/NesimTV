@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:drawable="@color/shamflix_launch_background" />
+    <item
+        android:gravity="center"
+        android:drawable="@drawable/shamflix_splash_logo" />
+</layer-list>
+<!-- آخر تعديل: إنشاء خلفية إقلاع داكنة مع شعار SHAM FLIX | التاريخ: 2026-11-21 | الوقت: 23:05:00 بتوقيت تركيا -->
