@@ -1,4 +1,4 @@
-name: Check ShamFlix Edge Functions
+name: Check SHAM TV Edge Functions
 
 on:
   push:
