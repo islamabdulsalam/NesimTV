@@ -2,9 +2,9 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'admin_auth_service.dart';
 
-/// Cloud sync and engagement APIs for ShamFlix.
+/// Cloud sync and engagement APIs for ShamTV.
 /// All user-owned rows are additionally protected by Supabase RLS.
-class ShamFlixCloudService {
+class ShamTVCloudService {
   static SupabaseClient get _client => AuthService.client;
   static String? get _userId => _client.auth.currentUser?.id;
 
@@ -242,6 +242,6 @@ class ShamFlixCloudService {
   }
 }
 
-// ShamFlix - آخر تحديث: 21-11-2026
+// ShamTV - آخر تحديث: 21-11-2026
 // خدمة مزامنة الملفات الشخصية والمفضلة وسجل المشاهدة والتقييمات والإشعارات مع Supabase.
-// ShamFlix - آخر تعديل: منع استدعاء عميل السحابة قبل نجاح تهيئة Supabase | التاريخ والوقت: 22/11/2026، 01:00 بتوقيت تركيا.
+// ShamTV - آخر تعديل: منع استدعاء عميل السحابة قبل نجاح تهيئة Supabase | التاريخ والوقت: 22/11/2026، 01:00 بتوقيت تركيا.
