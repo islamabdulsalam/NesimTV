@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'app_theme.dart';
-import 'shamflix_background_import_service.dart';
+import 'shamtv_background_import_service.dart';
 
 class BackgroundImportStatusPage extends StatefulWidget {
   const BackgroundImportStatusPage({super.key});
@@ -29,7 +29,7 @@ class _BackgroundImportStatusPageState extends State<BackgroundImportStatusPage>
   }
 
   Future<void> _refresh() async {
-    final jobs = await ShamFlixBackgroundImportService.jobs();
+    final jobs = await ShamTVBackgroundImportService.jobs();
     if (!mounted) return;
     setState(() {
       _jobs = jobs;
@@ -67,7 +67,7 @@ class _BackgroundImportStatusPageState extends State<BackgroundImportStatusPage>
       ),
     );
     if (confirmed != true || !mounted) return;
-    final removed = await ShamFlixBackgroundImportService.clearFinishedJobs();
+    final removed = await ShamTVBackgroundImportService.clearFinishedJobs();
     await _refresh();
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
@@ -178,7 +178,7 @@ class _BackgroundImportStatusPageState extends State<BackgroundImportStatusPage>
                                     alignment: Alignment.centerLeft,
                                     child: TextButton.icon(
                                       onPressed: () async {
-                                        await ShamFlixBackgroundImportService.cancelJob(job['id'].toString());
+                                        await ShamTVBackgroundImportService.cancelJob(job['id'].toString());
                                         await _refresh();
                                       },
                                       icon: const Icon(Icons.stop_circle_outlined),
