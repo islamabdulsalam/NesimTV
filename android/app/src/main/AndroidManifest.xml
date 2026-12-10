@@ -1,22 +1,18 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
-
     <queries>
         <package android:name="org.videolan.vlc"/>
         <package android:name="com.mxtech.videoplayer.ad"/>
         <package android:name="com.mxtech.videoplayer.pro"/>
     </queries>
-
     <uses-permission android:name="android.permission.INTERNET"/>
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
-
     <application
         android:allowBackup="false"
         android:label="SHAM TV"
         android:icon="@drawable/ic_launcher"
         android:theme="@style/NormalTheme">
-
         <activity
             android:name=".MainActivity"
             android:exported="true"
@@ -24,23 +20,17 @@
             android:hardwareAccelerated="true"
             android:windowSoftInputMode="adjustResize"
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|density|uiMode">
-
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
-
             <intent-filter>
                 <action android:name="android.intent.action.VIEW"/>
                 <category android:name="android.intent.category.DEFAULT"/>
                 <category android:name="android.intent.category.BROWSABLE"/>
-                <data
-                    android:scheme="shamflix"
-                    android:host="login-callback"/>
+                <data android:scheme="shamtv" android:host="login-callback"/>
             </intent-filter>
-
         </activity>
-
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileProvider"
@@ -52,10 +42,6 @@
                 android:resource="@xml/filepaths"
                 tools:replace="android:resource"/>
         </provider>
-
-        <meta-data
-            android:name="flutterEmbedding"
-            android:value="2"/>
-
+        <meta-data android:name="flutterEmbedding" android:value="2"/>
     </application>
 </manifest>
