@@ -5,8 +5,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'admin_auth_service.dart';
 
-class ShamFlixPresenceService {
-  static const String _sessionKey = 'shamflix_presence_session_id';
+class ShamTVPresenceService {
+  static const String _sessionKey = 'shamtv_presence_session_id';
   static Timer? _timer;
   static bool _sending = false;
 
@@ -49,4 +49,4 @@ class ShamFlixPresenceService {
   }
 }
 
-// ShamFlix - آخر تحديث: تحديث سجل الجلسة عبر Edge Function وUPSERT لمنع تكرار السجلات | التاريخ والوقت: 22/11/2026، 00:55 بتوقيت تركيا.
+// ShamTV - آخر تحديث: تحديث سجل الجلسة عبر Edge Function وUPSERT لمنع تكرار السجلات | التاريخ والوقت: 22/11/2026، 00:55 بتوقيت تركيا.
