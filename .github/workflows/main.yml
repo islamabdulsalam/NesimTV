@@ -20,7 +20,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: shamflix-release-${{ github.ref }}
+  group: shamtv-release-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -101,7 +101,7 @@ jobs:
           BUILD_NUMBER=$((MAX_BUILD + 1))
           echo "VERSION_NAME=$VERSION_NAME" >> "$GITHUB_ENV"
           echo "BUILD_NUMBER=$BUILD_NUMBER" >> "$GITHUB_ENV"
-          echo "Using unique ShamFlix version $VERSION_NAME+$BUILD_NUMBER"
+          echo "Using unique SHAM TV version $VERSION_NAME+$BUILD_NUMBER"
 
       - name: Build APK
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
@@ -136,9 +136,9 @@ jobs:
             echo "Release $TAG already exists. Automatic version calculation failed."
             exit 1
           fi
-          cp "$APK" ShamFlix.apk
-          gh release create "$TAG" ShamFlix.apk \
-            --title "ShamFlix ${VERSION_NAME} (Build ${BUILD_NUMBER})" \
-            --notes "ShamFlix version ${VERSION_NAME}, Android build ${BUILD_NUMBER}."
+          cp "$APK" SHAM-TV.apk
+          gh release create "$TAG" SHAM-TV.apk \
+            --title "SHAM TV ${VERSION_NAME} (Build ${BUILD_NUMBER})" \
+            --notes "SHAM TV version ${VERSION_NAME}, Android build ${BUILD_NUMBER}."
 
-# ShamFlix - automatic unique Android build number and permanent release.
+# SHAM TV - automatic unique Android build number and permanent release.
