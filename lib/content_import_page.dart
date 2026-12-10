@@ -5,7 +5,7 @@ import 'admin_packages_page.dart';
 import 'app_theme.dart';
 import 'content_category_import_service.dart';
 import 'content_page_import_service.dart';
-import 'shamflix_background_import_service.dart';
+import 'shamtv_background_import_service.dart';
 
 class ContentImportPage extends StatefulWidget {
   const ContentImportPage({super.key});
@@ -121,7 +121,7 @@ class _ContentImportPageState extends State<ContentImportPage> {
   }
 
   Future<void> _refreshBackgroundJob() async {
-    final allJobs = await ShamFlixBackgroundImportService.jobs();
+    final allJobs = await ShamTVBackgroundImportService.jobs();
     if (!mounted) return;
 
     Map<String, dynamic>? pickJob(
@@ -271,7 +271,7 @@ class _ContentImportPageState extends State<ContentImportPage> {
     if (confirmed != true) return;
     final jobId = backgroundJob?['id']?.toString();
     if (jobId != null && jobId.isNotEmpty) {
-      await ShamFlixBackgroundImportService.cancelJob(jobId);
+      await ShamTVBackgroundImportService.cancelJob(jobId);
     }
     await _refreshBackgroundJob();
     if (mounted) message('تم إرسال طلب إيقاف الاستيراد');
@@ -311,7 +311,7 @@ class _ContentImportPageState extends State<ContentImportPage> {
       return;
     }
     try {
-      await ShamFlixBackgroundImportService.start(
+      await ShamTVBackgroundImportService.start(
         items: chosen,
         packageIds: packageIds.toList(),
         contentType: type,
@@ -393,7 +393,7 @@ class _ContentImportPageState extends State<ContentImportPage> {
         _scannedContentType = null;
         _scannedPageLimit = null;
       });
-      await ShamFlixBackgroundImportService.start(
+      await ShamTVBackgroundImportService.start(
         items: const [],
         packageIds: const [],
         contentType: type,
