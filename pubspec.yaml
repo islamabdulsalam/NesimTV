@@ -1,4 +1,4 @@
-name: shamflix
+name: sham_tv
 description: SHAM TV - Movies, Series and Live TV
 publish_to: 'none'
 version: 1.0.1+3
@@ -36,4 +36,3 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
-# SHAM TV - application package metadata
