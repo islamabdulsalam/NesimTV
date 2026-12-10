@@ -1,4 +1,4 @@
-name: Check ShamFlix content page monitors
+name: Check SHAM TV content page monitors
 
 on:
   pull_request:
