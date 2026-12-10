@@ -13,7 +13,7 @@ class AuthService {
       'sb_publishable_jxbDM61BDq3koMOoij_fdw_4xfFiUL7';
 
   static const String redirectUrl =
-      'shamflix://login-callback';
+      'shamtv://login-callback';
 
   static StreamSubscription<AuthState>? _authSubscription;
 
@@ -183,6 +183,6 @@ class AuthService {
     _authSubscription = null;
   }
 }
-// ShamFlix - آخر تحديث: 21-11-2026: توحيد وصول المدير والأدمن مع إبقاء مالك التطبيق بصلاحياته العليا.
+// ShamTV - آخر تحديث: 21-11-2026: توحيد وصول المدير والأدمن مع إبقاء مالك التطبيق بصلاحياته العليا.
 
-// ShamFlix - آخر تعديل: تهيئة Supabase بشكل آمن دون تعطيل تشغيل التطبيق عند فشل الاتصال أو الإعداد | التاريخ والوقت: 22/11/2026، 00:55 بتوقيت تركيا.
+// ShamTV - آخر تعديل: تهيئة Supabase بشكل آمن دون تعطيل تشغيل التطبيق عند فشل الاتصال أو الإعداد | التاريخ والوقت: 22/11/2026، 00:55 بتوقيت تركيا.
