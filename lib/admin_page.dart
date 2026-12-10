@@ -24,7 +24,7 @@ Color get adminGold => AppTheme.primary;
 Color get adminPanel => AppTheme.panel;
 
 const String ownerUserId =
-    'dda16adb-3b6e-4244-a028-83df88b7801d';
+    '56d685c2-6b5a-47a3-a806-2e01d7070674';
 
 class AdminPage extends StatefulWidget {
   final Future<void> Function(
