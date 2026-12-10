@@ -17,6 +17,7 @@ class SupabaseService {
     String table, {
     int? limit,
   }) async {
+    _requireBackend();
     final uri = Uri.parse(
       '$projectUrl/rest/v1/$table',
     ).replace(
