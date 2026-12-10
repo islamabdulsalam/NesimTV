@@ -699,7 +699,7 @@ class _AdminPageState extends State<AdminPage> {
   }
 
   static const String _githubLatestReleaseApi =
-      'https://api.github.com/repos/fr3onsham94-code/klencod-flutter-ShamFlix/releases/latest';
+      'https://api.github.com/repos/fr3onsham94-code/klencod-flutter-ShamTV/releases/latest';
 
   Future<void> loadLatestGithubRelease() async {
     if (mounted) setState(() {
@@ -712,7 +712,7 @@ class _AdminPageState extends State<AdminPage> {
         headers: const {
           'Accept': 'application/vnd.github+json',
           'X-GitHub-Api-Version': '2022-11-28',
-          'User-Agent': 'ShamFlix-Android-App',
+          'User-Agent': 'ShamTV-Android-App',
         },
       );
       if (response.statusCode != 200) {
@@ -796,7 +796,7 @@ class _AdminPageState extends State<AdminPage> {
         publishedReleaseTag = latestTag;
       }
       showMessage(publishLatest
-          ? 'تم نشر تحديث ShamFlix للمستخدمين'
+          ? 'تم نشر تحديث ShamTV للمستخدمين'
           : 'تم حفظ إعدادات الدعوة والتحديث');
     } catch (e) {
       showMessage('تعذر حفظ الإعدادات: $e', isError: true);
@@ -1115,7 +1115,7 @@ class _AdminPageState extends State<AdminPage> {
                 border: Border.all(color: AppTheme.color('${prefix}primary')),
               ),
               child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                Text('معاينة SHAM FLIX', style: TextStyle(color: AppTheme.color('${prefix}primary'), fontWeight: FontWeight.bold, fontSize: 17)),
+                Text('معاينة SHAM TV', style: TextStyle(color: AppTheme.color('${prefix}primary'), fontWeight: FontWeight.bold, fontSize: 17)),
                 const SizedBox(height: 8),
                 Container(
                   padding: const EdgeInsets.all(12),
@@ -1371,7 +1371,7 @@ class _AdminPageState extends State<AdminPage> {
         Padding(
           padding: EdgeInsets.symmetric(horizontal: 8, vertical: 8),
           child: Text(
-            'هذا إعداد عام يُحفظ في قاعدة البيانات ويُطبّق على كل مستخدمي ShamFlix.',
+            'هذا إعداد عام يُحفظ في قاعدة البيانات ويُطبّق على كل مستخدمي ShamTV.',
             style: TextStyle(color: adminSecondaryText, fontSize: 12),
           ),
         )],
@@ -1787,7 +1787,7 @@ class _AdminPageState extends State<AdminPage> {
             return 'المستخدمون';
         }
       default:
-        return 'لوحة إدارة ShamFlix';
+        return 'لوحة إدارة ShamTV';
     }
   }
 
@@ -2720,31 +2720,31 @@ class _AdminPageState extends State<AdminPage> {
 
   Future<void> _loadAdminSidebarSettings() async {
     final p=await SharedPreferences.getInstance(); if(!mounted)return;
-    setState(()=>{sidebarWidth=(p.getDouble('shamflix_catalog_sidebar_width')??110).clamp(90,160).toDouble(),sidebarButtonSize=(p.getDouble('shamflix_catalog_sidebar_button')??42).clamp(34,56).toDouble(),packageFontSize=(p.getDouble('shamflix_catalog_package_font')??11).clamp(9,15).toDouble(),sectionFontSize=(p.getDouble('shamflix_catalog_section_font')??12).clamp(10,16).toDouble(),packageIconSize=(p.getDouble('shamflix_catalog_package_icon')??15).clamp(12,22).toDouble(),packageItemHeight=(p.getDouble('shamflix_catalog_package_height')??38).clamp(30,60).toDouble()});
+    setState(()=>{sidebarWidth=(p.getDouble('shamtv_catalog_sidebar_width')??110).clamp(90,160).toDouble(),sidebarButtonSize=(p.getDouble('shamtv_catalog_sidebar_button')??42).clamp(34,56).toDouble(),packageFontSize=(p.getDouble('shamtv_catalog_package_font')??11).clamp(9,15).toDouble(),sectionFontSize=(p.getDouble('shamtv_catalog_section_font')??12).clamp(10,16).toDouble(),packageIconSize=(p.getDouble('shamtv_catalog_package_icon')??15).clamp(12,22).toDouble(),packageItemHeight=(p.getDouble('shamtv_catalog_package_height')??38).clamp(30,60).toDouble()});
   }
   Widget _sidebarSettingsCard()=>Card(color:adminPanel,child:Padding(padding:const EdgeInsets.all(14),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
     Text('إعدادات زر القائمة العائمة وقائمة الباقات',style:TextStyle(color:adminGold,fontWeight:FontWeight.bold)),
     const SizedBox(height: 6),
     Text('تُطبّق هذه القيم على زر فتح القائمة المنسدلة وقائمة الباقات في الأفلام والمسلسلات والبث المباشر. التغيير يظهر مباشرة.',style:TextStyle(color:adminSecondaryText,fontSize:11,height:1.5)),
     for(final item in <List<dynamic>>[
-      ['عرض القائمة','shamflix_catalog_sidebar_width',sidebarWidth,90.0,160.0],
-      ['حجم الزر العائم','shamflix_catalog_sidebar_button',sidebarButtonSize,34.0,56.0],
-      ['حجم خط الباقات','shamflix_catalog_package_font',packageFontSize,9.0,15.0],
-      ['حجم خط العنوان','shamflix_catalog_section_font',sectionFontSize,10.0,16.0],
-      ['حجم الأيقونات','shamflix_catalog_package_icon',packageIconSize,12.0,22.0],
-      ['ارتفاع الباقة','shamflix_catalog_package_height',packageItemHeight,30.0,60.0],
+      ['عرض القائمة','shamtv_catalog_sidebar_width',sidebarWidth,90.0,160.0],
+      ['حجم الزر العائم','shamtv_catalog_sidebar_button',sidebarButtonSize,34.0,56.0],
+      ['حجم خط الباقات','shamtv_catalog_package_font',packageFontSize,9.0,15.0],
+      ['حجم خط العنوان','shamtv_catalog_section_font',sectionFontSize,10.0,16.0],
+      ['حجم الأيقونات','shamtv_catalog_package_icon',packageIconSize,12.0,22.0],
+      ['ارتفاع الباقة','shamtv_catalog_package_height',packageItemHeight,30.0,60.0],
     ]) Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
       Text('${item[0]}: ${(item[2] as double).toStringAsFixed(0)}',style:TextStyle(color:adminText)),
       Slider(value:item[2] as double,min:item[3] as double,max:item[4] as double,activeColor:adminGold,onChanged:(v)async{
         final key = item[1] as String;
         setState(() {
           switch (key) {
-            case 'shamflix_catalog_sidebar_width': sidebarWidth = v; break;
-            case 'shamflix_catalog_sidebar_button': sidebarButtonSize = v; break;
-            case 'shamflix_catalog_package_font': packageFontSize = v; break;
-            case 'shamflix_catalog_section_font': sectionFontSize = v; break;
-            case 'shamflix_catalog_package_icon': packageIconSize = v; break;
-            case 'shamflix_catalog_package_height': packageItemHeight = v; break;
+            case 'shamtv_catalog_sidebar_width': sidebarWidth = v; break;
+            case 'shamtv_catalog_sidebar_button': sidebarButtonSize = v; break;
+            case 'shamtv_catalog_package_font': packageFontSize = v; break;
+            case 'shamtv_catalog_section_font': sectionFontSize = v; break;
+            case 'shamtv_catalog_package_icon': packageIconSize = v; break;
+            case 'shamtv_catalog_package_height': packageItemHeight = v; break;
           }
         });
         final p=await SharedPreferences.getInstance();
@@ -2752,7 +2752,7 @@ class _AdminPageState extends State<AdminPage> {
         appSettingsRefreshNotifier.value++;
       }),
     ]),
-    TextButton(onPressed:()async{final p=await SharedPreferences.getInstance();for(final e in <String,double>{'shamflix_catalog_sidebar_width':110,'shamflix_catalog_sidebar_button':42,'shamflix_catalog_package_font':11,'shamflix_catalog_section_font':12,'shamflix_catalog_package_icon':15,'shamflix_catalog_package_height':38}.entries){await p.setDouble(e.key,e.value);}await _loadAdminSidebarSettings();appSettingsRefreshNotifier.value++;},child:const Text('إعادة ضبط')),
+    TextButton(onPressed:()async{final p=await SharedPreferences.getInstance();for(final e in <String,double>{'shamtv_catalog_sidebar_width':110,'shamtv_catalog_sidebar_button':42,'shamtv_catalog_package_font':11,'shamtv_catalog_section_font':12,'shamtv_catalog_package_icon':15,'shamtv_catalog_package_height':38}.entries){await p.setDouble(e.key,e.value);}await _loadAdminSidebarSettings();appSettingsRefreshNotifier.value++;},child:const Text('إعادة ضبط')),
   ])));
 
   Future<void> _loadPlayerChannelFitSettings() async {
@@ -6228,7 +6228,7 @@ class _AdminPageState extends State<AdminPage> {
         backgroundColor: adminBg,
         appBar: AppBar(
           backgroundColor: adminBg,
-          title: const Text('إدارة ShamFlix'),
+          title: const Text('إدارة ShamTV'),
         ),
         body: Center(
           child: Text(
