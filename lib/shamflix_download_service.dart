@@ -5,12 +5,12 @@ import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-class ShamFlixDownloadService {
-  static const String _key = 'shamflix_offline_downloads';
+class ShamTVDownloadService {
+  static const String _key = 'shamtv_offline_downloads';
 
   static Future<Directory> _directory() async {
     final root = await getApplicationDocumentsDirectory();
-    final dir = Directory('${root.path}/ShamFlixDownloads');
+    final dir = Directory('${root.path}/ShamTVDownloads');
     if (!await dir.exists()) await dir.create(recursive: true);
     return dir;
   }
@@ -98,5 +98,5 @@ class ShamFlixDownloadService {
   }
 }
 
-// ShamFlix - آخر تحديث: 21-11-2026
+// ShamTV - آخر تحديث: 21-11-2026
 // تنزيل الملفات المرئية المباشرة إلى مساحة التطبيق الخاصة وإدارتها محلياً.
