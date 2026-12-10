@@ -8,42 +8,42 @@ import 'content_category_import_service.dart';
 import 'content_page_import_service.dart';
 import 'stream_source_detector.dart';
 
-const _jobKey = 'shamflix_background_import_job';
-const _workName = 'shamflix_content_import';
-const _scanWorkName = 'shamflix_content_scan';
+const _jobKey = 'shamtv_background_import_job';
+const _workName = 'shamtv_content_import';
+const _scanWorkName = 'shamtv_content_scan';
 String _jobStorageKey(String id) => '${_jobKey}_${id}';
-const _taskName = 'shamflix_content_import';
+const _taskName = 'shamtv_content_import';
 
 @pragma('vm:entry-point')
-void shamflixImportCallbackDispatcher() {
+void shamtvImportCallbackDispatcher() {
   Workmanager().executeTask((task, inputData) async {
     WidgetsFlutterBinding.ensureInitialized();
     if (task != _taskName) return true;
     try {
       final ok = await AuthService.initialize();
       if (!ok || !AuthService.isAdmin) {
-        await ShamFlixBackgroundImportService._status('failed', expectedJobId: inputData?['job_id']?.toString(),
+        await ShamTVBackgroundImportService._status('failed', expectedJobId: inputData?['job_id']?.toString(),
           error: 'انتهت جلسة المدير أو لم تعد صالحة. افتح التطبيق وسجّل الدخول ثم أعد المحاولة.');
         // Mark this job failed but complete the WorkManager chain so later
         // queued category URLs are still allowed to run.
         return true;
       }
-      await ShamFlixBackgroundImportService._run(inputData?['job_id']?.toString());
+      await ShamTVBackgroundImportService._run(inputData?['job_id']?.toString());
       return true;
     } catch (e) {
-      await ShamFlixBackgroundImportService._status('failed', error: e.toString(), expectedJobId: inputData?['job_id']?.toString());
+      await ShamTVBackgroundImportService._status('failed', error: e.toString(), expectedJobId: inputData?['job_id']?.toString());
       // A failed URL must not poison the appended queue behind it.
       return true;
     }
   });
 }
 
-class ShamFlixBackgroundImportService {
+class ShamTVBackgroundImportService {
   static bool _initialized = false;
 
   static Future<void> initialize() async {
     if (_initialized) return;
-    await Workmanager().initialize(shamflixImportCallbackDispatcher);
+    await Workmanager().initialize(shamtvImportCallbackDispatcher);
     _initialized = true;
   }
 
@@ -162,7 +162,7 @@ class ShamFlixBackgroundImportService {
     await initialize();
     final notificationPermission = await Permission.notification.request();
     if (!notificationPermission.isGranted) {
-      throw Exception('يجب السماح بإشعارات ShamFlix حتى يظهر إشعار الاستيراد أثناء العمل بالخلفية');
+      throw Exception('يجب السماح بإشعارات ShamTV حتى يظهر إشعار الاستيراد أثناء العمل بالخلفية');
     }
     final job = <String, dynamic>{
       'id': DateTime.now().microsecondsSinceEpoch.toString(),
@@ -189,9 +189,9 @@ class ShamFlixBackgroundImportService {
         existingWorkPolicy: ExistingWorkPolicy.update,
         constraints: Constraints(networkType: NetworkType.connected),
         foregroundServiceConfig: ForegroundServiceConfig(
-          notificationTitle: 'ShamFlix',
+          notificationTitle: 'ShamTV',
           notificationText: 'جارٍ استيراد المحتوى في الخلفية',
-          notificationChannelId: 'shamflix_imports',
+          notificationChannelId: 'shamtv_imports',
           notificationChannelName: 'استيراد المحتوى',
           notificationId: 7314 + (int.tryParse(job['id'].toString()) ?? 0) % 10000,
           foregroundServiceType: ForegroundServiceType.dataSync,
@@ -223,14 +223,14 @@ class ShamFlixBackgroundImportService {
   }
 
   static Future<bool> _saveIfCurrent(Map<String, dynamic> job, String expectedJobId) async {
-    final latest = await ShamFlixBackgroundImportService.job(expectedJobId);
+    final latest = await ShamTVBackgroundImportService.job(expectedJobId);
     if (latest == null || latest['id']?.toString() != expectedJobId || !['queued', 'running'].contains(latest['status'])) return false;
     await _save(job);
     return true;
   }
 
   static Future<void> _status(String value, {String? error, String? message, String? expectedJobId}) async {
-    final job = expectedJobId == null ? await currentJob() : await ShamFlixBackgroundImportService.job(expectedJobId);
+    final job = expectedJobId == null ? await currentJob() : await ShamTVBackgroundImportService.job(expectedJobId);
     if (job == null || (expectedJobId != null && job['id']?.toString() != expectedJobId) || (job['status'] == 'cancelled' && value != 'cancelled')) return;
     job['status'] = value;
     if (error != null) job['error'] = error;
@@ -278,7 +278,7 @@ class ShamFlixBackgroundImportService {
   }
 
   static Future<void> _run(String? expectedJobId) async {
-    final job = expectedJobId == null ? null : await ShamFlixBackgroundImportService.job(expectedJobId);
+    final job = expectedJobId == null ? null : await ShamTVBackgroundImportService.job(expectedJobId);
     if (job == null) throw Exception('بيانات مهمة الاستيراد غير موجودة');
     if (expectedJobId == null || job['id']?.toString() != expectedJobId) return;
     if (job['status'] == 'cancelled') return;
@@ -302,7 +302,7 @@ class ShamFlixBackgroundImportService {
         pageLimit: (job['page_limit'] as num?)?.toInt() ?? 1,
         onProgress: () async {
           scanSteps++;
-          final latestScan = await ShamFlixBackgroundImportService.job(expectedJobId);
+          final latestScan = await ShamTVBackgroundImportService.job(expectedJobId);
           if (latestScan == null || latestScan['status'] == 'cancelled') {
             throw Exception('تم إيقاف مهمة الجلب');
           }
@@ -312,7 +312,7 @@ class ShamFlixBackgroundImportService {
           await _saveIfCurrent(job, expectedJobId);
         },
       );
-      final latestAfterScan = await ShamFlixBackgroundImportService.job(expectedJobId);
+      final latestAfterScan = await ShamTVBackgroundImportService.job(expectedJobId);
       if (latestAfterScan == null || latestAfterScan['status'] == 'cancelled') return;
       items = found.reversed.toList();
       job['items'] = items;
@@ -355,7 +355,7 @@ class ShamFlixBackgroundImportService {
     final resumeAt = ((job['processed'] as num?) ?? 0).toInt().clamp(0, items.length);
     for (var itemIndex = resumeAt; itemIndex < items.length; itemIndex++) {
       final item = items[itemIndex];
-      final latest = await ShamFlixBackgroundImportService.job(expectedJobId);
+      final latest = await ShamTVBackgroundImportService.job(expectedJobId);
       if (latest == null || latest['id']?.toString() != expectedJobId || latest['status'] == 'cancelled') return;
       try {
         final itemUrl = item['page_url']?.toString() ?? '';
@@ -483,7 +483,7 @@ class ShamFlixBackgroundImportService {
         }
       }
       // لا تسمح لنسخة المهمة المحلية بالكتابة فوق طلب إلغاء وصل أثناء معالجة العنصر.
-      final latestAfterItem = await ShamFlixBackgroundImportService.job(expectedJobId);
+      final latestAfterItem = await ShamTVBackgroundImportService.job(expectedJobId);
       if (latestAfterItem == null || latestAfterItem['id']?.toString() != expectedJobId || latestAfterItem['status'] == 'cancelled') {
         return;
       }
@@ -519,7 +519,7 @@ class ShamFlixBackgroundImportService {
       }
     }
 
-    final latestBeforeComplete = await ShamFlixBackgroundImportService.job(expectedJobId);
+    final latestBeforeComplete = await ShamTVBackgroundImportService.job(expectedJobId);
     if (latestBeforeComplete == null || latestBeforeComplete['id']?.toString() != expectedJobId || latestBeforeComplete['status'] == 'cancelled') return;
     job['status'] = 'completed';
     job['message'] = 'اكتمل الاستيراد';
