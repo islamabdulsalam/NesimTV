@@ -1,4 +1,4 @@
-/// أسماء مصادر المحتوى التي يتعرّف عليها ShamFlix.
+/// أسماء مصادر المحتوى التي يتعرّف عليها ShamTV.
 /// التعرّف على المصدر لا يعني أن كل خوادمه أو محتواه متاح دائماً.
 class StreamSourceDetector {
   static const List<String> supportedSourceNames = [
