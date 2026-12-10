@@ -105,7 +105,17 @@ jobs:
 
       - name: Build APK
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        run: flutter build apk --release --build-name "$VERSION_NAME" --build-number "$BUILD_NUMBER"
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_PUBLISHABLE_KEY: ${{ secrets.SUPABASE_PUBLISHABLE_KEY }}
+          SUPABASE_OWNER_USER_ID: ${{ secrets.SUPABASE_OWNER_USER_ID }}
+        run: |
+          flutter build apk --release \
+            --build-name "$VERSION_NAME" \
+            --build-number "$BUILD_NUMBER" \
+            --dart-define=SUPABASE_URL="$SUPABASE_URL" \
+            --dart-define=SUPABASE_PUBLISHABLE_KEY="$SUPABASE_PUBLISHABLE_KEY" \
+            --dart-define=SUPABASE_OWNER_USER_ID="$SUPABASE_OWNER_USER_ID"
 
       - name: Verify APK signature
         if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
