@@ -4,13 +4,11 @@ import 'dart:async';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 class AuthService {
-  static const String ownerUserId = 'dda16adb-3b6e-4244-a028-83df88b7801d';
+  static const String ownerUserId = String.fromEnvironment('SUPABASE_OWNER_USER_ID');
 
-  static const String _projectUrl =
-      'https://qjagbdxuytnuzwcfbcse.supabase.co';
+  static const String _projectUrl = String.fromEnvironment('SUPABASE_URL');
 
-  static const String _publishableKey =
-      'sb_publishable_jxbDM61BDq3koMOoij_fdw_4xfFiUL7';
+  static const String _publishableKey = String.fromEnvironment('SUPABASE_PUBLISHABLE_KEY');
 
   static const String redirectUrl =
       'shamtv://login-callback';
@@ -34,6 +32,9 @@ class AuthService {
   static Future<bool> initialize() async {
     if (isInitialized) return true;
     try {
+      if (_projectUrl.isEmpty || _publishableKey.isEmpty) {
+        throw StateError('SHAM TV backend is not connected. Configure SUPABASE_URL and SUPABASE_PUBLISHABLE_KEY.');
+      }
       await Supabase.initialize(
         url: _projectUrl,
         publishableKey: _publishableKey,
