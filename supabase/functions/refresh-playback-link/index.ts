@@ -298,58 +298,86 @@ Deno.serve(async (req: Request) => {
 
       const inspected = await inspectSourcePage(sourcePageUrl);
       const candidates = inspected.sources.filter(source => !allKnownUrls.has(source.url)).slice(0, 30);
-      const probed: Array<{ source: Source; healthy: boolean }> = [];
-      for (let index = 0; index < candidates.length; index += 6) {
-        const batch = await Promise.all(candidates.slice(index, index + 6).map(async source => ({
-          source,
-          healthy: await probePlaybackUrl({ id: "", stream_url: source.url, referer: sourcePageUrl }),
-        })));
-        probed.push(...batch);
+      let selected: Source | null = null;
+
+      // Probe sequentially and stop at the first healthy candidate: one replacement per failure.
+      for (const candidate of candidates) {
+        if (await probePlaybackUrl({
+          id: "",
+          stream_url: candidate.url,
+          referer: sourcePageUrl,
+        })) {
+          selected = candidate;
+          break;
+        }
       }
 
-      const valid = probed.filter(item => item.healthy);
-      if (!valid.length) {
+      if (!selected) {
         await db.from(table).update({
-          source_page_last_error: "لم يتم العثور على سيرفرات بديلة يمكن الوصول إليها",
+          source_page_last_error: "لم يتم العثور على سيرفر بديل يمكن الوصول إليه",
         }).eq("id", contentId);
         return json({ success: false, refreshed: false, reason: "no_healthy_new_sources", newServers: [], servers: [] });
       }
 
-      const inserts = valid.map((item, index) => ({
-        [foreignKey]: contentId,
-        source_page_url: sourcePageUrl,
-        server_name: item.source.name || ("السيرفر الجديد " + (index + 1)),
-        stream_url: item.source.url,
-        user_agent: "Mozilla/5.0 (Linux; Android 10) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36",
-        referer: sourcePageUrl,
-        sort_order: allKnownUrls.size + index,
-        is_active: true,
-      }));
       const { data: saved, error: insertError } = await db.from("playback_servers")
-        .insert(inserts)
-        .select("id,server_name,stream_url,sort_order,user_agent,referer,origin,cookie,source_page_url");
+        .insert({
+          [foreignKey]: contentId,
+          source_page_url: sourcePageUrl,
+          server_name: selected.name || "السيرفر الجديد",
+          stream_url: selected.url,
+          user_agent: "Mozilla/5.0 (Linux; Android 10) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36",
+          referer: sourcePageUrl,
+          sort_order: -Date.now(),
+          is_active: true,
+        })
+        .select("id,server_name,stream_url,sort_order,user_agent,referer,origin,cookie,source_page_url")
+        .single();
       if (insertError) throw insertError;
-      if (!saved || saved.length !== inserts.length) throw new Error("لم يتم التحقق من حفظ كل السيرفرات البديلة");
+      if (!saved?.id) throw new Error("لم يتم التحقق من حفظ السيرفر البديل");
 
-      const { data: managedServers, error: finalReadError } = await db.from("playback_servers")
-        .select("*")
-        .eq(foreignKey, contentId).eq("source_page_url", sourcePageUrl).eq("is_active", true)
-        .order("sort_order", { ascending: true });
-      if (finalReadError) throw finalReadError;
-      const savedIds = new Set((managedServers || []).map((row: any) => row.id));
-      if (!(saved as PlaybackServerRow[]).every(server => savedIds.has(server.id))) {
-        throw new Error("لم يتم التحقق من ظهور كل السيرفرات الجديدة ضمن قائمة التشغيل");
+      // Delete only the failed row belonging to this exact movie/episode,
+      // and only after its replacement has been inserted successfully.
+      const failedServerId = String(body.failedServerId || "").trim();
+      if (/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(failedServerId)) {
+        const { data: failedRow, error: failedReadError } = await db.from("playback_servers")
+          .select("id,drm_key,license_url")
+          .eq("id", failedServerId)
+          .eq(foreignKey, contentId)
+          .maybeSingle();
+        if (failedReadError) throw failedReadError;
+
+        // DRM/license rows are intentionally protected from automatic deletion.
+        if (failedRow && !String(failedRow.drm_key || "").trim() &&
+            !String(failedRow.license_url || "").trim()) {
+          const { data: deleted, error: deleteError } = await db.from("playback_servers")
+            .delete()
+            .eq("id", failedServerId)
+            .eq(foreignKey, contentId)
+            .select("id");
+          if (deleteError) throw deleteError;
+          if (!deleted || deleted.length !== 1) throw new Error("تعذر حذف السيرفر المتعطل القديم");
+        }
       }
+
+      const { data: verified, error: verifyError } = await db.from("playback_servers")
+        .select("id")
+        .eq("id", saved.id)
+        .eq(foreignKey, contentId)
+        .eq("is_active", true)
+        .maybeSingle();
+      if (verifyError) throw verifyError;
+      if (!verified) throw new Error("لم يتم التحقق من بقاء السيرفر البديل");
 
       return json({
         success: true,
         refreshed: true,
-        addedServers: saved.length,
-        newServers: saved,
-        servers: managedServers || [],
+        addedServers: 1,
+        removedOldServers: 1,
+        newServers: [saved],
+        servers: [saved],
       });
     } catch (error) {
-      const message = error instanceof Error ? error.message : "تعذر جلب سيرفرات بديلة";
+      const message = error instanceof Error ? error.message : "تعذر جلب سيرفر بديل";
       await db.from(table).update({ source_page_last_error: message }).eq("id", contentId);
       return json({ success: false, refreshed: false, error: message, newServers: [], servers: [] }, 502);
     }
