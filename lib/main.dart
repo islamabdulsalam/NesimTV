@@ -377,14 +377,14 @@ String formatWatchPosition(dynamic milliseconds) {
 
 // Refresh managed movie/episode source links before reading the saved playback servers.
 // The refresh is best-effort: existing saved links remain usable if the source is unavailable.
-Future<void> refreshManagedPlaybackSource({
+Future<bool> refreshManagedPlaybackSource({
   required String contentType,
   required String contentId,
   String failedServerId = '',
 }) async {
-  if ((contentType != 'movie' && contentType != 'episode') || contentId.trim().isEmpty) return;
+  if ((contentType != 'movie' && contentType != 'episode') || contentId.trim().isEmpty) return false;
   try {
-    await Supabase.instance.client.functions.invoke(
+    final response = await Supabase.instance.client.functions.invoke(
       'refresh-playback-link',
       body: {
         'contentType': contentType,
@@ -392,9 +392,12 @@ Future<void> refreshManagedPlaybackSource({
         'mode': 'refresh_candidates',
         'failedServerId': failedServerId,
       },
-    );
+    ).timeout(const Duration(seconds: 3));
+    final data = response.data;
+    return data is Map && data['success'] == true;
   } catch (_) {
-    // Do not block playback when the source site or refresh service is unavailable.
+    // Slow source scraping must never prevent the player from opening.
+    return false;
   }
 }
 
@@ -442,13 +445,15 @@ Future<void> openWatchRecord(BuildContext context, Map<String, dynamic> record) 
         // watch attempt. The resolver removes it only after a healthy replacement
         // has been found and saved; otherwise this saved row remains as fallback.
         if (type == 'movie' || type == 'episode') {
-          await refreshManagedPlaybackSource(
+          final refreshed = await refreshManagedPlaybackSource(
             contentType: type,
             contentId: id,
             failedServerId: servers.isNotEmpty ? valueOf(servers.first['id']).trim() : '',
           );
           if (!context.mounted) return;
-          servers = await SupabaseService.getPlaybackServers(contentType: type, contentId: id);
+          if (refreshed) {
+            servers = await SupabaseService.getPlaybackServers(contentType: type, contentId: id);
+          }
         }
       } catch (_) {
         // إذا تعذر جلب السيرفرات نجرّب رابط التشغيل المحفوظ مع المحتوى.
@@ -1623,6 +1628,7 @@ class _HomePageState extends State<HomePage> {
       contentType: 'movie',
       title: appText('الأفلام', 'Movies', 'Filmler'),
       onSelect: (item) => openDetails(item, isSeries: false),
+      onHome: () { if (mounted) setState(() => selectedTab = 0); },
     );
   }
 
@@ -1631,6 +1637,7 @@ class _HomePageState extends State<HomePage> {
       contentType: 'series',
       title: appText('المسلسلات', 'Series', 'Diziler'),
       onSelect: (item) => openDetails(item, isSeries: true),
+      onHome: () { if (mounted) setState(() => selectedTab = 0); },
     );
   }
 
@@ -1769,12 +1776,14 @@ class PackageCatalogPage extends StatefulWidget {
   final String contentType;
   final String title;
   final ValueChanged<Map<String, dynamic>> onSelect;
+  final VoidCallback? onHome;
 
   const PackageCatalogPage({
     super.key,
     required this.contentType,
     required this.title,
     required this.onSelect,
+    this.onHome,
   });
 
   @override
@@ -2501,7 +2510,11 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
                     fontWeight: FontWeight.bold,
                   ),
                 ),
-                const Spacer(),
+                IconButton(
+                  tooltip: appText('الرئيسية', 'Home', 'Ana Sayfa'),
+                  onPressed: widget.onHome ?? () => Navigator.of(context).popUntil((route) => route.isFirst),
+                  icon: Icon(Icons.home_rounded, color: sectionPrimary),
+                ),
                 IconButton(
                   tooltip: appText('بحث', 'Search', 'Ara'),
                   onPressed: () => _searchFocusNode.requestFocus(),
@@ -4030,16 +4043,20 @@ class _DetailsPageState extends State<DetailsPage> {
         contentId: contentId,
       );
       if (contentType == 'movie' || contentType == 'episode') {
-        await refreshManagedPlaybackSource(
+        final refreshed = await refreshManagedPlaybackSource(
           contentType: contentType,
           contentId: contentId,
           failedServerId: servers.isNotEmpty ? valueOf(servers.first['id']).trim() : '',
         );
         if (!mounted) return;
-        servers = await SupabaseService.getPlaybackServers(
-          contentType: contentType,
-          contentId: contentId,
-        );
+        // Re-read only when a healthy replacement is confirmed. If scraping is slow,
+        // start with the saved URL instead of keeping the Watch button blocked.
+        if (refreshed) {
+          servers = await SupabaseService.getPlaybackServers(
+            contentType: contentType,
+            contentId: contentId,
+          );
+        }
       }
     } catch (e) {
       if (!mounted) return;
@@ -4373,9 +4390,14 @@ class _DetailsPageState extends State<DetailsPage> {
 
   Widget _detailsHero(String title, String poster, String backdrop, {required bool isChannel}) {
     final isLandscape = MediaQuery.of(context).orientation == Orientation.landscape;
-    const posterWidth = 104.0;
-    const posterHeight = 148.0;
-    final heroHeight = isLandscape ? 230.0 : 310.0;
+    final screenSize = MediaQuery.sizeOf(context);
+    final posterWidth = isLandscape
+        ? (screenSize.width * 0.085).clamp(64.0, 86.0).toDouble()
+        : 96.0;
+    final posterHeight = posterWidth * 1.42;
+    final heroHeight = isLandscape
+        ? (screenSize.height * 0.44).clamp(138.0, 178.0).toDouble()
+        : 270.0;
     final heroImage = backdrop.isNotEmpty ? backdrop : (isChannel ? poster : '');
     return SizedBox(
       width: double.infinity, height: heroHeight,
@@ -4406,7 +4428,7 @@ class _DetailsPageState extends State<DetailsPage> {
                   style: TextStyle(color: Colors.white, fontSize: 9, fontWeight: FontWeight.bold))),
               const SizedBox(height: 8),
               Text(title, maxLines: isLandscape ? 2 : 3, overflow: TextOverflow.ellipsis,
-                style: TextStyle(color: Colors.white, fontSize: 25, fontWeight: FontWeight.bold,
+                style: TextStyle(color: Colors.white, fontSize: isLandscape ? 19 : 23, fontWeight: FontWeight.bold,
                   shadows: [Shadow(color: Colors.black, blurRadius: 12)])),
             ])),
           ]),
@@ -4441,7 +4463,7 @@ class _DetailsPageState extends State<DetailsPage> {
       Text(appText('القصة والوصف', 'About this title', 'Hikâye ve Açıklama'),
         style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold)),
       const SizedBox(height: 9),
-      Text(description, style: TextStyle(color: Colors.white70, height: 1.7, fontSize: 14)),
+      Text(description, style: TextStyle(color: Colors.white70, height: 1.55, fontSize: 12.5)),
       if (director.isNotEmpty) ...[
         const SizedBox(height: 14),
         Text('${appText('المخرج', 'Director', 'Yönetmen')}: $director', style: TextStyle(color: Colors.white70, fontSize: 13)),
@@ -4536,7 +4558,7 @@ class _DetailsPageState extends State<DetailsPage> {
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             _detailsHero(title, poster, backdrop, isChannel: isChannel),
             Padding(
-              padding: const EdgeInsets.fromLTRB(18, 18, 18, 28),
+              padding: const EdgeInsets.fromLTRB(12, 10, 12, 18),
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 if (!isSeries) ...[
                   _moviePlaySection(item, title, isChannel: isChannel),
@@ -4661,7 +4683,8 @@ class _ShamTVPlayerSettingsPageState extends State<ShamTVPlayerSettingsPage> {
 
 class ChannelsPackagesPage extends StatefulWidget {
   final bool cinemaLaunch;
-  const ChannelsPackagesPage({super.key, this.cinemaLaunch = false});
+  final VoidCallback? onHome;
+  const ChannelsPackagesPage({super.key, this.cinemaLaunch = false, this.onHome});
 
   @override
   State<ChannelsPackagesPage> createState() => _ChannelsPackagesPageState();
@@ -5460,7 +5483,11 @@ class _ChannelsPackagesPageState extends State<ChannelsPackagesPage> {
                 const SizedBox(width: 9),
                 Text(appText('البث المباشر', 'Live TV', 'Canlı TV'),
                   style: TextStyle(color: liveText, fontSize: 19, fontWeight: FontWeight.bold)),
-                const Spacer(),
+                IconButton(
+                  tooltip: appText('الرئيسية', 'Home', 'Ana Sayfa'),
+                  onPressed: widget.onHome ?? () => Navigator.of(context).popUntil((route) => route.isFirst),
+                  icon: Icon(Icons.home_rounded, color: livePrimary),
+                ),
                 IconButton(
                   tooltip: appText('بحث', 'Search', 'Ara'),
                   onPressed: () => _searchFocusNode.requestFocus(),
