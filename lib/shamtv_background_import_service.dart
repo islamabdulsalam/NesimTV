@@ -85,7 +85,9 @@ class ShamTVBackgroundImportService {
       try {
         final job = Map<String, dynamic>.from(jsonDecode(raw) as Map);
         final status = job['status']?.toString();
-        if (finishedStatuses.contains(status)) {
+        final pending = (job['pending_duplicates'] as List? ?? []);
+        final hasUnresolved = pending.any((entry) => entry is Map && entry['resolved'] != true);
+        if (finishedStatuses.contains(status) && !hasUnresolved) {
           await prefs.remove(key);
           removed++;
         }
