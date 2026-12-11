@@ -443,6 +443,9 @@ Future<void> openWatchRecord(BuildContext context, Map<String, dynamic> record) 
         return;
       }
     }
+    if (id.isNotEmpty && (type == 'movie' || type == 'episode')) {
+      await refreshManagedPlaybackSource(contentType: type, contentId: id);
+    }
     var servers = <Map<String, dynamic>>[];
     if (id.isNotEmpty) {
       try {
