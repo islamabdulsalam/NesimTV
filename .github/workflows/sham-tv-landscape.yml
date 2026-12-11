@@ -1,4 +1,4 @@
-name: Build SHAM TV Plus Landscape APK
+name: Build SHAM TV Plus Landscape Release APK
 
 on:
   push:
@@ -10,13 +10,14 @@ permissions:
   contents: read
 
 jobs:
-  build-debug-apk:
+  build-release-apk:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
       - name: Checkout source
         uses: actions/checkout@v4
 
-      - name: Set up Java
+      - name: Set up Java 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -32,27 +33,70 @@ jobs:
       - name: Install dependencies
         run: flutter pub get
 
-      - name: Analyze Dart code (existing lint findings are non-blocking)
+      - name: Analyze Dart code
         run: flutter analyze --no-pub || true
 
-      - name: Build debug APK
+      - name: Configure Android release signing
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          set -euo pipefail
+          : "${ANDROID_KEYSTORE_BASE64:?Missing ANDROID_KEYSTORE_BASE64 repository secret}"
+          : "${ANDROID_KEYSTORE_PASSWORD:?Missing ANDROID_KEYSTORE_PASSWORD repository secret}"
+          : "${ANDROID_KEY_PASSWORD:?Missing ANDROID_KEY_PASSWORD repository secret}"
+          : "${ANDROID_KEY_ALIAS:?Missing ANDROID_KEY_ALIAS repository secret}"
+          umask 077
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > android/app/upload-keystore.jks
+          {
+            printf 'storePassword=%s\\n' "$ANDROID_KEYSTORE_PASSWORD"
+            printf 'keyPassword=%s\\n' "$ANDROID_KEY_PASSWORD"
+            printf 'keyAlias=%s\\n' "$ANDROID_KEY_ALIAS"
+            printf 'storeFile=app/upload-keystore.jks\\n'
+          } > android/key.properties
+
+      - name: Calculate Android version
+        run: |
+          set -euo pipefail
+          VERSION="$(sed -n 's/^version: *//p' pubspec.yaml | tr -d '[:space:]')"
+          VERSION_NAME="${VERSION%%+*}"
+          if [ -z "$VERSION_NAME" ]; then
+            echo "Could not read version from pubspec.yaml"
+            exit 1
+          fi
+          echo "VERSION_NAME=$VERSION_NAME" >> "$GITHUB_ENV"
+          echo "BUILD_NUMBER=$GITHUB_RUN_NUMBER" >> "$GITHUB_ENV"
+
+      - name: Build signed release APK
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_PUBLISHABLE_KEY: ${{ secrets.SUPABASE_PUBLISHABLE_KEY }}
           SUPABASE_OWNER_USER_ID: ${{ secrets.SUPABASE_OWNER_USER_ID }}
         run: |
+          set -euo pipefail
           : "${SUPABASE_URL:?Missing SUPABASE_URL repository secret}"
           : "${SUPABASE_PUBLISHABLE_KEY:?Missing SUPABASE_PUBLISHABLE_KEY repository secret}"
           : "${SUPABASE_OWNER_USER_ID:?Missing SUPABASE_OWNER_USER_ID repository secret}"
-          flutter build apk --debug \
-            --dart-define=SUPABASE_URL="$SUPABASE_URL" \
-            --dart-define=SUPABASE_PUBLISHABLE_KEY="$SUPABASE_PUBLISHABLE_KEY" \
+          flutter build apk --release \\
+            --build-name "$VERSION_NAME" \\
+            --build-number "$BUILD_NUMBER" \\
+            --dart-define=SUPABASE_URL="$SUPABASE_URL" \\
+            --dart-define=SUPABASE_PUBLISHABLE_KEY="$SUPABASE_PUBLISHABLE_KEY" \\
             --dart-define=SUPABASE_OWNER_USER_ID="$SUPABASE_OWNER_USER_ID"
 
-      - name: Upload test APK
+      - name: Verify APK signature
+        run: |
+          set -euo pipefail
+          APK=build/app/outputs/flutter-apk/app-release.apk
+          test -s "$APK"
+          "$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -n 1)/apksigner" verify --verbose --print-certs "$APK"
+
+      - name: Upload signed APK
         uses: actions/upload-artifact@v4
         with:
-          name: SHAM-TV-Plus-landscape-debug-apk
-          path: build/app/outputs/flutter-apk/app-debug.apk
+          name: SHAM-TV-Plus-release-apk
+          path: build/app/outputs/flutter-apk/app-release.apk
           if-no-files-found: error
           retention-days: 14
