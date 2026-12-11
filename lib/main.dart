@@ -6387,7 +6387,6 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
       await _restoreTrackPreferences(prefs);
       if (mounted) _showControls();
       unawaited(_loadHlsQualityVariants());
-      unawaited(_runPlaybackServerHealthCheck());
     } catch (e) {
       _handlePlaybackError('تعذر تشغيل هذا الرابط: $e');
     }
@@ -7382,7 +7381,6 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
           _failoverInProgress = false;
           _showControls();
           unawaited(_loadHlsQualityVariants());
-          unawaited(_runPlaybackServerHealthCheck());
           return;
         } catch (_) {
           _failedServers.add(next);
@@ -7459,7 +7457,6 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
               _failoverInProgress = false;
               _showControls();
               unawaited(_loadHlsQualityVariants());
-              unawaited(_runPlaybackServerHealthCheck());
               return;
             } catch (_) {
               _failedServers.add(0);
