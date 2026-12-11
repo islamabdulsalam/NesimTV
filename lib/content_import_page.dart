@@ -247,6 +247,28 @@ class _ContentImportPageState extends State<ContentImportPage> {
     );
   }
 
+  Future<void> _reviewBackgroundDuplicates() async {
+    final job = backgroundJob;
+    if (job == null) return;
+    final pending = (job['pending_duplicates'] as List? ?? []).whereType<Map>().map((v) => Map<String, dynamic>.from(v)).where((v) => v['resolved'] != true).toList();
+    for (var i = 0; i < pending.length && mounted; i++) {
+      final entry = pending[i];
+      final item = Map<String, dynamic>.from(entry['item'] as Map? ?? {});
+      final matches = (entry['matches'] as List? ?? []).whereType<Map>().map((v) => Map<String, dynamic>.from(v)).toList();
+      final title = item['title']?.toString() ?? 'بدون عنوان';
+      final matchText = matches.map((m) => (m['title'] ?? 'بدون عنوان').toString() + (m['release_year'] == null ? '' : ' (' + m['release_year'].toString() + ')')).join('، ');
+      final action = await showDialog<String>(context: context, builder: (dialogContext) => AlertDialog(backgroundColor: panel, title: const Text('عنصر يحتاج مراجعة'), content: Text('العنصر الجديد: ' + title + '\nالموجود المشابه: ' + (matchText.isEmpty ? 'تطابق رابط المصدر' : matchText) + '\n\nاختر الإجراء المناسب.'), actions: [
+        TextButton(onPressed: () => Navigator.pop(dialogContext, 'skip'), child: const Text('تخطي')),
+        if (type == 'series' && matches.isNotEmpty) TextButton(onPressed: () => Navigator.pop(dialogContext, 'merge'), child: const Text('دمج كموسم')),
+        TextButton(onPressed: () => Navigator.pop(dialogContext, 'separate'), child: const Text('استيراد منفرد')),
+      ]));
+      if (action == null) return;
+      String? seriesId; int seasonNumber = 2;
+      if (action == 'merge') { final choice = await _askSeasonMerge(title, matches); if (choice == null) continue; seriesId = choice['series_id']?.toString(); seasonNumber = (choice['season_number'] as num?)?.toInt() ?? 2; }
+      await ShamTVBackgroundImportService.resolveDuplicate(jobId: job['id'].toString(), duplicateIndex: i, action: action, existingSeriesId: seriesId, seasonNumber: seasonNumber);
+      await _refreshBackgroundJob();
+    }
+  }
   Future<void> cancelBackgroundImport() async {
     final status = backgroundJob?['status']?.toString();
     if (status == null || !['queued', 'running'].contains(status)) return;
@@ -1366,6 +1388,9 @@ class _ContentImportPageState extends State<ContentImportPage> {
                         backgroundJob!['message']?.toString() ?? '',
                         style: TextStyle(color: AppTheme.secondaryText, fontSize: 12),
                       ),
+                      final pendingDuplicateCount = (backgroundJob!['pending_duplicates'] as List? ?? []).where((v) => v is Map && v['resolved'] != true).length;
+                      if (pendingDuplicateCount > 0)
+                        Align(alignment: Alignment.centerLeft, child: TextButton.icon(onPressed: _reviewBackgroundDuplicates, icon: const Icon(Icons.content_copy_outlined), label: Text('عرض المكررات واتخاذ القرار (' + pendingDuplicateCount.toString() + ')'))),
                       if (['queued', 'running'].contains(backgroundJob!['status']))
                         Align(
                           alignment: Alignment.centerLeft,
