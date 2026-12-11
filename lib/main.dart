@@ -398,7 +398,8 @@ Future<void> refreshManagedPlaybackSource({
       body: {
         'contentType': contentType,
         'contentId': contentId,
-        'mode': 'refresh_source',
+        'mode': 'refresh_candidates',
+        'failedServerId': '',
       },
     );
   } catch (_) {
@@ -4039,7 +4040,15 @@ class _DetailsPageState extends State<DetailsPage> {
       await saveWatchRecord(contentType: contentType, item: widget.item, title: title,
         isSeries: widget.isSeries, isChannel: widget.isChannel);
     }
-    // Use the saved primary server first. Fetch a replacement only after playback fails.
+    // Fetch and validate one fresh source candidate on every movie/episode watch tap.
+    // Manual content without a managed source safely keeps its saved links.
+    if (contentType == 'movie' || contentType == 'episode') {
+      await refreshManagedPlaybackSource(
+        contentType: contentType,
+        contentId: contentId,
+      );
+      if (!mounted) return;
+    }
     List<Map<String, dynamic>> servers = [];
     try {
       servers = await SupabaseService.getPlaybackServers(
@@ -6701,7 +6710,9 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
     final title = valueOf(episode['title'], 'الحلقة $number');
     setState(() { opening = true; controlsVisible = false; error = null; });
     try {
-      // Keep the saved primary server; refresh only if this episode fails.
+      // Fetch one fresh episode source before loading its playback server.
+      await refreshManagedPlaybackSource(contentType: 'episode', contentId: id);
+      if (!mounted) return;
       final servers = await SupabaseService.getPlaybackServers(contentType: 'episode', contentId: id);
       if (!mounted) return;
       final playableServers = servers.where((server) =>
