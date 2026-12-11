@@ -36,7 +36,18 @@ jobs:
         run: flutter analyze --no-pub || true
 
       - name: Build debug APK
-        run: flutter build apk --debug
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_PUBLISHABLE_KEY: ${{ secrets.SUPABASE_PUBLISHABLE_KEY }}
+          SUPABASE_OWNER_USER_ID: ${{ secrets.SUPABASE_OWNER_USER_ID }}
+        run: |
+          : "${SUPABASE_URL:?Missing SUPABASE_URL repository secret}"
+          : "${SUPABASE_PUBLISHABLE_KEY:?Missing SUPABASE_PUBLISHABLE_KEY repository secret}"
+          : "${SUPABASE_OWNER_USER_ID:?Missing SUPABASE_OWNER_USER_ID repository secret}"
+          flutter build apk --debug \
+            --dart-define=SUPABASE_URL="$SUPABASE_URL" \
+            --dart-define=SUPABASE_PUBLISHABLE_KEY="$SUPABASE_PUBLISHABLE_KEY" \
+            --dart-define=SUPABASE_OWNER_USER_ID="$SUPABASE_OWNER_USER_ID"
 
       - name: Upload test APK
         uses: actions/upload-artifact@v4
