@@ -380,6 +380,7 @@ String formatWatchPosition(dynamic milliseconds) {
 Future<void> refreshManagedPlaybackSource({
   required String contentType,
   required String contentId,
+  String failedServerId = '',
 }) async {
   if ((contentType != 'movie' && contentType != 'episode') || contentId.trim().isEmpty) return;
   try {
@@ -389,7 +390,7 @@ Future<void> refreshManagedPlaybackSource({
         'contentType': contentType,
         'contentId': contentId,
         'mode': 'refresh_candidates',
-        'failedServerId': '',
+        'failedServerId': failedServerId,
       },
     );
   } catch (_) {
@@ -436,12 +437,19 @@ Future<void> openWatchRecord(BuildContext context, Map<String, dynamic> record) 
     var servers = <Map<String, dynamic>>[];
     if (id.isNotEmpty) {
       try {
-        // Re-resolve the source on every movie/episode watch attempt.
-        // Keep the saved server as a fallback if the source site cannot be refreshed.
-        if (type == 'movie' || type == 'episode') {
-          await refreshManagedPlaybackSource(contentType: type, contentId: id);
-        }
         servers = await SupabaseService.getPlaybackServers(contentType: type, contentId: id);
+        // Rotate away from the previously saved server on every movie/episode
+        // watch attempt. The resolver removes it only after a healthy replacement
+        // has been found and saved; otherwise this saved row remains as fallback.
+        if (type == 'movie' || type == 'episode') {
+          await refreshManagedPlaybackSource(
+            contentType: type,
+            contentId: id,
+            failedServerId: servers.isNotEmpty ? valueOf(servers.first['id']).trim() : '',
+          );
+          if (!context.mounted) return;
+          servers = await SupabaseService.getPlaybackServers(contentType: type, contentId: id);
+        }
       } catch (_) {
         // إذا تعذر جلب السيرفرات نجرّب رابط التشغيل المحفوظ مع المحتوى.
       }
@@ -4094,21 +4102,26 @@ class _DetailsPageState extends State<DetailsPage> {
       await saveWatchRecord(contentType: contentType, item: widget.item, title: title,
         isSeries: widget.isSeries, isChannel: widget.isChannel);
     }
-    // Refresh the source on every movie/episode watch attempt, then load
-    // the shared server list. Existing saved links remain a fallback if refresh fails.
+    // Load the current row, ask the resolver for a different healthy source,
+    // then reload. The old row is deleted only after replacement verification.
     List<Map<String, dynamic>> servers = [];
     try {
-      if (contentType == 'movie' || contentType == 'episode') {
-        await refreshManagedPlaybackSource(
-          contentType: contentType,
-          contentId: contentId,
-        );
-        if (!mounted) return;
-      }
       servers = await SupabaseService.getPlaybackServers(
         contentType: contentType,
         contentId: contentId,
       );
+      if (contentType == 'movie' || contentType == 'episode') {
+        await refreshManagedPlaybackSource(
+          contentType: contentType,
+          contentId: contentId,
+          failedServerId: servers.isNotEmpty ? valueOf(servers.first['id']).trim() : '',
+        );
+        if (!mounted) return;
+        servers = await SupabaseService.getPlaybackServers(
+          contentType: contentType,
+          contentId: contentId,
+        );
+      }
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
