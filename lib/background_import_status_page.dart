@@ -38,9 +38,85 @@ class _BackgroundImportStatusPageState extends State<BackgroundImportStatusPage>
   }
 
   int get _finishedCount => _jobs
-      .where((job) => const {'completed', 'failed', 'cancelled'}
-          .contains(job['status']?.toString()))
+      .where((job) => const {'completed', 'failed', 'cancelled'}.contains(job['status']?.toString()) &&
+          !((job['pending_duplicates'] as List? ?? []).any((entry) => entry is Map && entry['resolved'] != true)))
       .length;
+
+  Future<void> _reviewDuplicates(Map<String, dynamic> originalJob) async {
+    final jobId = originalJob['id']?.toString() ?? '';
+    if (jobId.isEmpty) return;
+    var job = await ShamTVBackgroundImportService.job(jobId);
+    if (job == null) return;
+    final pending = (job['pending_duplicates'] as List? ?? []).map((v) => Map<String, dynamic>.from(v as Map)).toList();
+    for (var i = 0; i < pending.length && mounted; i++) {
+      final entry = pending[i];
+      if (entry['resolved'] == true) continue;
+      final item = Map<String, dynamic>.from(entry['item'] as Map? ?? {});
+      final matches = (entry['matches'] as List? ?? []).whereType<Map>().map((v) => Map<String, dynamic>.from(v)).toList();
+      final title = item['title']?.toString() ?? 'بدون عنوان';
+      final matchText = matches.map((m) => (m['title'] ?? 'بدون عنوان').toString() + (m['release_year'] == null ? '' : ' (${m['release_year']})')).join('، ');
+      final sourceUrl = item['page_url']?.toString() ?? '';
+      final reason = entry['reason']?.toString();
+      final action = await showDialog<String>(context: context, builder: (ctx) => AlertDialog(
+        backgroundColor: AppTheme.panel,
+        title: const Text('مراجعة عنصر متشابه'),
+        content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Text('العنصر الجديد: $title', style: const TextStyle(fontWeight: FontWeight.bold)),
+          const SizedBox(height: 8),
+          Text('العنصر الموجود: ${matchText.isEmpty ? 'تطابق رابط المصدر' : matchText}'),
+          if ((item['release_year'] ?? '').toString().isNotEmpty) Text('السنة: ${item['release_year']}'),
+          if (sourceUrl.isNotEmpty) SelectableText('رابط المصدر: $sourceUrl'),
+        ])),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, 'skip'), child: const Text('تخطي')),
+          if (job!['content_type'] == 'series' && matches.any((m) => (m['id'] ?? '').toString().isNotEmpty) && reason != 'source_url')
+            TextButton(onPressed: () => Navigator.pop(ctx, 'merge'), child: const Text('دمج كموسم')),
+          if (reason != 'source_url') FilledButton(onPressed: () => Navigator.pop(ctx, 'separate'), child: const Text('استيراد منفرد')),
+        ],
+      ));
+      if (action == null) break;
+      String? seriesId;
+      var seasonNumber = 2;
+      if (action == 'merge') {
+        final valid = matches.where((m) => (m['id'] ?? '').toString().isNotEmpty).toList();
+        if (valid.isEmpty) continue;
+        String selectedId = valid.first['id'].toString();
+        final seasonController = TextEditingController(text: '2');
+        Map<String, dynamic>? choice;
+        try {
+          choice = await showDialog<Map<String, dynamic>>(context: context, builder: (ctx) => StatefulBuilder(builder: (ctx, setDialogState) => AlertDialog(
+            backgroundColor: AppTheme.panel,
+            title: const Text('دمج الموسم مع مسلسل موجود'),
+            content: Column(mainAxisSize: MainAxisSize.min, children: [
+              DropdownButtonFormField<String>(
+                value: selectedId, isExpanded: true,
+                decoration: const InputDecoration(labelText: 'المسلسل الأساسي'),
+                items: valid.map((m) => DropdownMenuItem<String>(value: m['id'].toString(), child: Text((m['title'] ?? 'بدون عنوان').toString(), overflow: TextOverflow.ellipsis))).toList(),
+                onChanged: (v) { if (v != null) setDialogState(() => selectedId = v); },
+              ),
+              TextField(controller: seasonController, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'رقم الموسم')),
+              const Text('ستضاف الحلقات والسيرفرات دون حذف الموجود.'),
+            ]),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إلغاء')),
+              FilledButton(onPressed: () {
+                final n = int.tryParse(seasonController.text.trim());
+                if (n == null || n < 1 || n > 100) return;
+                Navigator.pop(ctx, {'series_id': selectedId, 'season_number': n});
+              }, child: const Text('اعتماد الدمج')),
+            ],
+          )));
+        } finally { seasonController.dispose(); }
+        if (choice == null) continue;
+        seriesId = choice['series_id'].toString();
+        seasonNumber = (choice['season_number'] as num).toInt();
+      }
+      await ShamTVBackgroundImportService.resolveDuplicate(jobId: jobId, duplicateIndex: i, action: action, existingSeriesId: seriesId, seasonNumber: seasonNumber);
+      job = await ShamTVBackgroundImportService.job(jobId);
+      if (job == null) break;
+    }
+    await _refresh();
+  }
 
   Future<void> _clearFinishedJobs() async {
     if (_finishedCount == 0) return;
@@ -130,6 +206,7 @@ class _BackgroundImportStatusPageState extends State<BackgroundImportStatusPage>
                         final active = ['queued', 'running'].contains(job['status']);
                         final total = job['total'] ?? 0;
                         final processed = job['processed'] ?? 0;
+                        final unresolvedCount = (job['pending_duplicates'] as List? ?? []).where((entry) => entry is Map && entry['resolved'] != true).length;
                         final type = job['scan_only'] == true
                             ? (job['content_type'] == 'series'
                                 ? 'فحص قسم المسلسلات'
@@ -172,6 +249,15 @@ class _BackgroundImportStatusPageState extends State<BackgroundImportStatusPage>
                                     padding: const EdgeInsets.only(top: 6),
                                     child: Text((job['error'] ?? job['last_error']).toString(),
                                         style: const TextStyle(color: Colors.redAccent, fontSize: 12)),
+                                  ),
+                                if (!active && unresolvedCount > 0)
+                                  Align(
+                                    alignment: Alignment.centerLeft,
+                                    child: TextButton.icon(
+                                      onPressed: () => _reviewDuplicates(job),
+                                      icon: const Icon(Icons.content_copy_outlined),
+                                      label: Text('عرض المكررات واتخاذ القرار ($unresolvedCount)'),
+                                    ),
                                   ),
                                 if (active)
                                   Align(
