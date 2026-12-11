@@ -460,7 +460,7 @@ Future<void> openWatchRecord(BuildContext context, Map<String, dynamic> record) 
           // Wait briefly for a very fast result; slow scraping continues in the
           // background and cannot hold the Watch button hostage.
           final freshServers = await refreshFuture.timeout(
-            const Duration(milliseconds: 700),
+            servers.isEmpty ? const Duration(seconds: 6) : const Duration(milliseconds: 700),
             onTimeout: () => <Map<String, dynamic>>[],
           );
           if (!context.mounted) return;
@@ -4068,7 +4068,7 @@ class _DetailsPageState extends State<DetailsPage> {
         // A quick replacement is used immediately. Otherwise the resolver keeps
         // running in the background and the saved server opens without waiting.
         final freshServers = await refreshFuture.timeout(
-          const Duration(milliseconds: 700),
+          servers.isEmpty ? const Duration(seconds: 6) : const Duration(milliseconds: 700),
           onTimeout: () => <Map<String, dynamic>>[],
         );
         if (!mounted) return;
@@ -6748,7 +6748,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
         rotateOnly: true,
       );
       final freshServers = await refreshFuture.timeout(
-        const Duration(milliseconds: 700),
+        savedServers.isEmpty ? const Duration(seconds: 6) : const Duration(milliseconds: 700),
         onTimeout: () => <Map<String, dynamic>>[],
       );
       if (!mounted) return;
