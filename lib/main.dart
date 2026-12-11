@@ -444,9 +444,6 @@ Future<void> openWatchRecord(BuildContext context, Map<String, dynamic> record) 
     }
     var servers = <Map<String, dynamic>>[];
     if (id.isNotEmpty) {
-      if (type == 'movie' || type == 'episode') {
-        await refreshManagedPlaybackSource(contentType: type, contentId: id);
-      }
       try {
         servers = await SupabaseService.getPlaybackServers(contentType: type, contentId: id);
       } catch (_) {
@@ -4042,10 +4039,7 @@ class _DetailsPageState extends State<DetailsPage> {
       await saveWatchRecord(contentType: contentType, item: widget.item, title: title,
         isSeries: widget.isSeries, isChannel: widget.isChannel);
     }
-    // Refresh the public source page on demand, then read the updated saved servers.
-    if (contentType == 'movie' || contentType == 'episode') {
-      await refreshManagedPlaybackSource(contentType: contentType, contentId: contentId);
-    }
+    // Use the saved primary server first. Fetch a replacement only after playback fails.
     List<Map<String, dynamic>> servers = [];
     try {
       servers = await SupabaseService.getPlaybackServers(
@@ -7341,7 +7335,12 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
 
   Future<void> _handlePlaybackError(String message) async {
     if (!mounted || _failoverInProgress) return;
-    if (_runtimeServers.length > 1) {
+    if (widget.contentType == 'movie' || widget.contentType == 'episode') {
+      // Do not cycle through a long list of saved links. Mark only the current
+      // server as failed, then ask the source resolver for one fresh replacement.
+      if (_runtimeServers.isNotEmpty) _failedServers.add(currentServerIndex);
+    } else if (_runtimeServers.length > 1) {
+
       _failoverInProgress = true;
       _failedServers.add(currentServerIndex);
       for (int offset = 1; offset <= _runtimeServers.length; offset++) {
@@ -7366,15 +7365,8 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
             error = null;
             controlsVisible = true;
           });
-        }
-        try {
-          _currentPlaybackUrl = nextUrl;
-          _qualityMasterUrl = nextUrl;
-          _qualityMasterServerIndex = next;
-          _selectedQualityVariant = null;
-          _qualityVariants = const [];
-          await player.open(Media(nextUrl, httpHeaders: _headersForServer(next, nextUrl))).timeout(const Duration(seconds: 20));
-          if (!mounted) return;
+            }
+    if (!mounted) return;
           final playbackPrefs = await SharedPreferences.getInstance();
           await _restoreTrackPreferences(playbackPrefs);
           await _savePreferredServer();
@@ -7411,6 +7403,9 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
             'contentType': widget.contentType,
             'contentId': widget.contentId,
             'mode': 'refresh_candidates',
+            'failedServerId': currentServerIndex >= 0 && currentServerIndex < _runtimeServers.length
+                ? valueOf(_runtimeServers[currentServerIndex]['id']).trim()
+                : '',
           },
         );
         final payload = response.data;
@@ -7424,10 +7419,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
             : <Map<String, dynamic>>[];
         if (payload is Map && payload['success'] == true &&
             refreshed.isNotEmpty && newServers.isNotEmpty) {
-          final manualServers = _runtimeServers
-              .where((server) => valueOf(server['source_page_url']).trim().isEmpty)
-              .toList();
-          _runtimeServers = [...manualServers, ...refreshed];
+          _runtimeServers = newServers;
           _failedServers.clear();
           final newServerIds = newServers
               .map((server) => valueOf(server['id']).trim())
