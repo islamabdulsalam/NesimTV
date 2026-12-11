@@ -390,6 +390,7 @@ String formatWatchPosition(dynamic milliseconds) {
 Future<void> refreshManagedPlaybackSource({
   required String contentType,
   required String contentId,
+  String failedServerId = '',
 }) async {
   if ((contentType != 'movie' && contentType != 'episode') || contentId.trim().isEmpty) return;
   try {
@@ -399,7 +400,7 @@ Future<void> refreshManagedPlaybackSource({
         'contentType': contentType,
         'contentId': contentId,
         'mode': 'refresh_candidates',
-        'failedServerId': '',
+        'failedServerId': failedServerId,
       },
     );
   } catch (_) {
@@ -446,10 +447,17 @@ Future<void> openWatchRecord(BuildContext context, Map<String, dynamic> record) 
     var servers = <Map<String, dynamic>>[];
     if (id.isNotEmpty) {
       try {
-        // Continue watching must also open the shared saved server first.
         servers = await SupabaseService.getPlaybackServers(contentType: type, contentId: id);
-        if (servers.isEmpty && (type == 'movie' || type == 'episode')) {
-          await refreshManagedPlaybackSource(contentType: type, contentId: id);
+        // Rotate away from the previously saved server on every movie/episode
+        // watch attempt. The resolver removes it only after a healthy replacement
+        // has been found and saved; otherwise this saved row remains as fallback.
+        if (type == 'movie' || type == 'episode') {
+          await refreshManagedPlaybackSource(
+            contentType: type,
+            contentId: id,
+            failedServerId: servers.isNotEmpty ? valueOf(servers.first['id']).trim() : '',
+          );
+          if (!context.mounted) return;
           servers = await SupabaseService.getPlaybackServers(contentType: type, contentId: id);
         }
       } catch (_) {
@@ -4045,18 +4053,19 @@ class _DetailsPageState extends State<DetailsPage> {
       await saveWatchRecord(contentType: contentType, item: widget.item, title: title,
         isSeries: widget.isSeries, isChannel: widget.isChannel);
     }
-    // Reuse the shared saved server immediately. Refresh only when no saved
-    // server exists; a failed saved server is replaced by the player failover.
+    // Load the saved server, then request a different healthy source on every
+    // movie/episode watch attempt. The old row is removed only after replacement.
     List<Map<String, dynamic>> servers = [];
     try {
       servers = await SupabaseService.getPlaybackServers(
         contentType: contentType,
         contentId: contentId,
       );
-      if (servers.isEmpty && (contentType == 'movie' || contentType == 'episode')) {
+      if (contentType == 'movie' || contentType == 'episode') {
         await refreshManagedPlaybackSource(
           contentType: contentType,
           contentId: contentId,
+          failedServerId: servers.isNotEmpty ? valueOf(servers.first['id']).trim() : '',
         );
         if (!mounted) return;
         servers = await SupabaseService.getPlaybackServers(
