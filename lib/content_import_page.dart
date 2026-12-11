@@ -265,7 +265,7 @@ class _ContentImportPageState extends State<ContentImportPage> {
       if (action == null) return;
       String? seriesId; int seasonNumber = 2;
       if (action == 'merge') { final choice = await _askSeasonMerge(title, matches); if (choice == null) continue; seriesId = choice['series_id']?.toString(); seasonNumber = (choice['season_number'] as num?)?.toInt() ?? 2; }
-      await ShamTVBackgroundImportService.resolveDuplicate(jobId: job['id'].toString(), duplicateIndex: (entry['_index'] as num?)?.toInt() ?? ((job['pending_duplicates'] as List).indexOf(entry)), action: action, existingSeriesId: seriesId, seasonNumber: seasonNumber);
+      await ShamTVBackgroundImportService.resolveDuplicate(jobId: job['id'].toString(), duplicateIndex: i, action: action, existingSeriesId: seriesId, seasonNumber: seasonNumber);
       await _refreshBackgroundJob();
     }
   }
