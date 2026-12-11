@@ -292,22 +292,35 @@ Deno.serve(async (req: Request) => {
   if (body.mode === "refresh_candidates") {
     try {
       const { data: allContentServers, error: allServersReadError } = await db.from("playback_servers")
-        .select("stream_url").eq(foreignKey, contentId);
+        .select("id,server_name,stream_url,sort_order,user_agent,referer,origin,cookie,source_page_url,drm_key,license_url,is_active")
+        .eq(foreignKey, contentId);
       if (allServersReadError) throw allServersReadError;
-      const allKnownUrls = new Set((allContentServers || []).map((row: any) => String(row.stream_url || "")));
+      const knownByUrl = new Map((allContentServers || []).map((row: any) => [String(row.stream_url || ""), row]));
+      const failedServerId = String(body.failedServerId || "").trim();
+      const failedRow = (allContentServers || []).find((row: any) => row.id === failedServerId);
 
       const inspected = await inspectSourcePage(sourcePageUrl);
-      const candidates = inspected.sources.filter(source => !allKnownUrls.has(source.url)).slice(0, 30);
+      const candidates = inspected.sources
+        .filter(source => source.url !== String(failedRow?.stream_url || ""))
+        .slice(0, 30);
       let selected: Source | null = null;
+      let replacementRow: any = null;
 
-      // Probe sequentially and stop at the first healthy candidate: one replacement per failure.
+      // Reuse the next healthy saved candidate when possible; otherwise save one new row.
+      // Stop at the first healthy candidate so the app never accumulates a batch of servers.
       for (const candidate of candidates) {
+        const known = knownByUrl.get(candidate.url) as any;
+        if (known && (known.is_active === false ||
+            String(known.drm_key || "").trim() || String(known.license_url || "").trim())) {
+          continue;
+        }
         if (await probePlaybackUrl({
-          id: "",
+          id: known?.id || "",
           stream_url: candidate.url,
           referer: sourcePageUrl,
         })) {
           selected = candidate;
+          replacementRow = known || null;
           break;
         }
       }
@@ -319,27 +332,33 @@ Deno.serve(async (req: Request) => {
         return json({ success: false, refreshed: false, reason: "no_healthy_new_sources", newServers: [], servers: [] });
       }
 
-      const { data: saved, error: insertError } = await db.from("playback_servers")
-        .insert({
-          [foreignKey]: contentId,
-          source_page_url: sourcePageUrl,
-          server_name: selected.name || "السيرفر الجديد",
-          stream_url: selected.url,
-          user_agent: "Mozilla/5.0 (Linux; Android 10) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36",
-          referer: sourcePageUrl,
-          sort_order: -Date.now(),
-          is_active: true,
-        })
-        .select("id,server_name,stream_url,sort_order,user_agent,referer,origin,cookie,source_page_url")
-        .single();
-      if (insertError) throw insertError;
-      if (!saved?.id) throw new Error("لم يتم التحقق من حفظ السيرفر البديل");
+      let saved: any = replacementRow;
+      let addedServers = 0;
+      if (!saved) {
+        const { data: inserted, error: insertError } = await db.from("playback_servers")
+          .insert({
+            [foreignKey]: contentId,
+            source_page_url: sourcePageUrl,
+            server_name: selected.name || "السيرفر الجديد",
+            stream_url: selected.url,
+            user_agent: "Mozilla/5.0 (Linux; Android 10) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36",
+            referer: sourcePageUrl,
+            sort_order: -Date.now(),
+            is_active: true,
+          })
+          .select("id,server_name,stream_url,sort_order,user_agent,referer,origin,cookie,source_page_url")
+          .single();
+        if (insertError) throw insertError;
+        if (!inserted?.id) throw new Error("لم يتم التحقق من حفظ السيرفر البديل");
+        saved = inserted;
+        addedServers = 1;
+      }
 
       // Delete only the failed row belonging to this exact movie/episode,
-      // and only after its replacement has been inserted successfully.
-      const failedServerId = String(body.failedServerId || "").trim();
+      // and only after a healthy replacement is confirmed and saved.
+      let removedOldServers = 0;
       if (/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(failedServerId)) {
-        const { data: failedRow, error: failedReadError } = await db.from("playback_servers")
+        const { data: failedRecord, error: failedReadError } = await db.from("playback_servers")
           .select("id,drm_key,license_url")
           .eq("id", failedServerId)
           .eq(foreignKey, contentId)
@@ -347,8 +366,8 @@ Deno.serve(async (req: Request) => {
         if (failedReadError) throw failedReadError;
 
         // DRM/license rows are intentionally protected from automatic deletion.
-        if (failedRow && !String(failedRow.drm_key || "").trim() &&
-            !String(failedRow.license_url || "").trim()) {
+        if (failedRecord && !String(failedRecord.drm_key || "").trim() &&
+            !String(failedRecord.license_url || "").trim()) {
           const { data: deleted, error: deleteError } = await db.from("playback_servers")
             .delete()
             .eq("id", failedServerId)
@@ -356,6 +375,7 @@ Deno.serve(async (req: Request) => {
             .select("id");
           if (deleteError) throw deleteError;
           if (!deleted || deleted.length !== 1) throw new Error("تعذر حذف السيرفر المتعطل القديم");
+          removedOldServers = 1;
         }
       }
 
@@ -371,8 +391,8 @@ Deno.serve(async (req: Request) => {
       return json({
         success: true,
         refreshed: true,
-        addedServers: 1,
-        removedOldServers: 1,
+        addedServers,
+        removedOldServers,
         newServers: [saved],
         servers: [saved],
       });
