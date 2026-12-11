@@ -280,11 +280,18 @@ Deno.serve(async (req: Request) => {
   if (contentError) return json({ error: contentError.message }, 500);
   if (!content || content.is_published !== true) return json({ error: "Content not found" }, 404);
   const sourcePageUrl = String(content.source_page_url || "").trim();
-  // Health checks also cover manual links, even when source monitoring is disabled.
-  // Source monitoring is required only for modes that fetch or refresh managed links.
-  if (body.mode !== "health_check" &&
-      (content.source_monitor_enabled !== true || !sourcePageUrl)) {
-    return json({ success: false, refreshed: false, reason: "no_managed_source", servers: [] });
+  // On-demand refresh from the Watch button must work even when background
+  // source monitoring is disabled. A configured source page is still required.
+  // Background monitoring jobs enforce source_monitor_enabled separately.
+  if (body.mode !== "health_check" && !sourcePageUrl) {
+    return json({
+      success: false,
+      refreshed: false,
+      reason: "no_source_page",
+      error: "لم يتم تعيين صفحة مصدر لهذا المحتوى",
+      servers: [],
+      newServers: [],
+    });
   }
 
   // Fetch and validate new public candidates without deleting existing servers.
