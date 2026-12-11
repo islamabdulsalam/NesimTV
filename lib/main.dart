@@ -387,14 +387,14 @@ String formatWatchPosition(dynamic milliseconds) {
 
 // Refresh managed movie/episode source links before reading the saved playback servers.
 // The refresh is best-effort: existing saved links remain usable if the source is unavailable.
-Future<void> refreshManagedPlaybackSource({
+Future<bool> refreshManagedPlaybackSource({
   required String contentType,
   required String contentId,
   String failedServerId = '',
 }) async {
-  if ((contentType != 'movie' && contentType != 'episode') || contentId.trim().isEmpty) return;
+  if ((contentType != 'movie' && contentType != 'episode') || contentId.trim().isEmpty) return false;
   try {
-    await Supabase.instance.client.functions.invoke(
+    final response = await Supabase.instance.client.functions.invoke(
       'refresh-playback-link',
       body: {
         'contentType': contentType,
@@ -402,9 +402,12 @@ Future<void> refreshManagedPlaybackSource({
         'mode': 'refresh_candidates',
         'failedServerId': failedServerId,
       },
-    );
+    ).timeout(const Duration(seconds: 3));
+    final data = response.data;
+    return data is Map && data['success'] == true;
   } catch (_) {
-    // Do not block playback when the source site or refresh service is unavailable.
+    // Slow source scraping must never prevent the player from opening.
+    return false;
   }
 }
 
@@ -452,13 +455,15 @@ Future<void> openWatchRecord(BuildContext context, Map<String, dynamic> record) 
         // watch attempt. The resolver removes it only after a healthy replacement
         // has been found and saved; otherwise this saved row remains as fallback.
         if (type == 'movie' || type == 'episode') {
-          await refreshManagedPlaybackSource(
+          final refreshed = await refreshManagedPlaybackSource(
             contentType: type,
             contentId: id,
             failedServerId: servers.isNotEmpty ? valueOf(servers.first['id']).trim() : '',
           );
           if (!context.mounted) return;
-          servers = await SupabaseService.getPlaybackServers(contentType: type, contentId: id);
+          if (refreshed) {
+            servers = await SupabaseService.getPlaybackServers(contentType: type, contentId: id);
+          }
         }
       } catch (_) {
         // إذا تعذر جلب السيرفرات نجرّب رابط التشغيل المحفوظ مع المحتوى.
@@ -1580,6 +1585,7 @@ class _HomePageState extends State<HomePage> {
       contentType: 'movie',
       title: appText('الأفلام', 'Movies', 'Filmler'),
       onSelect: (item) => openDetails(item, isSeries: false),
+      onHome: () { if (mounted) setState(() => selectedTab = 0); },
     );
   }
 
@@ -1588,6 +1594,7 @@ class _HomePageState extends State<HomePage> {
       contentType: 'series',
       title: appText('المسلسلات', 'Series', 'Diziler'),
       onSelect: (item) => openDetails(item, isSeries: true),
+      onHome: () { if (mounted) setState(() => selectedTab = 0); },
     );
   }
 
@@ -1803,12 +1810,14 @@ class PackageCatalogPage extends StatefulWidget {
   final String contentType;
   final String title;
   final ValueChanged<Map<String, dynamic>> onSelect;
+  final VoidCallback? onHome;
 
   const PackageCatalogPage({
     super.key,
     required this.contentType,
     required this.title,
     required this.onSelect,
+    this.onHome,
   });
 
   @override
@@ -2535,7 +2544,11 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
                     fontWeight: FontWeight.bold,
                   ),
                 ),
-                const Spacer(),
+                IconButton(
+                  tooltip: appText('الرئيسية', 'Home', 'Ana Sayfa'),
+                  onPressed: widget.onHome ?? () => Navigator.of(context).popUntil((route) => route.isFirst),
+                  icon: Icon(Icons.home_rounded, color: sectionPrimary),
+                ),
                 IconButton(
                   tooltip: appText('بحث', 'Search', 'Ara'),
                   onPressed: () => _searchFocusNode.requestFocus(),
@@ -4062,16 +4075,20 @@ class _DetailsPageState extends State<DetailsPage> {
         contentId: contentId,
       );
       if (contentType == 'movie' || contentType == 'episode') {
-        await refreshManagedPlaybackSource(
+        final refreshed = await refreshManagedPlaybackSource(
           contentType: contentType,
           contentId: contentId,
           failedServerId: servers.isNotEmpty ? valueOf(servers.first['id']).trim() : '',
         );
         if (!mounted) return;
-        servers = await SupabaseService.getPlaybackServers(
-          contentType: contentType,
-          contentId: contentId,
-        );
+        // Re-read only when a healthy replacement is confirmed. If scraping is slow,
+        // start with the saved URL instead of keeping the Watch button blocked.
+        if (refreshed) {
+          servers = await SupabaseService.getPlaybackServers(
+            contentType: contentType,
+            contentId: contentId,
+          );
+        }
       }
     } catch (e) {
       if (!mounted) return;
@@ -4693,7 +4710,8 @@ class _ShamTVPlayerSettingsPageState extends State<ShamTVPlayerSettingsPage> {
 
 class ChannelsPackagesPage extends StatefulWidget {
   final bool cinemaLaunch;
-  const ChannelsPackagesPage({super.key, this.cinemaLaunch = false});
+  final VoidCallback? onHome;
+  const ChannelsPackagesPage({super.key, this.cinemaLaunch = false, this.onHome});
 
   @override
   State<ChannelsPackagesPage> createState() => _ChannelsPackagesPageState();
@@ -5492,7 +5510,11 @@ class _ChannelsPackagesPageState extends State<ChannelsPackagesPage> {
                 const SizedBox(width: 9),
                 Text(appText('البث المباشر', 'Live TV', 'Canlı TV'),
                   style: TextStyle(color: liveText, fontSize: 19, fontWeight: FontWeight.bold)),
-                const Spacer(),
+                IconButton(
+                  tooltip: appText('الرئيسية', 'Home', 'Ana Sayfa'),
+                  onPressed: widget.onHome ?? () => Navigator.of(context).popUntil((route) => route.isFirst),
+                  icon: Icon(Icons.home_rounded, color: livePrimary),
+                ),
                 IconButton(
                   tooltip: appText('بحث', 'Search', 'Ara'),
                   onPressed: () => _searchFocusNode.requestFocus(),
