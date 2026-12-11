@@ -259,8 +259,8 @@ class _ContentImportPageState extends State<ContentImportPage> {
       final matchText = matches.map((m) => (m['title'] ?? 'بدون عنوان').toString() + (m['release_year'] == null ? '' : ' (' + m['release_year'].toString() + ')')).join('، ');
       final action = await showDialog<String>(context: context, builder: (dialogContext) => AlertDialog(backgroundColor: panel, title: const Text('عنصر يحتاج مراجعة'), content: Text('العنصر الجديد: ' + title + '\nالموجود المشابه: ' + (matchText.isEmpty ? 'تطابق رابط المصدر' : matchText) + '\n\nاختر الإجراء المناسب.'), actions: [
         TextButton(onPressed: () => Navigator.pop(dialogContext, 'skip'), child: const Text('تخطي')),
-        if (type == 'series' && matches.isNotEmpty) TextButton(onPressed: () => Navigator.pop(dialogContext, 'merge'), child: const Text('دمج كموسم')),
-        TextButton(onPressed: () => Navigator.pop(dialogContext, 'separate'), child: const Text('استيراد منفرد')),
+        if (type == 'series' && matches.isNotEmpty && entry['reason'] != 'source_url') TextButton(onPressed: () => Navigator.pop(dialogContext, 'merge'), child: const Text('دمج كموسم')),
+        if (entry['reason'] != 'source_url') TextButton(onPressed: () => Navigator.pop(dialogContext, 'separate'), child: const Text('استيراد منفرد')),
       ]));
       if (action == null) return;
       String? seriesId; int seasonNumber = 2;
