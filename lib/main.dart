@@ -6695,7 +6695,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
     final title = valueOf(episode['title'], 'الحلقة $number');
     setState(() { opening = true; controlsVisible = false; error = null; });
     try {
-      await refreshManagedPlaybackSource(contentType: 'episode', contentId: id);
+      // Keep the saved primary server; refresh only if this episode fails.
       final servers = await SupabaseService.getPlaybackServers(contentType: 'episode', contentId: id);
       if (!mounted) return;
       final playableServers = servers.where((server) =>
