@@ -173,7 +173,7 @@ class ShamTVBackgroundImportService {
       'series_monitor_interval': seriesMonitorInterval,
       'movie_monitor_interval': movieMonitorInterval, 'category_url': categoryUrl,
       'total': items.length, 'processed': 0, 'imported': 0, 'duplicates': 0,
-      'failed': 0, 'scan_progress': 0, 'phase': items.isEmpty ? 'scan' : 'import',
+      'failed': 0, 'pending_duplicates': <Map<String, dynamic>>[], 'scan_progress': 0, 'phase': items.isEmpty ? 'scan' : 'import',
       'message': items.isEmpty ? 'بانتظار فحص رابط القسم بالخلفية' : 'بانتظار بدء الاستيراد',
       'started_at': DateTime.now().toIso8601String(),
     };
@@ -373,19 +373,19 @@ class ShamTVBackgroundImportService {
         final sourceAlreadyExists = itemUrl.trim().isNotEmpty && known.any(
           (record) => record['source_page_url']?.toString().trim() == itemUrl.trim(),
         );
-        final duplicate = sourceAlreadyExists || known.any((record) {
+        final similarMatches = known.map((record) {
           final existingTitle = record['title']?.toString().trim() ?? '';
-          final score = existingTitle.isEmpty
-              ? 0.0
-              : _titleSimilarity(title, existingTitle);
+          final score = existingTitle.isEmpty ? 0.0 : _titleSimilarity(title, existingTitle);
           final oldYear = record['release_year']?.toString() ?? '';
           final newYear = year?.toString() ?? '';
           final yearsCompatible = oldYear.isEmpty || newYear.isEmpty || oldYear == newYear;
-          return score >= 0.78 && yearsCompatible;
-        });
-        if (duplicate) {
-          // Skip duplicates completely: do not modify the existing series,
-          // import episodes, add servers, or create/update source monitors.
+          return {...record, '_score': score, '_years_compatible': yearsCompatible};
+        }).where((record) => (record['_score'] as double) >= 0.78 && record['_years_compatible'] == true).toList()
+          ..sort((a, b) => (b['_score'] as double).compareTo(a['_score'] as double));
+        if (sourceAlreadyExists || similarMatches.isNotEmpty) {
+          final pending = (job['pending_duplicates'] as List? ?? []).toList();
+          pending.add({'item': item, 'matches': similarMatches.map((m) => {'id': m['id'], 'title': m['title'], 'release_year': m['release_year']}).toList(), 'reason': sourceAlreadyExists ? 'source_url' : 'similar_title', 'resolved': false});
+          job['pending_duplicates'] = pending;
           job['duplicates'] = (job['duplicates'] as int) + 1;
         } else {
           final data = <String, dynamic>{
@@ -527,16 +527,42 @@ class ShamTVBackgroundImportService {
     if (!await _saveIfCurrent(job, expectedJobId)) return;
   }
 
-  static Future<void> _saveAkwamEpisodes(String seriesId, String pageUrl, bool publish) async {
+  static Future<void> resolveDuplicate({required String jobId, required int duplicateIndex, required String action, String? existingSeriesId, int seasonNumber = 2}) async {
+    final job = await ShamTVBackgroundImportService.job(jobId);
+    if (job == null) throw Exception('عملية الاستيراد غير موجودة');
+    final pending = (job['pending_duplicates'] as List? ?? []).map((v) => Map<String, dynamic>.from(v as Map)).toList();
+    if (duplicateIndex < 0 || duplicateIndex >= pending.length) return;
+    final duplicate = pending[duplicateIndex]; if (duplicate['resolved'] == true) return;
+    final item = Map<String, dynamic>.from(duplicate['item'] as Map? ?? {});
+    final type = job['content_type'] == 'series' ? 'series' : 'movie';
+    final packages = (job['package_ids'] as List? ?? []).map((v) => v.toString()).toList();
+    if (action == 'separate') {
+      if (duplicate['reason'] == 'source_url') throw Exception('رابط المصدر نفسه موجود مسبقاً؛ لا يمكن إنشاء نسخة ثانية من الرابط ذاته.');
+      final data = <String, dynamic>{'title': item['title']?.toString().trim(), 'poster_url': _nullIfEmpty(item['poster_url']), 'backdrop_url': _nullIfEmpty(item['backdrop_url']), 'description': _nullIfEmpty(item['description']), 'category': (job['categories'] as List? ?? []).isEmpty ? _nullIfEmpty(item['category']) : (job['categories'] as List).join('، '), 'release_year': int.tryParse(item['release_year']?.toString() ?? ''), 'rating': double.tryParse(item['rating']?.toString() ?? ''), 'director': _nullIfEmpty(item['director']), 'cast': _nullIfEmpty(item['cast']), 'is_published': job['publish'] == true, 'source_page_url': _nullIfEmpty(item['page_url'])};
+      final saved = await AuthService.client.from(type == 'series' ? 'series' : 'movies').insert(data).select('id').single();
+      final newId = saved['id'].toString();
+      for (final packageId in packages) { await AuthService.client.from('content_package_items').insert({'package_id': packageId, 'content_type': type, 'content_id': newId}); }
+      if (type == 'series') { await _saveAkwamEpisodes(newId, item['page_url']?.toString() ?? '', job['publish'] == true, seasonNumber: 1); }
+      else { final sources = (item['stream_sources'] as List? ?? []).whereType<Map>().map((v) => Map<String, dynamic>.from(v)).where((v) => (v['url']?.toString() ?? '').trim().isNotEmpty).toList(); if (sources.isNotEmpty) await AuthService.client.from('playback_servers').insert([for (var i = 0; i < sources.length; i++) {'movie_id': newId, 'server_name': _nullIfEmpty(sources[i]['name']) ?? ('السيرفر ' + (i + 1).toString()), 'stream_url': sources[i]['url'].toString(), 'sort_order': i, 'is_active': true}]); }
+      job['imported'] = ((job['imported'] as num?)?.toInt() ?? 0) + 1;
+    } else if (action == 'merge') {
+      if (type != 'series' || existingSeriesId == null || existingSeriesId.isEmpty || seasonNumber < 1 || seasonNumber > 100) throw Exception('بيانات دمج الموسم غير صحيحة');
+      await _saveAkwamEpisodes(existingSeriesId, item['page_url']?.toString() ?? '', job['publish'] == true, seasonNumber: seasonNumber);
+      for (final packageId in packages) { final found = await AuthService.client.from('content_package_items').select('id').eq('package_id', packageId).eq('content_type', 'series').eq('content_id', existingSeriesId).limit(1); if (found.isEmpty) await AuthService.client.from('content_package_items').insert({'package_id': packageId, 'content_type': 'series', 'content_id': existingSeriesId}); }
+    }
+    duplicate['resolved'] = true; duplicate['resolution'] = action; duplicate['resolved_at'] = DateTime.now().toIso8601String();
+    job['pending_duplicates'] = pending; job['updated_at'] = DateTime.now().toIso8601String(); job['message'] = 'تم تحديث قرارات العناصر المكررة'; await _save(job);
+  }
+  static Future<void> _saveAkwamEpisodes(String seriesId, String pageUrl, bool publish, {int seasonNumber = 1}) async {
     final uri = Uri.tryParse(pageUrl);
     if (uri == null || (uri.host.toLowerCase() != 'akwam.ss' &&
         !uri.host.toLowerCase().endsWith('.akwam.ss'))) return;
     final episodes = await ContentPageImportService.inspectAkwamSeries(pageUrl);
     final oldSeason = await AuthService.client.from('seasons').select('id')
-        .eq('series_id', seriesId).eq('season_number', 1).maybeSingle();
+        .eq('series_id', seriesId).eq('season_number', seasonNumber).maybeSingle();
     final seasonId = oldSeason?['id']?.toString() ??
         (await AuthService.client.from('seasons').insert({
-          'series_id': seriesId, 'season_number': 1, 'name': 'الموسم الأول',
+          'series_id': seriesId, 'season_number': seasonNumber, 'name': 'الموسم ' + seasonNumber.toString(),
         }).select('id').single())['id'].toString();
     for (final episode in episodes) {
       final number = int.tryParse(episode['episode_number']?.toString() ?? '');
@@ -550,10 +576,10 @@ class ShamTVBackgroundImportService {
           .eq('episode_number', number).maybeSingle();
       final episodeData = {
         'title': 'الحلقة ' + number.toString(),
-        'stream_url': firstUrl,
         'is_published': publish,
         'description': null,
       };
+      if (firstUrl.isNotEmpty) episodeData['stream_url'] = firstUrl;
       final episodeId = oldEpisode == null
           ? (await AuthService.client.from('episodes').insert({
               'season_id': seasonId,
@@ -561,9 +587,11 @@ class ShamTVBackgroundImportService {
               ...episodeData,
             }).select('id').single())['id'].toString()
           : oldEpisode['id'].toString();
-      if (oldEpisode != null) {
-        await AuthService.client.from('episodes')
-            .update(episodeData).eq('id', episodeId);
+      if (oldEpisode != null && firstUrl.isNotEmpty) {
+        final current = await AuthService.client.from('episodes').select('stream_url').eq('id', episodeId).maybeSingle();
+        if ((current?['stream_url']?.toString() ?? '').trim().isEmpty) {
+          await AuthService.client.from('episodes').update(episodeData).eq('id', episodeId);
+        }
       }
       final oldServers = await AuthService.client.from('playback_servers')
           .select('stream_url').eq('episode_id', episodeId);
