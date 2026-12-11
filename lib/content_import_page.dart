@@ -34,6 +34,7 @@ class _ContentImportPageState extends State<ContentImportPage> {
   int monitorsCreated = 0;
   int monitorFailures = 0;
   int imported = 0, duplicates = 0, failed = 0;
+  final List<Map<String, dynamic>> manualDuplicates = [];
   String? error;
   Timer? _backgroundJobTimer;
   Map<String, dynamic>? backgroundJob;
@@ -797,6 +798,38 @@ class _ContentImportPageState extends State<ContentImportPage> {
     };
   }
 
+  Future<void> _reviewManualDuplicates() async {
+    for (var i = 0; i < manualDuplicates.length && mounted; i++) {
+      final entry = manualDuplicates[i]; if (entry['resolved'] == true) continue;
+      final item = Map<String, dynamic>.from(entry['item'] as Map? ?? {});
+      final matches = (entry['matches'] as List? ?? []).whereType<Map>().map((v) => Map<String, dynamic>.from(v)).toList();
+      final title = item['title']?.toString() ?? 'بدون عنوان';
+      final matchText = matches.map((m) => (m['title'] ?? 'بدون عنوان').toString() + (m['release_year'] == null ? '' : ' (' + m['release_year'].toString() + ')')).join('، ');
+      final action = await showDialog<String>(context: context, builder: (dialogContext) => AlertDialog(backgroundColor: panel, title: const Text('مراجعة عنصر مشابه'), content: Text('العنصر الجديد: ' + title + '\nالموجود: ' + (matchText.isEmpty ? 'تطابق رابط المصدر' : matchText)), actions: [
+        TextButton(onPressed: () => Navigator.pop(dialogContext, 'skip'), child: const Text('تخطي')),
+        if (type == 'series' && matches.isNotEmpty && entry['reason'] != 'source_url') TextButton(onPressed: () => Navigator.pop(dialogContext, 'merge'), child: const Text('دمج كموسم')),
+        if (entry['reason'] != 'source_url') TextButton(onPressed: () => Navigator.pop(dialogContext, 'separate'), child: const Text('استيراد منفرد')),
+      ]));
+      if (action == null) return;
+      if (action == 'merge') {
+        final choice = await _askSeasonMerge(title, matches); if (choice == null) continue;
+        final seriesId = choice['series_id']?.toString() ?? '';
+        final seasonNumber = (choice['season_number'] as num?)?.toInt() ?? 2;
+        if (_isAkwamPage(item['page_url'])) await _saveAkwamSeriesEpisodes(seriesId, item['page_url'].toString(), seasonNumber: seasonNumber);
+        await _ensureSeriesInPackage(seriesId);
+      } else if (action == 'separate') {
+        final data = <String, dynamic>{'title': title, 'poster_url': emptyNull(item['poster_url']), 'backdrop_url': emptyNull(item['backdrop_url']), 'description': emptyNull(item['description']), 'category': _categoriesForItem(item), 'release_year': int.tryParse(item['release_year']?.toString() ?? ''), 'rating': double.tryParse(item['rating']?.toString() ?? ''), 'director': emptyNull(item['director']), 'cast': emptyNull(item['cast']), 'is_published': publish, 'source_page_url': emptyNull(item['page_url'])};
+        final table = type == 'series' ? 'series' : 'movies';
+        final saved = await AuthService.client.from(table).insert(data).select('id').single();
+        final id = saved['id'].toString(); await _ensureContentInPackages(type, id);
+        if (type == 'series' && _isAkwamPage(item['page_url'])) await _saveAkwamSeriesEpisodes(id, item['page_url'].toString(), seasonNumber: 1);
+        if (type == 'movie') { final sources = (item['stream_sources'] as List? ?? []).whereType<Map>().map((v) => Map<String, dynamic>.from(v)).where((v) => (v['url']?.toString() ?? '').trim().isNotEmpty).toList(); if (sources.isNotEmpty) await AuthService.client.from('playback_servers').insert([for (var j = 0; j < sources.length; j++) {'movie_id': id, 'source_page_url': emptyNull(item['page_url']), 'server_name': (sources[j]['name']?.toString().trim().isNotEmpty == true) ? sources[j]['name'].toString().trim() : 'السيرفر ' + (j + 1).toString(), 'stream_url': sources[j]['url'].toString(), 'sort_order': j, 'is_active': true}]); }
+        if (mounted) setState(() => imported++);
+      }
+      entry['resolved'] = true; entry['resolution'] = action;
+      if (mounted) setState(() {});
+    }
+  }
   Future<void> importSelected() async {
     if (scanning || importing || _backgroundImportRunning) {
       message('انتظر حتى ينتهي جلب الصفحات أو الاستيراد الجاري أولاً.', true);
@@ -808,7 +841,7 @@ class _ContentImportPageState extends State<ContentImportPage> {
       message(packageIds.isEmpty ? 'اختر باقة واحدة على الأقل قبل الحفظ' : 'حدد العناصر التي تريد استيرادها', true);
       return;
     }
-    setState(() { importing = true; imported = 0; duplicates = 0; failed = 0; monitorsCreated = 0; monitorFailures = 0; movieMonitorCreated = 0; movieMonitorFailures = 0; });
+    setState(() { importing = true; imported = 0; duplicates = 0; failed = 0; manualDuplicates.clear(); monitorsCreated = 0; monitorFailures = 0; movieMonitorCreated = 0; movieMonitorFailures = 0; });
     try {
       final table = type == 'movie' ? 'movies' : 'series';
       final rows = await AuthService.client.from(table).select();
@@ -852,6 +885,7 @@ class _ContentImportPageState extends State<ContentImportPage> {
           (record) => record['source_page_url']?.toString().trim() == sourceUrl,
         );
         if (sourceAlreadyExists) {
+          manualDuplicates.add({'item': item, 'matches': existingRecords.where((record) => record['source_page_url']?.toString().trim() == sourceUrl).toList(), 'reason': 'source_url', 'resolved': false});
           setState(() => duplicates++);
           continue;
         }
@@ -873,7 +907,7 @@ class _ContentImportPageState extends State<ContentImportPage> {
           ..sort((a, b) => (b['_match_score'] as double).compareTo(a['_match_score'] as double));
 
         if (similarMatches.isNotEmpty) {
-          // One automatic policy for both import modes: skip every duplicate.
+          manualDuplicates.add({'item': item, 'matches': similarMatches, 'reason': 'similar_title', 'resolved': false});
           setState(() => duplicates++);
           continue;
         }
@@ -1404,6 +1438,8 @@ class _ContentImportPageState extends State<ContentImportPage> {
                   ),
                 ),
               ),
+            if (manualDuplicates.any((v) => v['resolved'] != true))
+              Align(alignment: Alignment.centerLeft, child: TextButton.icon(onPressed: importing ? null : _reviewManualDuplicates, icon: const Icon(Icons.content_copy_outlined), label: Text('مراجعة المكررات (' + manualDuplicates.where((v) => v['resolved'] != true).length.toString() + ')'))),
             if (imported + duplicates + failed > 0)
               Card(color: panel, child: Padding(
                 padding: const EdgeInsets.all(12),
