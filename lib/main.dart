@@ -8299,6 +8299,12 @@ void _toggleControlsLock() {
                                           child: Row(
                                             mainAxisSize: MainAxisSize.min,
                                             children: [
+                                              if (widget.contentType == 'channel' && !widget.embedded)
+                                                _controlButton(
+                                                  icon: Icons.home_rounded,
+                                                  size: 22,
+                                                  onTap: () => Navigator.of(context).popUntil((route) => route.isFirst),
+                                                ),
                                               _controlButton(
                                                 icon: widget.embedded ? Icons.close_rounded : Icons.arrow_back_rounded,
                                                 size: 22,
