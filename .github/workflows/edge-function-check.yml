@@ -3,7 +3,11 @@ name: Check SHAM TV Edge Functions
 on:
   push:
     branches:
+      - main
       - fix/cleanup-stale-managed-playback-links
+    paths:
+      - "supabase/functions/refresh-playback-link/**"
+      - ".github/workflows/edge-function-check.yml"
   pull_request:
     branches:
       - main
