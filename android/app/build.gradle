@@ -24,7 +24,7 @@ def flutterVersionCode = localProperties.getProperty("flutter.versionCode") ?: "
 def flutterVersionName = localProperties.getProperty("flutter.versionName") ?: "1.0"
 
 android {
-    namespace = "com.shamtv.app"
+    namespace = "com.shamtv.landscape"
     compileSdk = 36
     ndkVersion = flutter.ndkVersion
     compileOptions {
@@ -33,7 +33,7 @@ android {
     }
     kotlinOptions { jvmTarget = "17" }
     defaultConfig {
-        applicationId = "com.shamtv.app"
+        applicationId = "com.shamtv.landscape"
         minSdk = 24
         targetSdk = 36
         versionCode = flutterVersionCode.toInteger()
