@@ -79,11 +79,11 @@ jobs:
           : "${SUPABASE_URL:?Missing SUPABASE_URL repository secret}"
           : "${SUPABASE_PUBLISHABLE_KEY:?Missing SUPABASE_PUBLISHABLE_KEY repository secret}"
           : "${SUPABASE_OWNER_USER_ID:?Missing SUPABASE_OWNER_USER_ID repository secret}"
-          flutter build apk --release \\
-            --build-name "$VERSION_NAME" \\
-            --build-number "$BUILD_NUMBER" \\
-            --dart-define=SUPABASE_URL="$SUPABASE_URL" \\
-            --dart-define=SUPABASE_PUBLISHABLE_KEY="$SUPABASE_PUBLISHABLE_KEY" \\
+          flutter build apk --release \
+            --build-name "$VERSION_NAME" \
+            --build-number "$BUILD_NUMBER" \
+            --dart-define=SUPABASE_URL="$SUPABASE_URL" \
+            --dart-define=SUPABASE_PUBLISHABLE_KEY="$SUPABASE_PUBLISHABLE_KEY" \
             --dart-define=SUPABASE_OWNER_USER_ID="$SUPABASE_OWNER_USER_ID"
 
       - name: Verify APK signature
