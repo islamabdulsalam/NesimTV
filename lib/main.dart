@@ -443,13 +443,15 @@ Future<void> openWatchRecord(BuildContext context, Map<String, dynamic> record) 
         return;
       }
     }
-    if (id.isNotEmpty && (type == 'movie' || type == 'episode')) {
-      await refreshManagedPlaybackSource(contentType: type, contentId: id);
-    }
     var servers = <Map<String, dynamic>>[];
     if (id.isNotEmpty) {
       try {
+        // Continue watching must also open the shared saved server first.
         servers = await SupabaseService.getPlaybackServers(contentType: type, contentId: id);
+        if (servers.isEmpty && (type == 'movie' || type == 'episode')) {
+          await refreshManagedPlaybackSource(contentType: type, contentId: id);
+          servers = await SupabaseService.getPlaybackServers(contentType: type, contentId: id);
+        }
       } catch (_) {
         // إذا تعذر جلب السيرفرات نجرّب رابط التشغيل المحفوظ مع المحتوى.
       }
@@ -4043,21 +4045,25 @@ class _DetailsPageState extends State<DetailsPage> {
       await saveWatchRecord(contentType: contentType, item: widget.item, title: title,
         isSeries: widget.isSeries, isChannel: widget.isChannel);
     }
-    // Fetch and validate one fresh source candidate on every movie/episode watch tap.
-    // Manual content without a managed source safely keeps its saved links.
-    if (contentType == 'movie' || contentType == 'episode') {
-      await refreshManagedPlaybackSource(
-        contentType: contentType,
-        contentId: contentId,
-      );
-      if (!mounted) return;
-    }
+    // Reuse the shared saved server immediately. Refresh only when no saved
+    // server exists; a failed saved server is replaced by the player failover.
     List<Map<String, dynamic>> servers = [];
     try {
       servers = await SupabaseService.getPlaybackServers(
         contentType: contentType,
         contentId: contentId,
       );
+      if (servers.isEmpty && (contentType == 'movie' || contentType == 'episode')) {
+        await refreshManagedPlaybackSource(
+          contentType: contentType,
+          contentId: contentId,
+        );
+        if (!mounted) return;
+        servers = await SupabaseService.getPlaybackServers(
+          contentType: contentType,
+          contentId: contentId,
+        );
+      }
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
