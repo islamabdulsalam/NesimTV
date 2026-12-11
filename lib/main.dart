@@ -4064,6 +4064,12 @@ class _DetailsPageState extends State<DetailsPage> {
       });
     }
 
+    // Keep exactly one selected server in the playback session.
+    // A replacement is fetched only after this server reports a playback failure.
+    if (servers.isNotEmpty) {
+      servers = [Map<String, dynamic>.from(servers.first)];
+    }
+
     if (servers.isEmpty) {
       final fallback = legacyUrl?.trim() ?? '';
       if (fallback.isEmpty) {
