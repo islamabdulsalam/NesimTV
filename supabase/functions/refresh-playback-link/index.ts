@@ -339,6 +339,7 @@ Deno.serve(async (req: Request) => {
         return json({ success: false, refreshed: false, reason: "no_healthy_new_sources", newServers: [], servers: [] });
       }
 
+      const rotateOnly = body.rotateOnly === true;
       let saved: any = replacementRow;
       let addedServers = 0;
       if (!saved) {
@@ -361,10 +362,21 @@ Deno.serve(async (req: Request) => {
         addedServers = 1;
       }
 
-      // Delete only the failed row belonging to this exact movie/episode,
-      // and only after a healthy replacement is confirmed and saved.
+      // During a normal Watch tap, rotate to a verified healthy alternative
+      // but preserve the previous row. Delete is reserved for an actual playback failure.
+      if (rotateOnly && replacementRow) {
+        const nextSortOrder = -Date.now();
+        const { error: rotateError } = await db.from("playback_servers").update({
+          is_active: true,
+          source_page_url: sourcePageUrl,
+          sort_order: nextSortOrder,
+        }).eq("id", replacementRow.id).eq(foreignKey, contentId);
+        if (rotateError) throw rotateError;
+        saved = { ...replacementRow, is_active: true, source_page_url: sourcePageUrl, sort_order: nextSortOrder };
+      }
+
       let removedOldServers = 0;
-      if (/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(failedServerId)) {
+      if (!rotateOnly && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(failedServerId)) {
         const { data: failedRecord, error: failedReadError } = await db.from("playback_servers")
           .select("id,drm_key,license_url")
           .eq("id", failedServerId)
