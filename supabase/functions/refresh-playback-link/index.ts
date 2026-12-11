@@ -159,14 +159,16 @@ async function inspectSourcePage(sourceUrl: string): Promise<{ pageUrl: string; 
   const page = await fetchHtml(original.toString(), original.hostname);
   let sources = extractSources(page.html, page.url);
   const watchUrls = findPublicWatchUrls(page.html, page.url, original.hostname);
-  for (const watchUrl of watchUrls) {
+  const watchResults = await Promise.all(watchUrls.map(async watchUrl => {
     try {
       const watch = await fetchHtml(watchUrl, original.hostname);
-      sources = [...sources, ...extractSources(watch.html, watch.url)];
+      return extractSources(watch.html, watch.url);
     } catch {
       // Keep other public sources; never bypass a blocked page or protection.
+      return [] as Source[];
     }
-  }
+  }));
+  sources = [...sources, ...watchResults.flat()];
   const unique = [...new Map(sources.map(source => [source.url, source])).values()].slice(0, 30);
   return { pageUrl: sourceUrl, sources: unique };
 }
@@ -279,29 +281,38 @@ Deno.serve(async (req: Request) => {
     .eq("id", contentId).maybeSingle();
   if (contentError) return json({ error: contentError.message }, 500);
   if (!content || content.is_published !== true) return json({ error: "Content not found" }, 404);
-  const sourcePageUrl = String(content.source_page_url || "").trim();
-  // On-demand refresh from the Watch button must work even when background
-  // source monitoring is disabled. A configured source page is still required.
-  // Background monitoring jobs enforce source_monitor_enabled separately.
-  if (body.mode !== "health_check" && !sourcePageUrl) {
-    return json({
-      success: false,
-      refreshed: false,
-      reason: "no_source_page",
-      error: "لم يتم تعيين صفحة مصدر لهذا المحتوى",
-      servers: [],
-      newServers: [],
-    });
-  }
+  const configuredSourcePageUrl = String(content.source_page_url || "").trim();
 
   // Fetch and validate new public candidates without deleting existing servers.
-  // Old failed rows are removed only after the player confirms a replacement.
+  // Old failed rows are removed only after a healthy replacement is confirmed.
   if (body.mode === "refresh_candidates") {
     try {
       const { data: allContentServers, error: allServersReadError } = await db.from("playback_servers")
         .select("id,server_name,stream_url,sort_order,user_agent,referer,origin,cookie,source_page_url,drm_key,license_url,is_active")
         .eq(foreignKey, contentId);
       if (allServersReadError) throw allServersReadError;
+
+      let legacyPageUrl = "";
+      try {
+        const legacyUrl = validateUrl(String(content.stream_url || "").trim());
+        if (!isDirectMediaUrl(legacyUrl)) legacyPageUrl = legacyUrl.toString();
+      } catch {}
+      const sourcePageUrl = configuredSourcePageUrl ||
+        String((allContentServers || []).find((row: any) => String(row.source_page_url || "").trim())?.source_page_url || "").trim() ||
+        legacyPageUrl;
+
+      // Use source metadata stored on either the content or its server rows.
+      // This also supports older records created before source_page_url was added to content.
+      if (!sourcePageUrl) {
+        return json({
+          success: false,
+          refreshed: false,
+          reason: "no_source_page",
+          error: "لا يوجد رابط صفحة مصدر محفوظ لهذا المحتوى",
+          servers: [],
+          newServers: [],
+        });
+      }
       const knownByUrl = new Map((allContentServers || []).map((row: any) => [String(row.stream_url || ""), row]));
       const failedServerId = String(body.failedServerId || "").trim();
       const failedRow = (allContentServers || []).find((row: any) => row.id === failedServerId);
@@ -309,26 +320,29 @@ Deno.serve(async (req: Request) => {
       const inspected = await inspectSourcePage(sourcePageUrl);
       const candidates = inspected.sources
         .filter(source => source.url !== String(failedRow?.stream_url || ""))
-        .slice(0, 30);
+        .slice(0, 12);
       let selected: Source | null = null;
       let replacementRow: any = null;
 
-      // Reuse the next healthy saved candidate when possible; otherwise save one new row.
-      // Stop at the first healthy candidate so the app never accumulates a batch of servers.
-      for (const candidate of candidates) {
-        const known = knownByUrl.get(candidate.url) as any;
-        if (known && (known.is_active === false ||
-            String(known.drm_key || "").trim() || String(known.license_url || "").trim())) {
-          continue;
-        }
-        if (await probePlaybackUrl({
-          id: known?.id || "",
-          stream_url: candidate.url,
-          referer: sourcePageUrl,
-        })) {
-          selected = candidate;
-          replacementRow = known || null;
-          break;
+      // Probe small batches in parallel instead of waiting up to 7 seconds per server.
+      for (let index = 0; index < candidates.length && !selected; index += 6) {
+        const batch = await Promise.all(candidates.slice(index, index + 6).map(async candidate => {
+          const known = knownByUrl.get(candidate.url) as any;
+          if (known && (known.is_active === false ||
+              String(known.drm_key || "").trim() || String(known.license_url || "").trim())) {
+            return { candidate, known, healthy: false };
+          }
+          const healthy = await probePlaybackUrl({
+            id: known?.id || "",
+            stream_url: candidate.url,
+            referer: sourcePageUrl,
+          });
+          return { candidate, known, healthy };
+        }));
+        const winner = batch.find(result => result.healthy);
+        if (winner) {
+          selected = winner.candidate;
+          replacementRow = winner.known || null;
         }
       }
 
