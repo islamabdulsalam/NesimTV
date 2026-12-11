@@ -1,4 +1,4 @@
-package com.shamtv.app
+package com.shamtv.landscape
 
 import io.flutter.embedding.android.FlutterActivity
 
