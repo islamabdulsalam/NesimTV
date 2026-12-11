@@ -4588,6 +4588,11 @@ class _DetailsPageState extends State<DetailsPage> {
       child: Scaffold(
         backgroundColor: bg,
         appBar: AppBar(backgroundColor: bg, title: Text(title), actions: [
+          IconButton(
+            tooltip: appText('الرئيسية', 'Home', 'Ana Sayfa'),
+            onPressed: () => Navigator.of(context).popUntil((route) => route.isFirst),
+            icon: Icon(Icons.home_rounded, color: gold),
+          ),
           IconButton(tooltip: isFavorite ? 'إزالة من المفضلة' : 'إضافة للمفضلة',
             onPressed: _toggleFavorite,
             icon: Icon(isFavorite ? Icons.favorite : Icons.favorite_border, color: isFavorite ? gold : Colors.white)),
