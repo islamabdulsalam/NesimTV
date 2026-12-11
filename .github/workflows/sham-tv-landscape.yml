@@ -1,4 +1,4 @@
-name: Build SHAM TV Landscape Test APK
+name: Build SHAM TV Plus Landscape APK
 
 on:
   push:
@@ -52,7 +52,7 @@ jobs:
       - name: Upload test APK
         uses: actions/upload-artifact@v4
         with:
-          name: SHAM-TV-landscape-debug-apk
+          name: SHAM-TV-Plus-landscape-debug-apk
           path: build/app/outputs/flutter-apk/app-debug.apk
           if-no-files-found: error
           retention-days: 14
