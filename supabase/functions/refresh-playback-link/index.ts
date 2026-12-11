@@ -282,6 +282,7 @@ Deno.serve(async (req: Request) => {
   if (contentError) return json({ error: contentError.message }, 500);
   if (!content || content.is_published !== true) return json({ error: "Content not found" }, 404);
   const configuredSourcePageUrl = String(content.source_page_url || "").trim();
+  let sourcePageUrl = configuredSourcePageUrl;
 
   // Fetch and validate new public candidates without deleting existing servers.
   // Old failed rows are removed only after a healthy replacement is confirmed.
@@ -297,7 +298,7 @@ Deno.serve(async (req: Request) => {
         const legacyUrl = validateUrl(String(content.stream_url || "").trim());
         if (!isDirectMediaUrl(legacyUrl)) legacyPageUrl = legacyUrl.toString();
       } catch {}
-      const sourcePageUrl = configuredSourcePageUrl ||
+      sourcePageUrl = configuredSourcePageUrl ||
         String((allContentServers || []).find((row: any) => String(row.source_page_url || "").trim())?.source_page_url || "").trim() ||
         legacyPageUrl;
 
