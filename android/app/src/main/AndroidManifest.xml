@@ -10,7 +10,7 @@
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
     <application
         android:allowBackup="false"
-        android:label="SHAM TV"
+        android:label="SHAM TV Plus"
         android:icon="@drawable/ic_launcher"
         android:theme="@style/NormalTheme">
         <activity
