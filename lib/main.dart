@@ -1537,7 +1537,7 @@ class _HomePageState extends State<HomePage> {
                   style: TextStyle(color: homeText, fontSize: 24, fontWeight: FontWeight.w900, letterSpacing: 1),
                 ),
                 Text(
-                  'FLIX',
+                  'TV',
                   style: TextStyle(color: gold, fontSize: 24, fontWeight: FontWeight.w900, letterSpacing: 1),
                 ),
                 const Spacer(),
