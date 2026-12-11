@@ -375,14 +375,16 @@ String formatWatchPosition(dynamic milliseconds) {
   return hours > 0 ? '$hours:$minutes:$seconds' : '$minutes:$seconds';
 }
 
-// Refresh managed movie/episode source links before reading the saved playback servers.
-// The refresh is best-effort: existing saved links remain usable if the source is unavailable.
-Future<bool> refreshManagedPlaybackSource({
+// Resolve a healthy alternate source without blocking the Watch action for the
+// full duration of remote site scraping. The caller may use the result if it
+// arrives quickly; otherwise the saved server remains an immediate fallback.
+Future<List<Map<String, dynamic>>> refreshManagedPlaybackSource({
   required String contentType,
   required String contentId,
   String failedServerId = '',
+  bool rotateOnly = false,
 }) async {
-  if ((contentType != 'movie' && contentType != 'episode') || contentId.trim().isEmpty) return false;
+  if ((contentType != 'movie' && contentType != 'episode') || contentId.trim().isEmpty) return [];
   try {
     final response = await Supabase.instance.client.functions.invoke(
       'refresh-playback-link',
@@ -391,13 +393,17 @@ Future<bool> refreshManagedPlaybackSource({
         'contentId': contentId,
         'mode': 'refresh_candidates',
         'failedServerId': failedServerId,
+        'rotateOnly': rotateOnly,
       },
-    ).timeout(const Duration(seconds: 3));
+    ).timeout(const Duration(seconds: 45));
     final data = response.data;
-    return data is Map && data['success'] == true;
+    if (data is! Map || data['success'] != true) return [];
+    final rows = data['newServers'] ?? data['servers'];
+    if (rows is! List) return [];
+    return rows.whereType<Map>().map((row) => Map<String, dynamic>.from(row)).toList();
   } catch (_) {
-    // Slow source scraping must never prevent the player from opening.
-    return false;
+    // The saved server remains available if source scraping is slow or unavailable.
+    return [];
   }
 }
 
@@ -445,15 +451,20 @@ Future<void> openWatchRecord(BuildContext context, Map<String, dynamic> record) 
         // watch attempt. The resolver removes it only after a healthy replacement
         // has been found and saved; otherwise this saved row remains as fallback.
         if (type == 'movie' || type == 'episode') {
-          final refreshed = await refreshManagedPlaybackSource(
+          final refreshFuture = refreshManagedPlaybackSource(
             contentType: type,
             contentId: id,
             failedServerId: servers.isNotEmpty ? valueOf(servers.first['id']).trim() : '',
+            rotateOnly: true,
+          );
+          // Wait briefly for a very fast result; slow scraping continues in the
+          // background and cannot hold the Watch button hostage.
+          final freshServers = await refreshFuture.timeout(
+            const Duration(milliseconds: 700),
+            onTimeout: () => <Map<String, dynamic>>[],
           );
           if (!context.mounted) return;
-          if (refreshed) {
-            servers = await SupabaseService.getPlaybackServers(contentType: type, contentId: id);
-          }
+          if (freshServers.isNotEmpty) servers = freshServers;
         }
       } catch (_) {
         // إذا تعذر جلب السيرفرات نجرّب رابط التشغيل المحفوظ مع المحتوى.
@@ -2368,6 +2379,11 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
       orElse: () => <String, dynamic>{},
     );
     final contents = selectedItems;
+    final screenSize = MediaQuery.sizeOf(context);
+    final isWideLayout = screenSize.width > screenSize.height;
+    final effectiveGridColumns = isWideLayout
+        ? ((screenSize.width - 36) / 132).floor().clamp(6, 9).toInt()
+        : gridColumns;
     return Column(
       children: [
         Padding(
@@ -2434,8 +2450,8 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
                     padding: const EdgeInsets.fromLTRB(10, 8, 10, 20),
                   gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
                     // لكل قسم عدد أعمدة مستقل محفوظ في إعداداته.
-                    crossAxisCount: gridColumns,
-                    childAspectRatio: 0.54,
+                    crossAxisCount: effectiveGridColumns,
+                    childAspectRatio: isWideLayout ? 0.68 : 0.58,
                     crossAxisSpacing: 7,
                     mainAxisSpacing: 12,
                   ),
@@ -4043,20 +4059,20 @@ class _DetailsPageState extends State<DetailsPage> {
         contentId: contentId,
       );
       if (contentType == 'movie' || contentType == 'episode') {
-        final refreshed = await refreshManagedPlaybackSource(
+        final refreshFuture = refreshManagedPlaybackSource(
           contentType: contentType,
           contentId: contentId,
           failedServerId: servers.isNotEmpty ? valueOf(servers.first['id']).trim() : '',
+          rotateOnly: true,
+        );
+        // A quick replacement is used immediately. Otherwise the resolver keeps
+        // running in the background and the saved server opens without waiting.
+        final freshServers = await refreshFuture.timeout(
+          const Duration(milliseconds: 700),
+          onTimeout: () => <Map<String, dynamic>>[],
         );
         if (!mounted) return;
-        // Re-read only when a healthy replacement is confirmed. If scraping is slow,
-        // start with the saved URL instead of keeping the Watch button blocked.
-        if (refreshed) {
-          servers = await SupabaseService.getPlaybackServers(
-            contentType: contentType,
-            contentId: contentId,
-          );
-        }
+        if (freshServers.isNotEmpty) servers = freshServers;
       }
     } catch (e) {
       if (!mounted) return;
@@ -4392,12 +4408,12 @@ class _DetailsPageState extends State<DetailsPage> {
     final isLandscape = MediaQuery.of(context).orientation == Orientation.landscape;
     final screenSize = MediaQuery.sizeOf(context);
     final posterWidth = isLandscape
-        ? (screenSize.width * 0.085).clamp(64.0, 86.0).toDouble()
-        : 96.0;
-    final posterHeight = posterWidth * 1.42;
+        ? (screenSize.width * 0.072).clamp(56.0, 72.0).toDouble()
+        : 88.0;
+    final posterHeight = posterWidth * 1.38;
     final heroHeight = isLandscape
-        ? (screenSize.height * 0.44).clamp(138.0, 178.0).toDouble()
-        : 270.0;
+        ? (screenSize.height * 0.34).clamp(122.0, 152.0).toDouble()
+        : 240.0;
     final heroImage = backdrop.isNotEmpty ? backdrop : (isChannel ? poster : '');
     return SizedBox(
       width: double.infinity, height: heroHeight,
@@ -6723,11 +6739,20 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
     final title = valueOf(episode['title'], 'الحلقة $number');
     setState(() { opening = true; controlsVisible = false; error = null; });
     try {
-      // Fetch one fresh episode source before loading its playback server.
-      await refreshManagedPlaybackSource(contentType: 'episode', contentId: id);
+      final savedServers = await SupabaseService.getPlaybackServers(contentType: 'episode', contentId: id);
       if (!mounted) return;
-      final servers = await SupabaseService.getPlaybackServers(contentType: 'episode', contentId: id);
+      final refreshFuture = refreshManagedPlaybackSource(
+        contentType: 'episode',
+        contentId: id,
+        failedServerId: savedServers.isNotEmpty ? valueOf(savedServers.first['id']).trim() : '',
+        rotateOnly: true,
+      );
+      final freshServers = await refreshFuture.timeout(
+        const Duration(milliseconds: 700),
+        onTimeout: () => <Map<String, dynamic>>[],
+      );
       if (!mounted) return;
+      final servers = freshServers.isNotEmpty ? freshServers : savedServers;
       final playableServers = servers.where((server) =>
         StreamSourceDetector.isDirectMediaUrl(valueOf(server['stream_url']).trim())).toList();
       final orderedServers = playableServers.isNotEmpty ? playableServers : servers;
@@ -8272,7 +8297,7 @@ void _toggleControlsLock() {
                                           child: Row(
                                             mainAxisSize: MainAxisSize.min,
                                             children: [
-                                              if (widget.contentType == 'channel' && !widget.embedded)
+                                              if (!widget.embedded)
                                                 _controlButton(
                                                   icon: Icons.home_rounded,
                                                   size: 22,
