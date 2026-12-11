@@ -1303,8 +1303,8 @@ class _ContentImportPageState extends State<ContentImportPage> {
           if (error != null) Card(color: panel, child: Padding(
             padding: const EdgeInsets.all(12), child: Text(error!, style: const TextStyle(color: Colors.redAccent)),
           )),
-          if (items.isNotEmpty) ...[
-            Card(
+          if (items.isNotEmpty || backgroundJob != null) ...[
+            if (items.isNotEmpty) Card(
               color: panel,
               child: ExpansionTile(
                 initiallyExpanded: previewExpanded,
