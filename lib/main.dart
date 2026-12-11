@@ -36,17 +36,9 @@ final ValueNotifier<int> channelRefreshNotifier = ValueNotifier<int>(0);
 final ValueNotifier<Locale> appLocaleNotifier = ValueNotifier<Locale>(const Locale('ar'));
 
 Future<void> applyAppOrientationPolicy([bool? forceLandscape]) async {
-  final prefs = await SharedPreferences.getInstance();
-  final landscapeOnly = forceLandscape ?? (prefs.getBool('shamtv_force_landscape') ?? false);
+  // SHAM TV العرضي: كل الشاشات أفقية افتراضياً.
   await SystemChrome.setPreferredOrientations(
-    landscapeOnly
-        ? const [DeviceOrientation.landscapeLeft, DeviceOrientation.landscapeRight]
-        : const [
-            DeviceOrientation.portraitUp,
-            DeviceOrientation.portraitDown,
-            DeviceOrientation.landscapeLeft,
-            DeviceOrientation.landscapeRight,
-          ],
+    const [DeviceOrientation.landscapeLeft, DeviceOrientation.landscapeRight],
   );
 }
 
@@ -79,9 +71,7 @@ Future<void> main() async {
         .timeout(const Duration(seconds: 3));
     final savedLanguage = startupPrefs.getString('shamtv_language') ?? 'ar';
     appLocaleNotifier.value = Locale(savedLanguage);
-    await applyAppOrientationPolicy(
-      startupPrefs.getBool('shamtv_force_landscape') ?? false,
-    ).timeout(const Duration(seconds: 2));
+    await applyAppOrientationPolicy(true).timeout(const Duration(seconds: 2));
   } catch (error) {
     debugPrint('ShamTV preferences startup warning: $error');
   }
@@ -1521,48 +1511,101 @@ class _HomePageState extends State<HomePage> {
   }
 
   Widget homeContent() {
-    return RefreshIndicator(
-      color: gold,
-      backgroundColor: panel,
-      onRefresh: refreshData,
-      child: ListView(
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(18, 12, 18, 12),
-            child: Row(
-              textDirection: TextDirection.ltr,
-              children: [
-                Text(
-                  'SHAM',
-                  style: TextStyle(color: homeText, fontSize: 24, fontWeight: FontWeight.w900, letterSpacing: 1),
+    Widget destinationCard({
+      required IconData icon,
+      required String title,
+      required String subtitle,
+      required VoidCallback onTap,
+    }) => Expanded(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+        child: Material(
+          color: Colors.transparent,
+          child: InkWell(
+            borderRadius: BorderRadius.circular(22),
+            onTap: onTap,
+            child: Ink(
+              decoration: BoxDecoration(
+                color: const Color(0xFF171717),
+                borderRadius: BorderRadius.circular(22),
+                border: Border.all(color: gold.withOpacity(0.42), width: 1.2),
+                boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.35), blurRadius: 18, offset: const Offset(0, 8))],
+              ),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 18),
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Container(
+                      width: 74, height: 74,
+                      decoration: BoxDecoration(color: gold.withOpacity(0.12), shape: BoxShape.circle, border: Border.all(color: gold.withOpacity(0.45))),
+                      child: Icon(icon, color: gold, size: 37),
+                    ),
+                    const SizedBox(height: 16),
+                    Text(title, maxLines: 1, overflow: TextOverflow.ellipsis,
+                      style: TextStyle(color: homeText, fontSize: 21, fontWeight: FontWeight.w800)),
+                    const SizedBox(height: 6),
+                    Text(subtitle, maxLines: 1, overflow: TextOverflow.ellipsis,
+                      style: TextStyle(color: homeSecondaryText, fontSize: 12)),
+                  ],
                 ),
-                Text(
-                  'TV',
-                  style: TextStyle(color: gold, fontSize: 24, fontWeight: FontWeight.w900, letterSpacing: 1),
-                ),
-                const Spacer(),
-                IconButton(
-                  onPressed: () {
-                    showSearch(context: context, delegate: ShamTVSearch());
-                  },
-                  icon: Icon(Icons.search, color: homeText),
-                ),
-                IconButton(
-                  tooltip: appText('الإشعارات', 'Notifications', 'Bildirimler'),
-                  onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const ShamTVNotificationsPage())),
-                  icon: Icon(Icons.notifications_none, color: homeText),
-                ),
-              ],
+              ),
             ),
           ),
-          featuredHero(),
-          continueWatchingSection(),
-          mediaSection(appText('أحدث الأفلام', 'Latest Movies', 'En Yeni Filmler'), movies, isSeries: false),
-          mediaSection(appText('أحدث المسلسلات', 'Latest Series', 'En Yeni Diziler'), series, isSeries: true),
-          mediaSection(appText('أحدث الأنمي', 'Latest Anime', 'En Yeni Animeler'), anime, isSeries: false),
-          recentChannelsSection(),
-          const SizedBox(height: 30),
-        ],
+        ),
+      ),
+    );
+
+    return Container(
+      decoration: const BoxDecoration(gradient: LinearGradient(
+        begin: Alignment.topCenter, end: Alignment.bottomCenter,
+        colors: [Color(0xFF101010), Color(0xFF050505)],
+      )),
+      child: SafeArea(
+        child: Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(24, 12, 24, 8),
+              child: Row(children: [
+                Text('SHAM', style: TextStyle(color: homeText, fontSize: 27, fontWeight: FontWeight.w900, letterSpacing: 1.2)),
+                Text(' TV', style: TextStyle(color: gold, fontSize: 27, fontWeight: FontWeight.w900, letterSpacing: 1.2)),
+                const Spacer(),
+                Text(TimeOfDay.now().format(context), style: TextStyle(color: homeSecondaryText, fontSize: 14, fontWeight: FontWeight.w600)),
+                const SizedBox(width: 12),
+                IconButton(
+                  tooltip: appText('الإعدادات', 'Settings', 'Ayarlar'),
+                  onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const AppSettingsPage())),
+                  icon: Icon(Icons.settings_outlined, color: gold, size: 27),
+                ),
+              ]),
+            ),
+            const Spacer(),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 18),
+              child: Row(children: [
+                destinationCard(
+                  icon: Icons.movie_creation_outlined,
+                  title: appText('أفلام', 'Movies', 'Filmler'),
+                  subtitle: appText('تصفح مكتبة الأفلام', 'Browse the movie library', 'Film arşivini keşfet'),
+                  onTap: () => setState(() => selectedTab = 1),
+                ),
+                destinationCard(
+                  icon: Icons.live_tv_outlined,
+                  title: appText('مسلسلات', 'Series', 'Diziler'),
+                  subtitle: appText('تصفح حلقات المسلسلات', 'Browse series and episodes', 'Dizileri ve bölümleri keşfet'),
+                  onTap: () => setState(() => selectedTab = 2),
+                ),
+                destinationCard(
+                  icon: Icons.cell_tower,
+                  title: appText('مباشر', 'Live TV', 'Canlı TV'),
+                  subtitle: appText('شاهد القنوات مباشرة', 'Watch live channels', 'Canlı kanalları izle'),
+                  onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const ChannelsPackagesPage(cinemaLaunch: true))),
+                ),
+              ]),
+            ),
+            const Spacer(),
+          ],
+        ),
       ),
     );
   }
@@ -1608,6 +1651,10 @@ class _HomePageState extends State<HomePage> {
                     builder: (_) => const ChannelsPackagesPage(cinemaLaunch: true),
                   ),
                 );
+                return;
+              }
+              if (index == 4) {
+                Navigator.of(context).push(MaterialPageRoute(builder: (_) => const AppSettingsPage()));
                 return;
               }
               if (selectedTab != index) {
@@ -1692,7 +1739,7 @@ class _HomePageState extends State<HomePage> {
       moviesPage(),
       tvPage(),
       const SizedBox.shrink(),
-      const AccountPage(),
+      const SizedBox.shrink(),
     ];
 
     return Directionality(
@@ -1776,9 +1823,9 @@ class _HomePageState extends State<HomePage> {
                     index: 3,
                   ),
                   _buildFloatingNavItem(
-                    icon: Icons.person_outline_rounded,
-                    selectedIcon: Icons.person_rounded,
-                    label: appText('حسابي', 'My Account', 'Hesabım'),
+                    icon: Icons.settings_outlined,
+                    selectedIcon: Icons.settings_rounded,
+                    label: appText('الإعدادات', 'Settings', 'Ayarlar'),
                     index: 4,
                   ),
                 ],
@@ -3154,6 +3201,10 @@ class _AppSettingsPageState extends State<AppSettingsPage> {
   @override
   void initState() {
     super.initState();
+    // الإعدادات ولوحة الإدارة فقط تعملان بالوضع الطولي.
+    unawaited(SystemChrome.setPreferredOrientations(
+      const [DeviceOrientation.portraitUp, DeviceOrientation.portraitDown],
+    ));
     AppTheme.revision.addListener(_onThemeChanged);
     _load();
   }
@@ -3165,6 +3216,7 @@ class _AppSettingsPageState extends State<AppSettingsPage> {
   @override
   void dispose() {
     AppTheme.revision.removeListener(_onThemeChanged);
+    unawaited(applyAppOrientationPolicy(true));
     super.dispose();
   }
 
@@ -3561,6 +3613,14 @@ class _AppSettingsPageState extends State<AppSettingsPage> {
           title: Text(appText('إعدادات التطبيق', 'App Settings', 'Uygulama Ayarları'), style: TextStyle(color: settingsText)),
         ),
         body: ListView(padding: const EdgeInsets.all(16), children: [
+          _tile(
+            Icons.account_circle_outlined,
+            appText('الحساب وتسجيل الدخول', 'Account & Sign in', 'Hesap ve Giriş'),
+            AuthService.isLoggedIn
+                ? appText('إدارة الحساب وصلاحيات المدير', 'Manage account and admin access', 'Hesabı ve yönetici erişimini yönet')
+                : appText('التسجيل اختياري؛ يمكنك المشاهدة كضيف', 'Sign-in is optional; watch as a guest', 'Giriş isteğe bağlıdır; misafir olarak izleyin'),
+            () => Navigator.push(context, MaterialPageRoute(builder: (_) => const AccountPage())),
+          ),
           _tile(Icons.tune, appText('إعدادات ضبط المشغل', 'Player Settings', 'Oynatıcı Ayarları'), 'اختيار المشغل الداخلي أو VLC أو MX Player', () {
             Navigator.push(context, MaterialPageRoute(builder: (_) => const ShamTVPlayerSettingsPage()));
           }),
@@ -3650,17 +3710,6 @@ class _AppSettingsPageState extends State<AppSettingsPage> {
               title: Text(appText('التشغيل عبر Wi-Fi فقط', 'Wi-Fi Only Playback', 'Yalnızca Wi-Fi ile oynat'), style: TextStyle(color: settingsText)),
               subtitle: Text(appText('منع تشغيل الفيديو باستخدام بيانات الهاتف', 'Prevent video playback over mobile data', 'Mobil veriyle video oynatımını engelle'), style: TextStyle(color: settingsSecondaryText, fontSize: 12)),
               onChanged: _setWifiOnly,
-            ),
-          ),
-          Card(
-            color: panel,
-            child: SwitchListTile(
-              value: forceLandscape,
-              activeColor: gold,
-              secondary: Icon(Icons.screen_rotation, color: gold),
-              title: Text(appText('تشغيل التطبيق بالوضع العرضي فقط', 'Landscape Mode Only', 'Yalnızca Yatay Mod'), style: TextStyle(color: settingsText)),
-              subtitle: Text(appText('قفل التطبيق على الوضع الأفقي ومنع العرض الطولي', 'Lock the entire app to landscape and prevent portrait mode', 'Uygulamayı yatay modda kilitle ve dikey modu engelle'), style: TextStyle(color: settingsSecondaryText, fontSize: 12)),
-              onChanged: _setForceLandscape,
             ),
           ),
           _tile(Icons.cleaning_services_outlined, appText('مسح التخزين المؤقت', 'Clear Cache', 'Önbelleği Temizle'), appText('مسح الملفات المؤقتة وذاكرة الصور فقط', 'Clear temporary files and image cache only', 'Yalnızca geçici dosyaları ve görsel önbelleğini temizle'), _clearStorage),
