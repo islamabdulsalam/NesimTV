@@ -152,3 +152,4 @@ jobs:
             --notes "SHAM TV version ${VERSION_NAME}, Android build ${BUILD_NUMBER}."
 
 # SHAM TV - automatic unique Android build number and permanent release.
+# Rebuild both signed SHAM TV variants with the shared release certificate.
