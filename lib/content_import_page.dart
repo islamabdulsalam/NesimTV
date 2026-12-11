@@ -1423,8 +1423,7 @@ class _ContentImportPageState extends State<ContentImportPage> {
                         backgroundJob!['message']?.toString() ?? '',
                         style: TextStyle(color: AppTheme.secondaryText, fontSize: 12),
                       ),
-                      if ((backgroundJob!['pending_duplicates'] as List? ?? []).where((v) => v is Map && v['resolved'] != true).isNotEmpty)
-                        Align(alignment: Alignment.centerLeft, child: TextButton.icon(onPressed: _reviewBackgroundDuplicates, icon: const Icon(Icons.content_copy_outlined), label: Text('عرض المكررات واتخاذ القرار (' + (backgroundJob!['pending_duplicates'] as List).where((v) => v is Map && v['resolved'] != true).length.toString() + ')'))),
+                                              Align(alignment: Alignment.centerLeft, child: TextButton.icon(onPressed: _reviewBackgroundDuplicates, icon: const Icon(Icons.content_copy_outlined), label: Text('عرض المكررات واتخاذ القرار (' + (backgroundJob!['pending_duplicates'] as List).where((v) => v is Map && v['resolved'] != true).length.toString() + ')'))),
                       if (['queued', 'running'].contains(backgroundJob!['status']))
                         Align(
                           alignment: Alignment.centerLeft,
