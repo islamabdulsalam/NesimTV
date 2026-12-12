@@ -76,12 +76,12 @@ class _BackgroundImportStatusPageState extends State<BackgroundImportStatusPage>
       ));
       if (action == null) break;
       String? seriesId;
-      var seasonNumber = 2;
+      var seasonNumber = (entry['detected_season_number'] as num?)?.toInt() ?? 2;
       if (action == 'merge') {
         final valid = matches.where((m) => (m['id'] ?? '').toString().isNotEmpty).toList();
         if (valid.isEmpty) continue;
         String selectedId = valid.first['id'].toString();
-        final seasonController = TextEditingController(text: '2');
+        final seasonController = TextEditingController(text: seasonNumber.toString());
         Map<String, dynamic>? choice;
         try {
           choice = await showDialog<Map<String, dynamic>>(context: context, builder: (ctx) => StatefulBuilder(builder: (ctx, setDialogState) => AlertDialog(
