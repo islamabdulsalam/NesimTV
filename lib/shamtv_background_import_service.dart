@@ -263,7 +263,7 @@ class ShamTVBackgroundImportService {
         .replaceAll('٧', '7').replaceAll('٨', '8').replaceAll('٩', '9')
         .replaceAll('٠', '0');
     final match = RegExp(
-      r'(?:الموسم|موسم|season|الجزء|part)\\s*[-:#]?\\s*(\\d{1,2}|الاول|الثاني|الثالث|الرابع|الخامس|السادس|السابع|الثامن|التاسع|العاشر)',
+      r'(?:الموسم|موسم|season|الجزء|part)\s*[-:#]?\s*(\d{1,2}|الاول|الثاني|الثالث|الرابع|الخامس|السادس|السابع|الثامن|التاسع|العاشر)',
     ).firstMatch(text);
     if (match == null) return null;
     final raw = match.group(1) ?? '';
