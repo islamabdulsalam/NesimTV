@@ -253,6 +253,29 @@ class ShamTVBackgroundImportService {
       RegExp(r'(?:الموسم|موسم|season|الجزء|part)(?:الاول|الثاني|الثالث|الرابع|الخامس|السادس|السابع|الثامن|التاسع|العاشر|\d+)?'),
       '');
 
+  // Read an explicit season/part number from Arabic or English titles and source URLs.
+  static int? _extractSeasonNumber(String value) {
+    final text = value.toLowerCase()
+        .replaceAll('أ', 'ا').replaceAll('إ', 'ا').replaceAll('آ', 'ا')
+        .replaceAll('ى', 'ي')
+        .replaceAll('١', '1').replaceAll('٢', '2').replaceAll('٣', '3')
+        .replaceAll('٤', '4').replaceAll('٥', '5').replaceAll('٦', '6')
+        .replaceAll('٧', '7').replaceAll('٨', '8').replaceAll('٩', '9')
+        .replaceAll('٠', '0');
+    final match = RegExp(
+      r'(?:الموسم|موسم|season|الجزء|part)\\s*[-:#]?\\s*(\\d{1,2}|الاول|الثاني|الثالث|الرابع|الخامس|السادس|السابع|الثامن|التاسع|العاشر)',
+    ).firstMatch(text);
+    if (match == null) return null;
+    final raw = match.group(1) ?? '';
+    final number = int.tryParse(raw);
+    if (number != null && number >= 1 && number <= 100) return number;
+    const ordinals = {
+      'الاول': 1, 'الثاني': 2, 'الثالث': 3, 'الرابع': 4, 'الخامس': 5,
+      'السادس': 6, 'السابع': 7, 'الثامن': 8, 'التاسع': 9, 'العاشر': 10,
+    };
+    return ordinals[raw];
+  }
+
   static double _titleSimilarity(String first, String second) {
     final a = _comparisonTitle(first);
     final b = _comparisonTitle(second);
@@ -377,6 +400,22 @@ class ShamTVBackgroundImportService {
         final sourceAlreadyExists = itemUrl.trim().isNotEmpty && known.any(
           (record) => record['source_page_url']?.toString().trim() == itemUrl.trim(),
         );
+        final detectedSeason = type == 'series'
+            ? _extractSeasonNumber('$title $itemUrl')
+            : null;
+        final baseTitle = _comparisonTitle(title);
+        final exactSeasonMatches = detectedSeason == null || baseTitle.isEmpty
+            ? <Map<String, dynamic>>[]
+            : known.where((record) =>
+                _comparisonTitle(record['title']?.toString() ?? '') == baseTitle)
+                .toList();
+        final itemUri = Uri.tryParse(itemUrl);
+        final isAkwamItem = itemUri != null &&
+            (itemUri.host.toLowerCase() == 'akwam.ss' ||
+             itemUri.host.toLowerCase().endsWith('.akwam.ss'));
+        final canMergeDetectedSeason = type == 'series' &&
+            detectedSeason != null && exactSeasonMatches.length == 1 &&
+            !sourceAlreadyExists && isAkwamItem;
         final similarMatches = known.map((record) {
           final existingTitle = record['title']?.toString().trim() ?? '';
           final score = existingTitle.isEmpty ? 0.0 : _titleSimilarity(title, existingTitle);
@@ -386,9 +425,27 @@ class ShamTVBackgroundImportService {
           return {...record, '_score': score, '_years_compatible': yearsCompatible};
         }).where((record) => (record['_score'] as double) >= 0.78 && record['_years_compatible'] == true).toList()
           ..sort((a, b) => (b['_score'] as double).compareTo(a['_score'] as double));
-        if (sourceAlreadyExists || similarMatches.isNotEmpty) {
+        if (canMergeDetectedSeason) {
+          final existingId = exactSeasonMatches.single['id'].toString();
+          await _saveAkwamEpisodes(
+            existingId, itemUrl, job['publish'] == true,
+            seasonNumber: detectedSeason!,
+          );
+          for (final packageId in packages) {
+            final found = await AuthService.client.from('content_package_items')
+                .select('id').eq('package_id', packageId)
+                .eq('content_type', 'series').eq('content_id', existingId).limit(1);
+            if (found.isEmpty) {
+              await AuthService.client.from('content_package_items').insert({
+                'package_id': packageId, 'content_type': 'series',
+                'content_id': existingId,
+              });
+            }
+          }
+          job['imported'] = (job['imported'] as int) + 1;
+        } else if (sourceAlreadyExists || similarMatches.isNotEmpty) {
           final pending = (job['pending_duplicates'] as List? ?? []).toList();
-          pending.add({'item': item, 'matches': similarMatches.map((m) => {'id': m['id'], 'title': m['title'], 'release_year': m['release_year']}).toList(), 'reason': sourceAlreadyExists ? 'source_url' : 'similar_title', 'resolved': false});
+          pending.add({'item': item, 'matches': similarMatches.map((m) => {'id': m['id'], 'title': m['title'], 'release_year': m['release_year']}).toList(), 'reason': sourceAlreadyExists ? 'source_url' : 'similar_title', 'resolved': false, 'detected_season_number': detectedSeason});
           job['pending_duplicates'] = pending;
           job['duplicates'] = (job['duplicates'] as int) + 1;
         } else {
