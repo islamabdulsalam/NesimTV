@@ -496,6 +496,28 @@ class _ContentImportPageState extends State<ContentImportPage> {
       RegExp(r'(?:الموسم|موسم|season|الجزء|part)(?:الاول|الثاني|الثالث|الرابع|الخامس|السادس|السابع|الثامن|التاسع|العاشر|\d+)?'),
       '');
 
+  int? _extractSeasonNumber(String value) {
+    final text = value.toLowerCase()
+        .replaceAll('أ', 'ا').replaceAll('إ', 'ا').replaceAll('آ', 'ا')
+        .replaceAll('ى', 'ي')
+        .replaceAll('١', '1').replaceAll('٢', '2').replaceAll('٣', '3')
+        .replaceAll('٤', '4').replaceAll('٥', '5').replaceAll('٦', '6')
+        .replaceAll('٧', '7').replaceAll('٨', '8').replaceAll('٩', '9')
+        .replaceAll('٠', '0');
+    final match = RegExp(
+      r'(?:الموسم|موسم|season|الجزء|part)\s*[-:#]?\s*(\d{1,2}|الاول|الثاني|الثالث|الرابع|الخامس|السادس|السابع|الثامن|التاسع|العاشر)',
+    ).firstMatch(text);
+    if (match == null) return null;
+    final raw = match.group(1) ?? '';
+    final number = int.tryParse(raw);
+    if (number != null && number >= 1 && number <= 100) return number;
+    const ordinals = {
+      'الاول': 1, 'الثاني': 2, 'الثالث': 3, 'الرابع': 4, 'الخامس': 5,
+      'السادس': 6, 'السابع': 7, 'الثامن': 8, 'التاسع': 9, 'العاشر': 10,
+    };
+    return ordinals[raw];
+  }
+
   double _titleSimilarity(String first, String second) {
     final a = _comparisonTitle(first);
     final b = _comparisonTitle(second);
@@ -536,11 +558,12 @@ class _ContentImportPageState extends State<ContentImportPage> {
   // category import can also backfill episodes for series imported earlier.
   Future<Map<String, dynamic>?> _askSeasonMerge(
     String importedTitle,
-    List<Map<String, dynamic>> existingSeries,
-  ) async {
+    List<Map<String, dynamic>> existingSeries, {
+    int suggestedSeason = 2,
+  }) async {
     if (existingSeries.isEmpty) return null;
     String selectedSeriesId = existingSeries.first['id'].toString();
-    final seasonController = TextEditingController(text: '2');
+    final seasonController = TextEditingController(text: suggestedSeason.toString());
     try {
       return await showDialog<Map<String, dynamic>>(
         context: context,
@@ -790,7 +813,11 @@ class _ContentImportPageState extends State<ContentImportPage> {
       ]));
       if (action == null) return;
       if (action == 'merge') {
-        final choice = await _askSeasonMerge(title, matches); if (choice == null) continue;
+        final choice = await _askSeasonMerge(
+          title, matches,
+          suggestedSeason: _extractSeasonNumber(
+                '$title ${item['page_url'] ?? ''}') ?? 2,
+        ); if (choice == null) continue;
         final seriesId = choice['series_id']?.toString() ?? '';
         final seasonNumber = (choice['season_number'] as num?)?.toInt() ?? 2;
         if (_isAkwamPage(item['page_url'])) await _saveAkwamSeriesEpisodes(seriesId, item['page_url'].toString(), seasonNumber: seasonNumber);
