@@ -808,20 +808,49 @@ class _ContentImportPageState extends State<ContentImportPage> {
       final matchText = matches.map((m) => (m['title'] ?? 'بدون عنوان').toString() + (m['release_year'] == null ? '' : ' (' + m['release_year'].toString() + ')')).join('، ');
       final action = await showDialog<String>(context: context, builder: (dialogContext) => AlertDialog(backgroundColor: panel, title: const Text('مراجعة عنصر مشابه'), content: Text('العنصر الجديد: ' + title + '\nالموجود: ' + (matchText.isEmpty ? 'تطابق رابط المصدر' : matchText)), actions: [
         TextButton(onPressed: () => Navigator.pop(dialogContext, 'skip'), child: const Text('تخطي')),
-        if (type == 'series' && matches.isNotEmpty && entry['reason'] != 'source_url') TextButton(onPressed: () => Navigator.pop(dialogContext, 'merge'), child: const Text('دمج كموسم')),
+        if (entry['reason'] != 'source_url' &&
+            ((type == 'series' && matches.isNotEmpty) ||
+             (type == 'movie' && matches.where((m) => (m['id'] ?? '').toString().isNotEmpty).length == 1)))
+          TextButton(onPressed: () => Navigator.pop(dialogContext, 'merge'),
+              child: Text(type == 'movie' ? 'دمج السيرفرات مع الفيلم الموجود' : 'دمج كموسم')),
         if (entry['reason'] != 'source_url') TextButton(onPressed: () => Navigator.pop(dialogContext, 'separate'), child: const Text('استيراد منفرد')),
       ]));
       if (action == null) return;
       if (action == 'merge') {
-        final choice = await _askSeasonMerge(
-          title, matches,
-          suggestedSeason: _extractSeasonNumber(
-                '$title ${item['page_url'] ?? ''}') ?? 2,
-        ); if (choice == null) continue;
-        final seriesId = choice['series_id']?.toString() ?? '';
-        final seasonNumber = (choice['season_number'] as num?)?.toInt() ?? 2;
-        if (_isAkwamPage(item['page_url'])) await _saveAkwamSeriesEpisodes(seriesId, item['page_url'].toString(), seasonNumber: seasonNumber);
-        await _ensureSeriesInPackage(seriesId);
+        if (type == 'movie') {
+          final valid = matches.where((m) => (m['id'] ?? '').toString().isNotEmpty).toList();
+          if (valid.length != 1) continue;
+          final movieId = valid.single['id'].toString();
+          final sources = (item['stream_sources'] as List? ?? [])
+              .whereType<Map>().map((v) => Map<String, dynamic>.from(v))
+              .where((v) => (v['url']?.toString() ?? '').trim().isNotEmpty).toList();
+          final oldServers = await AuthService.client.from('playback_servers')
+              .select('stream_url').eq('movie_id', movieId);
+          final knownUrls = oldServers.map((v) => v['stream_url']?.toString() ?? '').toSet();
+          var nextOrder = oldServers.length;
+          for (var j = 0; j < sources.length; j++) {
+            final streamUrl = sources[j]['url'].toString().trim();
+            if (!knownUrls.add(streamUrl)) continue;
+            await AuthService.client.from('playback_servers').insert({
+              'movie_id': movieId,
+              'source_page_url': emptyNull(item['page_url']),
+              'server_name': (sources[j]['name']?.toString().trim().isNotEmpty == true)
+                  ? sources[j]['name'].toString().trim() : 'سيرفر ' + (nextOrder + 1).toString(),
+              'stream_url': streamUrl, 'sort_order': nextOrder++, 'is_active': true,
+            });
+          }
+          await _ensureContentInPackages('movie', movieId);
+        } else {
+          final choice = await _askSeasonMerge(
+            title, matches,
+            suggestedSeason: _extractSeasonNumber(
+                  '$title ${item['page_url'] ?? ''}') ?? 2,
+          ); if (choice == null) continue;
+          final seriesId = choice['series_id']?.toString() ?? '';
+          final seasonNumber = (choice['season_number'] as num?)?.toInt() ?? 2;
+          if (_isAkwamPage(item['page_url'])) await _saveAkwamSeriesEpisodes(seriesId, item['page_url'].toString(), seasonNumber: seasonNumber);
+          await _ensureSeriesInPackage(seriesId);
+        }
       } else if (action == 'separate') {
         final data = <String, dynamic>{'title': title, 'poster_url': emptyNull(item['poster_url']), 'backdrop_url': emptyNull(item['backdrop_url']), 'description': emptyNull(item['description']), 'category': _categoriesForItem(item), 'release_year': int.tryParse(item['release_year']?.toString() ?? ''), 'rating': double.tryParse(item['rating']?.toString() ?? ''), 'director': emptyNull(item['director']), 'cast': emptyNull(item['cast']), 'is_published': publish, 'source_page_url': emptyNull(item['page_url'])};
         final table = type == 'series' ? 'series' : 'movies';
