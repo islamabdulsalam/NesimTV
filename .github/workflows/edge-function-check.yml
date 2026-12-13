@@ -4,9 +4,14 @@ on:
   push:
     branches:
       - main
+      - variant/sham-tv-landscape
       - fix/cleanup-stale-managed-playback-links
     paths:
       - "supabase/functions/refresh-playback-link/**"
+      - "supabase/functions/movie-auto-monitor/**"
+      - "supabase/functions/series-auto-monitor/**"
+      - "supabase/functions/tv-channels-auto-sync/**"
+      - "supabase/functions/content-monitor-trigger/**"
       - ".github/workflows/edge-function-check.yml"
   pull_request:
     branches:
