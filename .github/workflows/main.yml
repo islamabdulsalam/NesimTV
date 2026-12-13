@@ -5,10 +5,12 @@ on:
     branches:
       - main
       - feature/player-external-subtitles
+      - variant/sham-tv-landscape
   push:
     branches:
       - main
       - feature/player-external-subtitles
+      - variant/sham-tv-landscape
   workflow_dispatch:
     inputs:
       flutter_version:
@@ -60,7 +62,7 @@ jobs:
         run: flutter analyze --no-fatal-warnings --no-fatal-infos
 
       - name: Configure Android release signing
-        if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/variant/sham-tv-landscape')
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
@@ -82,7 +84,7 @@ jobs:
           } > android/key.properties
 
       - name: Calculate unique Android build number
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/variant/sham-tv-landscape')
         id: version
         run: |
           set -euo pipefail
@@ -118,7 +120,7 @@ jobs:
             --dart-define=SUPABASE_OWNER_USER_ID="$SUPABASE_OWNER_USER_ID"
 
       - name: Verify APK signature
-        if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/variant/sham-tv-landscape')
         run: |
           APK=build/app/outputs/flutter-apk/app-release.apk
           test -f "$APK"
@@ -128,7 +130,7 @@ jobs:
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: actions/upload-artifact@v4
         with:
-          name: app-release
+          name: ${{ github.ref == 'refs/heads/variant/sham-tv-landscape' && 'sham-tv-plus-release' || 'app-release' }}
           path: build/app/outputs/flutter-apk/*.apk
           if-no-files-found: error
           retention-days: 7
@@ -139,16 +141,24 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          TAG="v${VERSION_NAME}+${BUILD_NUMBER}"
+          if [ "$GITHUB_REF" = "refs/heads/variant/sham-tv-landscape" ]; then
+            TAG="plus-v${VERSION_NAME}+${BUILD_NUMBER}"
+            RELEASE_NAME="SHAM TV Plus"
+            APK_NAME="SHAM-TV-PLUS.apk"
+          else
+            TAG="v${VERSION_NAME}+${BUILD_NUMBER}"
+            RELEASE_NAME="SHAM TV"
+            APK_NAME="SHAM-TV.apk"
+          fi
           APK="build/app/outputs/flutter-apk/app-release.apk"
           test -s "$APK"
           if gh release view "$TAG" >/dev/null 2>&1; then
             echo "Release $TAG already exists. Automatic version calculation failed."
             exit 1
           fi
-          cp "$APK" SHAM-TV.apk
-          gh release create "$TAG" SHAM-TV.apk \
-            --title "SHAM TV ${VERSION_NAME} (Build ${BUILD_NUMBER})" \
-            --notes "SHAM TV version ${VERSION_NAME}, Android build ${BUILD_NUMBER}."
+          cp "$APK" "$APK_NAME"
+          gh release create "$TAG" "$APK_NAME" \
+            --title "$RELEASE_NAME ${VERSION_NAME} (Build ${BUILD_NUMBER})" \
+            --notes "$RELEASE_NAME version ${VERSION_NAME}, Android build ${BUILD_NUMBER}."
 
 # SHAM TV - automatic unique Android build number and permanent release.
