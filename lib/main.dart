@@ -2058,14 +2058,8 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
   int gridColumns = 5;
   int _packagePageIndex = 0;
   double titleFontSize = 12;
-  double sidebarWidth = 110;
-  double sidebarButtonSize = 42;
   double sidebarButtonX = 2;
   double sidebarButtonY = 2;
-  double packageFontSize = 11;
-  double sectionFontSize = 12;
-  double packageIconSize = 15;
-  double packageItemHeight = 38;
   List<Map<String, dynamic>> packages = [];
   static const int _packagePageSize = 50;
   final Map<String, List<Map<String, dynamic>>> packageContents = {};
@@ -2139,14 +2133,8 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
     final prefs = await SharedPreferences.getInstance();
     if (!mounted) return;
     setState(() {
-      sidebarWidth = (prefs.getDouble('shamtv_catalog_sidebar_width') ?? 110).clamp(90, 160).toDouble();
-      sidebarButtonSize = (prefs.getDouble('shamtv_catalog_sidebar_button') ?? 42).clamp(34, 56).toDouble();
       sidebarButtonX = (prefs.getDouble('shamtv_catalog_button_x') ?? 2).clamp(0, 100).toDouble();
       sidebarButtonY = (prefs.getDouble('shamtv_catalog_button_y') ?? 2).clamp(0, 100).toDouble();
-      packageFontSize = (prefs.getDouble('shamtv_catalog_package_font') ?? 11).clamp(9, 15).toDouble();
-      sectionFontSize = (prefs.getDouble('shamtv_catalog_section_font') ?? 12).clamp(10, 16).toDouble();
-      packageIconSize = (prefs.getDouble('shamtv_catalog_package_icon') ?? 15).clamp(12, 22).toDouble();
-      packageItemHeight = (prefs.getDouble('shamtv_catalog_package_height') ?? 38).clamp(30, 60).toDouble();
       swipeSidebarEnabled = prefs.getBool('shamtv_swipe_packages_sidebar') ?? true;
     });
   }
@@ -3314,7 +3302,7 @@ class AppSettingsPage extends StatefulWidget {
 }
 
 class _AppSettingsPageState extends State<AppSettingsPage> {
-  bool loading = true, wifiOnly = false, forceLandscape = false, busy = false;
+  bool loading = true, wifiOnly = false, busy = false;
 
   Color get bg => AppTheme.sectionColor('settings', 'background');
   Color get gold => AppTheme.sectionColor('settings', 'primary');
@@ -3361,7 +3349,6 @@ class _AppSettingsPageState extends State<AppSettingsPage> {
     if (!mounted) return;
     setState(() {
       wifiOnly = prefs.getBool('shamtv_wifi_only') ?? false;
-      forceLandscape = prefs.getBool('shamtv_force_landscape') ?? false;
       language = prefs.getString('shamtv_language') ?? 'ar';
       sidebarWidth = (prefs.getDouble('shamtv_catalog_sidebar_width') ?? 110).clamp(90, 160).toDouble();
       sidebarButtonSize = (prefs.getDouble('shamtv_catalog_sidebar_button') ?? 42).clamp(34, 56).toDouble();
@@ -3393,13 +3380,6 @@ class _AppSettingsPageState extends State<AppSettingsPage> {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool('shamtv_wifi_only', value);
     if (mounted) setState(() => wifiOnly = value);
-  }
-
-  Future<void> _setForceLandscape(bool value) async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setBool('shamtv_force_landscape', value);
-    await applyAppOrientationPolicy(value);
-    if (mounted) setState(() => forceLandscape = value);
   }
 
   Future<void> _setLanguage(String? value) async {
