@@ -665,6 +665,8 @@ class _AdminPageState extends State<AdminPage> {
     );
   }
 
+  static const String _appUpdateSettingKey = 'app_update_regular';
+
   Future<void> loadAppLinksAndUpdateSettings() async {
     if (!AuthService.isLoggedIn || !AuthService.isAdmin) return;
     if (mounted) setState(() => appSettingsLoading = true);
@@ -672,7 +674,7 @@ class _AdminPageState extends State<AdminPage> {
       final rows = await AuthService.client
           .from('app_settings')
           .select('setting_key,setting_value')
-          .inFilter('setting_key', ['invite_link', 'app_update', 'player_welcome']);
+          .inFilter('setting_key', ['invite_link', _appUpdateSettingKey, 'player_welcome']);
       for (final row in rows) {
         final key = row['setting_key']?.toString();
         final value = row['setting_value'];
@@ -684,7 +686,7 @@ class _AdminPageState extends State<AdminPage> {
           playerWelcomeEnabled = value['enabled'] != false;
           playerWelcomeMessageController.text =
               value['message']?.toString() ?? playerWelcomeMessageController.text;
-        } else if (key == 'app_update' && value is Map) {
+        } else if (key == _appUpdateSettingKey && value is Map) {
           updateNotesController.text = value['release_notes']?.toString() ?? '';
           forceUpdateEnabled = value['force_update'] == true;
           updatePublishedEnabled = value['published'] == true;
@@ -699,37 +701,29 @@ class _AdminPageState extends State<AdminPage> {
     await loadLatestGithubRelease();
   }
 
-  static const String _githubLatestReleaseApi =
-      'https://api.github.com/repos/fr3onsham94-code/klencod-flutter-ShamTV/releases/latest';
-
   Future<void> loadLatestGithubRelease() async {
     if (mounted) setState(() {
       githubReleaseLoading = true;
       githubReleaseError = null;
     });
     try {
-      final response = await http.get(
-        Uri.parse(_githubLatestReleaseApi),
-        headers: const {
-          'Accept': 'application/vnd.github+json',
-          'X-GitHub-Api-Version': '2022-11-28',
-          'User-Agent': 'ShamTV-Android-App',
-        },
+      final response = await AuthService.client.functions.invoke(
+        'github-release-proxy',
+        body: {'action': 'latest', 'app': 'regular'},
       );
-      if (response.statusCode != 200) {
-        throw Exception('GitHub أعاد الحالة ${response.statusCode}');
+      if (response.status < 200 || response.status >= 300 || response.data is! Map) {
+        final data = response.data;
+        throw Exception(data is Map
+            ? (data['error']?.toString() ?? 'تعذر جلب إصدار GitHub')
+            : 'تعذر جلب إصدار GitHub (${response.status})');
       }
-      final release = Map<String, dynamic>.from(jsonDecode(response.body) as Map);
-      final assets = (release['assets'] as List? ?? [])
-          .whereType<Map>()
-          .map((asset) => Map<String, dynamic>.from(asset))
-          .toList();
-      final apk = assets.firstWhere(
-        (asset) => (asset['name']?.toString().toLowerCase() ?? '').endsWith('.apk'),
-        orElse: () => <String, dynamic>{},
-      );
-      if (apk.isEmpty) throw Exception('آخر إصدار على GitHub لا يحتوي ملف APK');
-      release['apk_asset'] = apk;
+      final release = Map<String, dynamic>.from(response.data as Map);
+      final apk = release['apk_asset'];
+      if (release['tag_name'] == null || apk is! Map ||
+          apk['name']?.toString().isEmpty != false ||
+          apk['browser_download_url']?.toString().isEmpty != false) {
+        throw Exception('الإصدار لا يحتوي ملف APK صالحاً لهذا التطبيق');
+      }
       if (mounted) setState(() => latestGithubRelease = release);
     } catch (e) {
       if (mounted) setState(() => githubReleaseError = e.toString());
@@ -783,7 +777,7 @@ class _AdminPageState extends State<AdminPage> {
       await AuthService.client.from('app_settings').upsert([
         {'setting_key': 'invite_link', 'setting_value': inviteLink},
         {
-          'setting_key': 'app_update',
+          'setting_key': _appUpdateSettingKey,
           'setting_value': {
             'published': publishLatest ? true : updatePublishedEnabled,
             'release_tag': publishLatest ? latestTag : publishedReleaseTag,
@@ -811,7 +805,7 @@ class _AdminPageState extends State<AdminPage> {
     setState(() => appSettingsSaving = true);
     try {
       await AuthService.client.from('app_settings').upsert({
-        'setting_key': 'app_update',
+        'setting_key': _appUpdateSettingKey,
         'setting_value': {
           'published': false,
           'release_tag': publishedReleaseTag,
