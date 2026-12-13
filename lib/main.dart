@@ -417,6 +417,26 @@ Future<List<Map<String, dynamic>>> refreshManagedPlaybackSource({
   }
 }
 
+
+
+/// Merge refreshed sources with every server already saved for this item.
+/// A source refresh is allowed to add/update entries, never to hide unrelated
+/// manual or previously saved fallback servers.
+List<Map<String, dynamic>> mergePlaybackServerLists(
+  List<Map<String, dynamic>> saved,
+  List<Map<String, dynamic>> refreshed,
+) {
+  final merged = <String, Map<String, dynamic>>{};
+  for (final server in [...saved, ...refreshed]) {
+    final url = valueOf(server['stream_url']).trim();
+    if (url.isEmpty) continue;
+    final id = valueOf(server['id']).trim();
+    final key = id.isNotEmpty ? 'id:$id' : 'url:$url';
+    merged[key] = {...?merged[key], ...Map<String, dynamic>.from(server)};
+  }
+  return merged.values.toList();
+}
+
 Future<void> saveWatchRecord({
   required String contentType,
   required Map<String, dynamic> item,
@@ -474,7 +494,9 @@ Future<void> openWatchRecord(BuildContext context, Map<String, dynamic> record) 
             onTimeout: () => <Map<String, dynamic>>[],
           );
           if (!context.mounted) return;
-          if (freshServers.isNotEmpty) servers = freshServers;
+          if (freshServers.isNotEmpty) {
+            servers = mergePlaybackServerLists(servers, freshServers);
+          }
         }
       } catch (_) {
         // إذا تعذر جلب السيرفرات نجرّب رابط التشغيل المحفوظ مع المحتوى.
@@ -4182,7 +4204,9 @@ class _DetailsPageState extends State<DetailsPage> {
           onTimeout: () => <Map<String, dynamic>>[],
         );
         if (!mounted) return;
-        if (freshServers.isNotEmpty) servers = freshServers;
+        if (freshServers.isNotEmpty) {
+            servers = mergePlaybackServerLists(servers, freshServers);
+          }
       }
     } catch (e) {
       if (!mounted) return;
@@ -4202,11 +4226,8 @@ class _DetailsPageState extends State<DetailsPage> {
       });
     }
 
-    // Keep exactly one selected server in the playback session.
-    // A replacement is fetched only after this server reports a playback failure.
-    if (servers.isNotEmpty) {
-      servers = [Map<String, dynamic>.from(servers.first)];
-    }
+    // Keep the complete list; the player manages selection and failover.
+    servers = servers.map((server) => Map<String, dynamic>.from(server)).toList();
 
     if (servers.isEmpty) {
       final fallback = legacyUrl?.trim() ?? '';
@@ -6862,10 +6883,14 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
         onTimeout: () => <Map<String, dynamic>>[],
       );
       if (!mounted) return;
-      final servers = freshServers.isNotEmpty ? freshServers : savedServers;
-      final playableServers = servers.where((server) =>
+      final servers = mergePlaybackServerLists(savedServers, freshServers);
+      final directServers = servers.where((server) =>
         StreamSourceDetector.isDirectMediaUrl(valueOf(server['stream_url']).trim())).toList();
-      final orderedServers = playableServers.isNotEmpty ? playableServers : servers;
+      final nonDirectServers = servers.where((server) =>
+        !StreamSourceDetector.isDirectMediaUrl(valueOf(server['stream_url']).trim())).toList();
+      // Prefer a direct URL for the first attempt, but keep every player-page
+      // server in the session so it remains selectable as a fallback.
+      final orderedServers = [...directServers, ...nonDirectServers];
       final url = orderedServers.isNotEmpty
           ? valueOf(orderedServers.first['stream_url'])
           : valueOf(episode['stream_url']);
