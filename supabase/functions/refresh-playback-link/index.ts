@@ -156,24 +156,24 @@ function findPublicWatchUrls(html: string, page: URL, allowedHost: string): stri
 
 function extractPublicServerPageLinks(html: string, page: URL): Array<{url:string;name:string}> {
   const found = new Map<string,{url:string;name:string}>();
-  const normalized = html.replace(/\\\\\\//g,"/").replace(/\\\\u0026/g,"&").replace(/&amp;/g,"&");
+  const normalized = html.replace(/\\\//g,"/").replace(/\\u0026/g,"&").replace(/&amp;/g,"&");
   const consider = (raw: string | undefined, label: string, hint: string) => {
     if (!raw) return;
-    const match = /(?:https?:\\/\\/[^\\s"'<>]+|\\/[^\\s"'<>]+|\\.{1,2}\\/[^\\s"'<>]+)/i.exec(raw.trim());
+    const match = /(?:https?:\/\/[^\s"'<>]+|\/[^\s"'<>]+|\.{1,2}\/[^\s"'<>]+)/i.exec(raw.trim());
     if (!match) return;
     try {
       const target = validateUrl(new URL(match[0], page).toString());
       if (target.toString() === page.toString()) return;
       const marker = (label + " " + hint + " " + target.hostname + " " + target.pathname).toLowerCase();
-      const knownProvider = /(?:voe\\.sx|voe\\.to|voe\\.st|lulustream|lulu\\.st|mixdrop|doodstream|streamtape|streamsb|streamwish|filemoon|vidhide|uqload|dailymotion)/i.test(marker);
+      const knownProvider = /(?:voe\.sx|voe\.to|voe\.st|lulustream|lulu\.st|mixdrop|doodstream|streamtape|streamsb|streamwish|filemoon|vidhide|uqload|dailymotion)/i.test(marker);
       const serverHint = /(?:server|stream|player|embed|watch|play|video|quality|مشاهدة|شاهد|سيرفر|جودة|تشغيل|مشغل|بث)/i.test(marker);
       if (!knownProvider && !serverHint) return;
       found.set(target.toString(), {url:target.toString(), name:clean(label) || target.hostname});
     } catch {}
   };
-  for (const match of normalized.matchAll(/<a\\b[^>]*>[\\s\\S]*?<\\/a>/gi)) {
+  for (const match of normalized.matchAll(/<a\b[^>]*>[\s\S]*?<\/a>/gi)) {
     const block = match[0];
-    const opening = /<a\\b[^>]*>/i.exec(block)?.[0] || "";
+    const opening = /<a\b[^>]*>/i.exec(block)?.[0] || "";
     const a = attrs(opening);
     const label = clean(a.title || a["aria-label"] || a["data-title"] || block.replace(/<[^>]*>/g," "));
     const hint = [a.class,a.id,a.rel].filter(Boolean).join(" ");
@@ -181,7 +181,7 @@ function extractPublicServerPageLinks(html: string, page: URL): Array<{url:strin
       consider(a[key],label,hint);
     }
   }
-  for (const match of normalized.matchAll(/<(?:button|div|li|span|iframe|frame)\\b[^>]*>/gi)) {
+  for (const match of normalized.matchAll(/<(?:button|div|li|span|iframe|frame)\b[^>]*>/gi)) {
     const a = attrs(match[0]);
     const label = clean(a.title || a["aria-label"] || a["data-title"] || a.alt || "");
     const hint = [a.class,a.id,a.name].filter(Boolean).join(" ");
@@ -200,7 +200,21 @@ async function inspectSourcePage(sourceUrl: string): Promise<{ pageUrl: string; 
   const watchResults = await Promise.all(watchUrls.map(async watchUrl => {
     try {
       const watch = await fetchHtml(watchUrl, original.hostname);
-      return extractSources(watch.html, watch.url);
+      const foundOnWatch = extractSources(watch.html, watch.url);
+      const providerPages = extractPublicServerPageLinks(watch.html, watch.url);
+      const providerResults = await Promise.all(providerPages.slice(0,24).map(async provider => {
+        try {
+          const providerPage = await fetchHtml(provider.url);
+          const embedded = extractSources(providerPage.html, providerPage.url);
+          return embedded.map(source => ({
+            ...source,
+            name: provider.name ? provider.name + " - " + source.name : source.name,
+          }));
+        } catch {
+          return [] as Source[];
+        }
+      }));
+      return [...foundOnWatch, ...providerResults.flat()];
     } catch {
       // Keep other public sources; never bypass a blocked page or protection.
       return [] as Source[];
