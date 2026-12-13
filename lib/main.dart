@@ -3463,6 +3463,8 @@ class _AppSettingsPageState extends State<AppSettingsPage> {
       client = HttpClient()..connectionTimeout = const Duration(seconds: 20);
       final request = await client.getUrl(uri);
       request.followRedirects = true;
+      request.headers.set('apikey', SupabaseService.publishableKey);
+      request.headers.set(HttpHeaders.authorizationHeader, 'Bearer ${SupabaseService.publishableKey}');
       request.headers.set(HttpHeaders.userAgentHeader, 'ShamTV-Android-App');
       final response = await request.close();
       if (response.statusCode != 200) throw Exception('فشل تنزيل التحديث (${response.statusCode})');
