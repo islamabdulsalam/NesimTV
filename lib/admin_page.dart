@@ -421,6 +421,7 @@ class _AdminPageState extends State<AdminPage> {
 
       if (!mounted) return;
       setState(() => showCategoryBadge = enabled);
+      appSettingsRefreshNotifier.value++;
       showMessage(
         enabled
             ? 'تم تفعيل ليبل التصنيف لجميع المستخدمين'
