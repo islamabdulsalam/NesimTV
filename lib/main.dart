@@ -3402,19 +3402,6 @@ class _AppSettingsPageState extends State<AppSettingsPage> {
     }
   }
 
-  int _compareVersions(String current, String latest) {
-    List<int> parts(String value) => value.split('+').first
-        .split('.').map((part) => int.tryParse(part.replaceAll(RegExp(r'[^0-9]'), '')) ?? 0).toList();
-    final a = parts(current), b = parts(latest);
-    final length = a.length > b.length ? a.length : b.length;
-    for (var i = 0; i < length; i++) {
-      final av = i < a.length ? a[i] : 0;
-      final bv = i < b.length ? b[i] : 0;
-      if (av != bv) return av.compareTo(bv);
-    }
-    return 0;
-  }
-
   Future<void> _downloadAndInstallUpdate(String apkUrl) async {
     if (!mounted) return;
     setState(() => busy = true);
