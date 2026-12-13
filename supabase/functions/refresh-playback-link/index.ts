@@ -81,15 +81,19 @@ function isGenericPageUrl(url: URL): boolean {
     /\.(?:jpe?g|png|gif|webp|svg|css|js|pdf|zip|woff2?|ico)$/i.test(url.pathname) ||
     /\/(?:movies?|films?|series|shows?|episodes?|episode|seasons?|profile|favorite|favorites|contactus|recent|category|categories|tag|genre|login|register|search|about)(?:\/|$)/i.test(url.pathname);
 }
+function isKnownPlayerHost(hostname: string): boolean {
+  return /(?:^|\\.)(?:voe\\.sx|voe\\.to|voe\\.st|lulustream\\.com|lulu\\.st|mixdrop\\.to|mixdrop\\.co|doodstream\\.com|dood\\.re|streamtape\\.com|streamsb\\.net|streamwish\\.to|filemoon\\.sx|vidhide\\.com|uqload\\.com|dailymotion\\.com)$/i.test(hostname);
+}
 function isPlayerEmbedUrl(raw: string, page: URL): boolean {
   try {
     const url = validateUrl(new URL(raw, page).toString());
     if (isDirectMediaUrl(url) || isGenericPageUrl(url)) return isDirectMediaUrl(url);
-    const playerPath = /\/(?:embed|player|video|stream|e|d|v)\/(?:[^/]+)(?:\/|$)/i.test(url.pathname) ||
-      /\/(?:embed|player)\.php$/i.test(url.pathname);
+    if (/(?:facebook\\.com|fbcdn\\.net|instagram\\.com|twitter\\.com|x\\.com|tiktok\\.com|pinterest\\.com)$/i.test(url.hostname)) return false;
+    if (isKnownPlayerHost(url.hostname)) return true;
+    const playerPath = /\\/(?:embed|player|video|stream|e|d|v|f)\\/(?:[^/]+)(?:\\/|$)/i.test(url.pathname) ||
+      /\\/(?:embed|player)\\.php$/i.test(url.pathname);
     if (!playerPath) return false;
-    if (url.hostname === page.hostname && !/\/(?:embed|player|video|stream)\//i.test(url.pathname)) return false;
-    if (/(?:facebook\.com|fbcdn\.net|instagram\.com|twitter\.com|x\.com|tiktok\.com|pinterest\.com)$/i.test(url.hostname)) return false;
+    if (url.hostname === page.hostname && !/\\/(?:embed|player|video|stream|e|d|v|f)\\//i.test(url.pathname)) return false;
     return true;
   } catch { return false; }
 }
@@ -206,10 +210,18 @@ async function inspectSourcePage(sourceUrl: string): Promise<{ pageUrl: string; 
         try {
           const providerPage = await fetchHtml(provider.url);
           const embedded = extractSources(providerPage.html, providerPage.url);
-          return embedded.map(source => ({
-            ...source,
-            name: provider.name ? provider.name + " - " + source.name : source.name,
-          }));
+          if (embedded.length) {
+            return embedded.map(source => ({
+              ...source,
+              name: provider.name ? provider.name + " - " + source.name : source.name,
+            }));
+          }
+          // Keep client-rendered provider pages for the app's embedded player.
+          return [{
+            url: providerPage.url.toString(),
+            name: provider.name || providerPage.url.hostname,
+            referer: watch.url.toString(),
+          } as Source];
         } catch {
           return [] as Source[];
         }
@@ -276,7 +288,7 @@ async function probePlaybackUrl(server: PlaybackServerRow): Promise<boolean> {
         if (response.status >= 200 && response.status < 300 && response.status !== 204) {
           const contentType = response.headers.get("content-type")?.toLowerCase() ?? "";
           const directMediaPath = /\.(?:m3u8|mp4|m4v|mov|webm|avi|mpd|ts)$/i.test(url.pathname);
-          if (contentType.includes("text/html") && !/\/(?:embed|player|video|stream|e|d|v)\//i.test(original.pathname)) return false;
+          if (contentType.includes("text/html") && !isKnownPlayerHost(original.hostname) && !/\\/(?:embed|player|video|stream|e|d|v|f)\\//i.test(original.pathname)) return false;
           if (directMediaPath && contentType.includes("text/html")) return false;
           if (!response.body) return false;
           const reader = response.body.getReader();
