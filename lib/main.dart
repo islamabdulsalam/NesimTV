@@ -2644,55 +2644,66 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
                   color: sectionPrimary,
                   backgroundColor: sectionPanel,
                   onRefresh: _loadPackages,
-                  child: GridView.builder(
-                    scrollDirection: Axis.horizontal,
-                    physics: const AlwaysScrollableScrollPhysics(),
-                    padding: const EdgeInsets.fromLTRB(10, 8, 10, 20),
-                    gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                      crossAxisCount: effectiveGridColumns,
-                      // Portrait posters arranged in two rows across landscape.
-                      childAspectRatio: 1.42,
-                      crossAxisSpacing: 7,
-                      mainAxisSpacing: 12,
-                    ),
-                  itemCount: contents.length,
-                  itemBuilder: (context, index) {
-                    final item = contents[index];
-                    return GestureDetector(
-                      onTap: () => widget.onSelect(item),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          Expanded(child: _poster(item, width: double.infinity)),
-                          const SizedBox(height: 6),
-                          Container(
-                            width: double.infinity,
-                            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 7),
-                            decoration: BoxDecoration(
-                              color: AppTheme.color('mediaTitleBackground'),
-                              borderRadius: const BorderRadius.vertical(bottom: Radius.circular(8)),
+                  child: LayoutBuilder(
+                    builder: (context, constraints) {
+                      // The admin setting is the number of posters visible in
+                      // EACH row. Keep exactly two rows and size each poster
+                      // so that the selected number fits across the screen.
+                      final posterWidth = ((constraints.maxWidth - 20 -
+                                  (12 * (gridColumns - 1))) /
+                              gridColumns)
+                          .clamp(88.0, 340.0)
+                          .toDouble();
+                      return GridView.builder(
+                        scrollDirection: Axis.horizontal,
+                        physics: const AlwaysScrollableScrollPhysics(),
+                        padding: const EdgeInsets.fromLTRB(10, 8, 10, 20),
+                        gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                          crossAxisCount: effectiveGridColumns,
+                          mainAxisExtent: posterWidth,
+                          crossAxisSpacing: 7,
+                          mainAxisSpacing: 12,
+                        ),
+                        itemCount: contents.length,
+                        itemBuilder: (context, index) {
+                          final item = contents[index];
+                          return GestureDetector(
+                            onTap: () => widget.onSelect(item),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                Expanded(child: _poster(item, width: double.infinity)),
+                                const SizedBox(height: 6),
+                                Container(
+                                  width: double.infinity,
+                                  padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 7),
+                                  decoration: BoxDecoration(
+                                    color: AppTheme.color('mediaTitleBackground'),
+                                    borderRadius: const BorderRadius.vertical(bottom: Radius.circular(8)),
+                                  ),
+                                  child: Text(
+                                    valueOf(item['title'],
+                                        appText('بدون عنوان', 'Untitled', 'Başlıksız')),
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                    textAlign: TextAlign.center,
+                                    style: TextStyle(
+                                      color: AppTheme.color('mediaTitleText'),
+                                      fontWeight: FontWeight.bold,
+                                      fontSize: (titleFontSize *
+                                          (5 / gridColumns).clamp(0.78, 1.22).toDouble())
+                                          .clamp(9, 18).toDouble(),
+                                      height: 1.12,
+                                    ),
+                                  ),
+                                ),
+                              ],
                             ),
-                            child: Text(
-                              valueOf(item['title'],
-                                  appText('بدون عنوان', 'Untitled', 'Başlıksız')),
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              textAlign: TextAlign.center,
-                              style: TextStyle(
-                                color: AppTheme.color('mediaTitleText'),
-                                fontWeight: FontWeight.bold,
-                                fontSize: (titleFontSize *
-                                    (5 / gridColumns).clamp(0.78, 1.22).toDouble())
-                                    .clamp(9, 18).toDouble(),
-                                height: 1.12,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    );
-                  },
-                ),
+                          );
+                        },
+                      );
+                    },
+                  ),
                 ),
         ),
         if (_searchQuery.trim().isEmpty && _selectedSearchCategory == null &&
