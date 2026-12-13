@@ -154,3 +154,5 @@ jobs:
 
 # SHAM TV - automatic unique Android build number and permanent release.
 # Rebuild both signed SHAM TV variants with the shared release certificate.
+
+# Trigger SHAM TV regular signed Release build for the current shared release cycle.
