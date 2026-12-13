@@ -1899,7 +1899,11 @@ class _AdminPageState extends State<AdminPage> {
 
     // Use the authenticated Supabase client for deletion so the active
     // session/RLS policy is applied consistently.
-    await AuthService.client.from('movies').delete().eq('id', id);
+    final removed = await AuthService.client
+        .from('movies').delete().eq('id', id).select('id');
+    if (removed.isEmpty) {
+      throw Exception('لم يُحذف الفيلم: لم تسمح قاعدة البيانات بالحذف أو أن العنصر غير موجود.');
+    }
   }
 
   Future<void> deleteMovie(String id) async {
@@ -1947,7 +1951,11 @@ class _AdminPageState extends State<AdminPage> {
         .delete().eq('content_type', contentType).eq('content_id', id);
 
     final table = isSeries ? 'series' : 'channels';
-    await AuthService.client.from(table).delete().eq('id', id);
+    final removed = await AuthService.client
+        .from(table).delete().eq('id', id).select('id');
+    if (removed.isEmpty) {
+      throw Exception('لم يُحذف العنصر: لم تسمح قاعدة البيانات بالحذف أو أن العنصر غير موجود.');
+    }
   }
 
   Future<void> togglePublish(
@@ -5626,8 +5634,12 @@ class _AdminPageState extends State<AdminPage> {
               .delete().eq('content_type', 'movie').inFilter('content_id', batch),
         ]);
 
-        await AuthService.client.from('movies').delete().inFilter('id', batch);
-        deleted += batch.length;
+        final removed = await AuthService.client
+            .from('movies').delete().inFilter('id', batch).select('id');
+        if (removed.length != batch.length) {
+          throw Exception('تم حذف ${removed.length} فقط من أصل ${batch.length} فيلم في هذه الدفعة؛ تحقق من صلاحيات الحذف والارتباطات.');
+        }
+        deleted += removed.length;
         if (mounted) {
           setState(() => bulkDeleteDone = deleted);
         }
