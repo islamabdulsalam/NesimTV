@@ -183,13 +183,13 @@ class ContentPageImportService {
       // (Voe, MixDrop, LuluStream, etc.) one additional public hop.
       final serverPages = _extractPublicServerPageLinks(html, uri);
       final visitedPlayerPages = <String>{};
-      for (final candidate in serverPages.take(8)) {
+      for (final candidate in serverPages.take(24)) {
         final pageUrl = candidate['url']?.toString() ?? '';
         if (pageUrl.isEmpty || !visitedPlayerPages.add(pageUrl)) continue;
         try {
           final playerUri = _validatedUri(pageUrl);
           final playerHtml = await _fetchPublicHtml(playerUri)
-              .timeout(const Duration(seconds: 8));
+              .timeout(const Duration(seconds: 15));
           final extracted = _extractStreamSources(playerHtml, playerUri);
           sources.addAll(extracted.map((source) => {
             ...source,
@@ -202,13 +202,13 @@ class ContentPageImportService {
           // the missing MySeed step: its detail page points to /watch/, while
           // the actual Voe/MixDrop/LuluStream buttons are rendered there.
           final nestedPages = _extractPublicServerPageLinks(playerHtml, playerUri);
-          for (final nested in nestedPages.take(8)) {
+          for (final nested in nestedPages.take(24)) {
             final nestedUrl = nested['url']?.toString() ?? '';
             if (nestedUrl.isEmpty || !visitedPlayerPages.add(nestedUrl)) continue;
             try {
               final providerUri = _validatedUri(nestedUrl);
               final providerHtml = await _fetchPublicHtml(providerUri)
-                  .timeout(const Duration(seconds: 8));
+                  .timeout(const Duration(seconds: 15));
               final providerSources = _extractStreamSources(providerHtml, providerUri);
               if (providerSources.isEmpty) {
                 // Keep a public external player page as a selectable fallback;
@@ -527,16 +527,24 @@ class ContentPageImportService {
 
   static List<Map<String, dynamic>> _extractPublicServerPageLinks(String html, Uri pageUri) {
     final found = <String, Map<String, dynamic>>{};
-    final normalized = html.replaceAll(r'\/', '/').replaceAll('&amp;', '&');
-    final anchorPattern = RegExp(r'<a\b[^>]*>[\s\S]*?</a>', caseSensitive: false);
-    final buttonPattern = RegExp(r'<(?:button|div|li|span)\b[^>]*>', caseSensitive: false);
-    const attributes = ['href', 'data-href', 'data-url', 'data-src', 'data-embed',
-      'data-video', 'data-link', 'onclick'];
+    final normalized = html
+        .replaceAll(r'\/', '/')
+        .replaceAll(r'\u0026', '&')
+        .replaceAll('&amp;', '&');
+    const attributes = [
+      'href', 'data-href', 'data-url', 'data-src', 'data-embed',
+      'data-video', 'data-link', 'data-server', 'data-server-url',
+      'data-iframe', 'data-source', 'data-provider-url', 'data-file',
+      'data-target', 'onclick',
+    ];
+
     void consider(String? raw, String label, String hint) {
       if (raw == null || raw.trim().isEmpty) return;
-      final cleaned = raw.trim().replaceAll(r'\/', '/')
-          .replaceAll('&amp;', '&').replaceAll(r'\u0026', '&');
-      final match = RegExp(r'''(?:https?://[^\s"'<>]+|/[^\s"'<>]+)''')
+      final cleaned = raw.trim()
+          .replaceAll(r'\/', '/')
+          .replaceAll('&amp;', '&')
+          .replaceAll(r'\u0026', '&');
+      final match = RegExp(r'''(?:https?://[^\s"'<>]+|/[^\s"'<>]+|\.{1,2}/[^\s"'<>]+)''')
           .firstMatch(cleaned);
       if (match == null) return;
       final parsed = Uri.tryParse(match.group(0)!);
@@ -544,41 +552,73 @@ class ContentPageImportService {
       final target = pageUri.resolveUri(parsed);
       if ((target.scheme != 'http' && target.scheme != 'https') ||
           target.host.isEmpty || target.toString() == pageUri.toString()) return;
-      final marker = ('$label $hint ${target.host} ${target.path}').toLowerCase();
+
+      final marker = (label + ' ' + hint + ' ' + target.host + ' ' + target.path).toLowerCase();
+      // Dots in raw RegExp strings must be escaped once, not twice.
       final looksLikeProvider = RegExp(
-        r'(voe\\.sx|voe\\.to|voe\\.st|lulustream|lulu\\.st|mixdrop|doodstream|streamtape|streamsb|voesx)',
+        r'(voe\.sx|voe\.to|voe\.st|lulustream|lulu\.st|mixdrop|doodstream|streamtape|streamsb|voesx)',
         caseSensitive: false,
       ).hasMatch(marker);
-      if (!looksLikeProvider &&
-          !RegExp(r'(server|stream|player|embed|watch|play|video|quality|مشاهدة|شاهد|سيرفر|جودة|تشغيل|مشغل|بث)')
-              .hasMatch(marker)) return;
+      final looksLikeServerPage = RegExp(
+        r'(server|stream|player|embed|watch|play|video|quality|مشاهدة|شاهد|سيرفر|جودة|تشغيل|مشغل|بث)',
+        caseSensitive: false,
+      ).hasMatch(marker);
+      if (!looksLikeProvider && !looksLikeServerPage) return;
+
       try { _validatedUri(target.toString()); } catch (_) { return; }
-      found[target.toString()] = {
-        'url': target.toString(),
-        'name': label.trim().isEmpty ? 'سيرفر ${target.host}' : label.trim(),
-      };
+      final name = label.trim().isNotEmpty
+          ? label.trim()
+          : StreamSourceDetector.sourceName(target.toString());
+      found[target.toString()] = {'url': target.toString(), 'name': name};
     }
+
+    // Read links with their visible labels.
+    final anchorPattern = RegExp(r'<a\b[^>]*>[\s\S]*?</a>', caseSensitive: false);
     for (final match in anchorPattern.allMatches(normalized)) {
       final block = match.group(0)!;
-      final opening = RegExp(r'<a\b[^>]*>', caseSensitive: false).firstMatch(block)?.group(0);
+      final opening = RegExp(r'<a\b[^>]*>', caseSensitive: false)
+          .firstMatch(block)?.group(0);
       if (opening == null) continue;
       final attrs = _attributes(opening);
       final label = _clean(attrs['title'] ?? attrs['aria-label'] ??
-          block.replaceAll(RegExp(r'<[^>]*>'), ' '));
-      final hint = '${attrs['class'] ?? ''} ${attrs['id'] ?? ''} ${attrs['rel'] ?? ''}';
-      for (final key in attributes) { consider(attrs[key], label, hint); }
+          attrs['data-title'] ?? block.replaceAll(RegExp(r'<[^>]*>'), ' '));
+      final hint = (attrs['class'] ?? '') + ' ' + (attrs['id'] ?? '') + ' ' + (attrs['rel'] ?? '');
+      for (final key in attributes) {
+        consider(attrs[key], label, hint);
+      }
     }
-    for (final match in buttonPattern.allMatches(normalized)) {
+
+    // MySeed and similar pages also put server URLs on buttons, divs, and
+    // iframe/data attributes rather than ordinary anchor hrefs.
+    final tagPattern = RegExp(
+      r'<(?:button|div|li|span|iframe|frame|source|video)\b[^>]*>',
+      caseSensitive: false,
+    );
+    for (final match in tagPattern.allMatches(normalized)) {
       final tag = match.group(0)!;
       final attrs = _attributes(tag);
-      final label = _clean(attrs['title'] ?? attrs['aria-label'] ?? attrs['data-title'] ?? '');
-      final hint = '${attrs['class'] ?? ''} ${attrs['id'] ?? ''}';
-      for (final key in attributes) { consider(attrs[key], label, hint); }
+      final label = _clean(attrs['title'] ?? attrs['aria-label'] ??
+          attrs['data-title'] ?? attrs['alt'] ?? '');
+      final hint = (attrs['class'] ?? '') + ' ' + (attrs['id'] ?? '') + ' ' + (attrs['name'] ?? '');
+      for (final key in attributes) {
+        consider(attrs[key], label, hint);
+      }
     }
-    return found.values.take(24).toList();
+
+    // Some public pages expose provider buttons as URLs in inline JavaScript/JSON.
+    final scriptUrlPattern = RegExp(r'''https?://[^\s"'<>\\]+''', caseSensitive: false);
+    for (final match in scriptUrlPattern.allMatches(normalized)) {
+      consider(match.group(0), '', 'script');
+    }
+    final relativeUrlPattern = RegExp(r'''["']((?:/|\.{1,2}/)[^"']{1,500})["']''');
+    for (final match in relativeUrlPattern.allMatches(normalized)) {
+      consider(match.group(1), '', 'script');
+    }
+
+    return found.values.take(40).toList();
   }
 
-  static List<Map<String, dynamic>> _extractStreamSources(String html, Uri pageUri) {
+    static List<Map<String, dynamic>> _extractStreamSources(String html, Uri pageUri) {
     final found = <String, Map<String, dynamic>>{};
 
     bool isDirectMedia(Uri uri) => RegExp(

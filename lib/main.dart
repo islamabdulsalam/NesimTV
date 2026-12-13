@@ -9058,11 +9058,11 @@ class _ShamTVServerResolverPageState extends State<ShamTVServerResolverPage> {
         },
       ))
       ..loadRequest(Uri.parse(widget.url), headers: _safeHeaders());
-    timeoutTimer = Timer(const Duration(seconds: 35), _showFallback);
+    timeoutTimer = Timer(const Duration(seconds: 90), _showFallback);
   }
 
   Future<void> _inspectPage() async {
-    if (!mounted || checking || fallbackVisible) return;
+    if (!mounted || checking) return;
     checking = true;
     try {
       final raw = await controller.runJavaScriptReturningResult(_scanScript);
@@ -9104,14 +9104,14 @@ class _ShamTVServerResolverPageState extends State<ShamTVServerResolverPage> {
         return;
       }
       scanAttempts++;
-      if (scanAttempts >= 12) {
+      if (scanAttempts >= 45) {
         _showFallback();
       } else {
         Future<void>.delayed(const Duration(seconds: 2), _inspectPage);
       }
     } catch (_) {
       scanAttempts++;
-      if (scanAttempts >= 12) {
+      if (scanAttempts >= 45) {
         _showFallback();
       } else {
         Future<void>.delayed(const Duration(seconds: 2), _inspectPage);
@@ -9149,57 +9149,82 @@ class _ShamTVServerResolverPageState extends State<ShamTVServerResolverPage> {
       body: Stack(
         fit: StackFit.expand,
         children: [
-          IgnorePointer(
-            child: Opacity(
-              opacity: 0.01,
-              child: WebViewWidget(controller: controller),
+          // Keep the provider page visible and interactive. Several providers
+          // require the user to press Play before the media URL is exposed.
+          WebViewWidget(controller: controller),
+          Positioned(
+            top: 8,
+            left: 8,
+            right: 8,
+            child: SafeArea(
+              child: Row(
+                children: [
+                  Material(
+                    color: Colors.black54,
+                    shape: const CircleBorder(),
+                    child: IconButton(
+                      tooltip: 'رجوع',
+                      onPressed: () => Navigator.pop(context),
+                      icon: const Icon(Icons.arrow_back, color: Colors.white),
+                    ),
+                  ),
+                  const Spacer(),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                    decoration: BoxDecoration(
+                      color: Colors.black.withOpacity(0.72),
+                      borderRadius: BorderRadius.circular(20),
+                    ),
+                    child: const Text(
+                      'اضغط تشغيل داخل صفحة السيرفر إذا لم يبدأ تلقائياً',
+                      style: TextStyle(color: Colors.white, fontSize: 11),
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
-          ColoredBox(
-            color: Colors.black,
-            child: SafeArea(
-              child: Center(
-                child: Padding(
-                  padding: const EdgeInsets.all(24),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
+          if (fallbackVisible)
+            Positioned(
+              left: 14,
+              right: 14,
+              bottom: 18,
+              child: SafeArea(
+                child: Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: Colors.black.withOpacity(0.82),
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: gold.withOpacity(0.65)),
+                  ),
+                  child: Row(
                     children: [
-                      if (!fallbackVisible)
-                        CircularProgressIndicator(color: gold)
-                      else
-                        Icon(Icons.video_library_outlined, color: gold, size: 42),
-                      const SizedBox(height: 18),
-                      Text(
-                        fallbackVisible
-                            ? 'تعذّر استخراج رابط فيديو مباشر من هذا السيرفر.'
-                            : 'جارٍ استخراج رابط البث لتشغيله داخل ShamTV…',
-                        textAlign: TextAlign.center,
-                        style: const TextStyle(color: Colors.white70, fontSize: 14),
-                      ),
-                      if (fallbackVisible) ...[
-                        const SizedBox(height: 18),
-                        FilledButton.icon(
-                          style: FilledButton.styleFrom(backgroundColor: gold, foregroundColor: Colors.white),
-                          onPressed: _openOriginalPage,
-                          icon: const Icon(Icons.open_in_browser),
-                          label: const Text('فتح صفحة السيرفر الأصلية'),
+                      const Expanded(
+                        child: Text(
+                          'ما زلنا نبحث عن رابط الفيديو. شغّل الفيديو من الصفحة، ثم أعد الفحص.',
+                          style: TextStyle(color: Colors.white, fontSize: 12),
                         ),
-                      ],
-                      const SizedBox(height: 10),
+                      ),
                       TextButton(
-                        onPressed: () => Navigator.pop(context),
-                        child: const Text('رجوع', style: TextStyle(color: Colors.white70)),
+                        onPressed: () {
+                          setState(() {
+                            fallbackVisible = false;
+                            scanAttempts = 0;
+                          });
+                          _inspectPage();
+                        },
+                        child: Text('إعادة الفحص', style: TextStyle(color: gold)),
                       ),
                     ],
                   ),
                 ),
               ),
             ),
-          ),
         ],
       ),
     );
   }
+
 }
 
 
