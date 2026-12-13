@@ -699,7 +699,7 @@ class _AdminPageState extends State<AdminPage> {
   }
 
   static const String _githubLatestReleaseApi =
-      'https://api.github.com/repos/fr3onsham94-code/klencod-flutter-ShamTV/releases/latest';
+      'https://api.github.com/repos/islamabdulsalam/NesimTV/releases?per_page=100';
 
   Future<void> loadLatestGithubRelease() async {
     if (mounted) setState(() {
@@ -718,16 +718,35 @@ class _AdminPageState extends State<AdminPage> {
       if (response.statusCode != 200) {
         throw Exception('GitHub أعاد الحالة ${response.statusCode}');
       }
-      final release = Map<String, dynamic>.from(jsonDecode(response.body) as Map);
+      final releases = (jsonDecode(response.body) as List)
+          .whereType<Map>()
+          .map((release) => Map<String, dynamic>.from(release))
+          .where((release) {
+            final tag = release['tag_name']?.toString() ?? '';
+            return tag.startsWith('sham-tv-plus-v') &&
+                release['draft'] != true &&
+                release['prerelease'] != true;
+          }).toList();
+      if (releases.isEmpty) {
+        throw Exception('لا يوجد إصدار SHAM TV Plus منشور على GitHub');
+      }
+      releases.sort((a, b) {
+        final aDate = DateTime.tryParse(a['published_at']?.toString() ?? '') ??
+            DateTime.fromMillisecondsSinceEpoch(0);
+        final bDate = DateTime.tryParse(b['published_at']?.toString() ?? '') ??
+            DateTime.fromMillisecondsSinceEpoch(0);
+        return bDate.compareTo(aDate);
+      });
+      final release = releases.first;
       final assets = (release['assets'] as List? ?? [])
           .whereType<Map>()
           .map((asset) => Map<String, dynamic>.from(asset))
           .toList();
       final apk = assets.firstWhere(
-        (asset) => (asset['name']?.toString().toLowerCase() ?? '').endsWith('.apk'),
+        (asset) => (asset['name']?.toString().toLowerCase() ?? '') == 'sham-tv-plus.apk',
         orElse: () => <String, dynamic>{},
       );
-      if (apk.isEmpty) throw Exception('آخر إصدار على GitHub لا يحتوي ملف APK');
+      if (apk.isEmpty) throw Exception('إصدار SHAM TV Plus لا يحتوي ملف SHAM-TV-Plus.apk');
       release['apk_asset'] = apk;
       if (mounted) setState(() => latestGithubRelease = release);
     } catch (e) {
@@ -1565,7 +1584,7 @@ class _AdminPageState extends State<AdminPage> {
                   label: const Text('إيقاف نشر التحديث'),
                 ),
                 const SizedBox(height: 6),
-                Text('بعد نجاح بناء APK على الفرع main، ينشئ GitHub إصداراً دائماً تلقائياً. النشر هنا هو الذي يسمح للتطبيق بتقديمه للمستخدمين.',
+                Text('بعد نجاح بناء SHAM TV Plus على الفرع variant/sham-tv-landscape، ينشئ GitHub إصداراً دائماً. النشر هنا هو الذي يسمح للتطبيق بتقديمه للمستخدمين.',
                     style: TextStyle(color: adminSecondaryText, fontSize: 12, height: 1.5)),
               ],
             ),
