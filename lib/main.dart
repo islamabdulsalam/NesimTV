@@ -2402,7 +2402,7 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
                 )
               : Image.network(
                   url,
-                  fit: BoxFit.cover,
+                  fit: BoxFit.contain,
                   errorBuilder: (_, __, ___) => Container(
                     color: sectionPanel,
                     child: Icon(Icons.movie, color: sectionPrimary, size: 28),
@@ -2745,117 +2745,128 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
       color: const Color(0xFF050A08),
       child: Directionality(
         textDirection: TextDirection.ltr,
-        child: Row(
+        child: Column(
           children: [
             SizedBox(
-              width: sidebarWidth.clamp(150.0, 205.0).toDouble(),
-              child: _sidebar(),
-            ),
-            Expanded(
+              height: 52,
               child: Directionality(
                 textDirection: isArabic ? TextDirection.rtl : TextDirection.ltr,
-                child: Column(
-                  children: [
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 10, 16, 8),
-                      child: SizedBox(
-                        height: 62,
-                        child: Row(
-                          children: [
-                            IconButton(
-                              tooltip: appText('رجوع', 'Back', 'Geri'),
-                              onPressed: widget.onHome ?? () => Navigator.of(context).popUntil((route) => route.isFirst),
-                              icon: const Icon(Icons.chevron_left_rounded, color: Color(0xFF28B889), size: 34),
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(10, 2, 14, 2),
+                  child: Row(
+                    children: [
+                      IconButton(
+                        tooltip: appText('رجوع', 'Back', 'Geri'),
+                        onPressed: widget.onHome ?? () => Navigator.of(context).popUntil((route) => route.isFirst),
+                        icon: const Icon(Icons.chevron_left_rounded, color: Color(0xFF28B889), size: 30),
+                      ),
+                      const SizedBox(width: 8),
+                      Text(widget.title, style: TextStyle(
+                        color: sectionText, fontSize: 20, fontWeight: FontWeight.w800)),
+                      const Spacer(),
+                      SizedBox(
+                        width: 230,
+                        height: 40,
+                        child: TextField(
+                          controller: _searchController,
+                          focusNode: _searchFocusNode,
+                          textDirection: TextDirection.rtl,
+                          style: TextStyle(color: sectionText, fontSize: 13),
+                          onChanged: (value) {
+                            setState(() {
+                              _searchQuery = value;
+                              _selectedSearchCategory = null;
+                            });
+                            if (value.trim().isNotEmpty) _loadAllCatalogItemsForSearch();
+                          },
+                          decoration: InputDecoration(
+                            hintText: widget.contentType == 'movie'
+                                ? appText('بحث عن فيلم', 'Search movies', 'Film ara')
+                                : appText('بحث عن مسلسل', 'Search series', 'Dizi ara'),
+                            prefixIcon: Icon(Icons.search, color: sectionPrimary, size: 19),
+                            suffixIcon: _searchQuery.isEmpty ? null : IconButton(
+                              onPressed: () {
+                                _searchController.clear();
+                                setState(() => _searchQuery = '');
+                              },
+                              icon: Icon(Icons.close, color: sectionSecondaryText, size: 18),
                             ),
-                            const Spacer(),
-                            Text(widget.title, style: TextStyle(color: sectionText, fontSize: 27, fontWeight: FontWeight.w800)),
-                            const Spacer(),
-                            SizedBox(
-                              width: 230,
-                              height: 48,
-                              child: TextField(
-                                controller: _searchController,
-                                focusNode: _searchFocusNode,
-                                textDirection: TextDirection.rtl,
-                                style: TextStyle(color: sectionText, fontSize: 14),
-                                onChanged: (value) {
-                                  setState(() {
-                                    _searchQuery = value;
-                                    _selectedSearchCategory = null;
-                                  });
-                                  if (value.trim().isNotEmpty) _loadAllCatalogItemsForSearch();
-                                },
-                                decoration: InputDecoration(
-                                  hintText: widget.contentType == 'movie'
-                                      ? appText('بحث عن فيلم', 'Search movies', 'Film ara')
-                                      : appText('بحث عن مسلسل', 'Search series', 'Dizi ara'),
-                                  prefixIcon: Icon(Icons.search, color: sectionPrimary),
-                                  suffixIcon: _searchQuery.isEmpty ? null : IconButton(
-                                    onPressed: () {
+                            filled: true,
+                            fillColor: const Color(0xFF101B16),
+                            contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                            border: OutlineInputBorder(borderRadius: BorderRadius.circular(22),
+                              borderSide: BorderSide(color: sectionBorder)),
+                            enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(22),
+                              borderSide: BorderSide(color: sectionBorder)),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            Expanded(
+              child: Row(
+                children: [
+                  SizedBox(
+                    width: sidebarWidth.clamp(150.0, 205.0).toDouble(),
+                    child: _sidebar(),
+                  ),
+                  Expanded(
+                    child: Directionality(
+                      textDirection: isArabic ? TextDirection.rtl : TextDirection.ltr,
+                      child: Column(
+                        children: [
+                          if (_searchFocused && _searchQuery.trim().isEmpty && !loading)
+                            Container(
+                              width: double.infinity,
+                              padding: const EdgeInsets.fromLTRB(14, 2, 14, 6),
+                              child: Wrap(
+                                spacing: 8,
+                                runSpacing: 6,
+                                children: _availableSearchCategories.map((category) => ActionChip(
+                                  label: Text(category, style: const TextStyle(color: Colors.white)),
+                                  backgroundColor: _selectedSearchCategory == category ? sectionPrimary : sectionPanel,
+                                  side: BorderSide(color: sectionPrimary.withOpacity(0.45)),
+                                  onPressed: () {
+                                    setState(() {
+                                      _selectedSearchCategory = category;
+                                      _searchQuery = '';
                                       _searchController.clear();
-                                      setState(() => _searchQuery = '');
-                                    },
-                                    icon: Icon(Icons.close, color: sectionSecondaryText),
-                                  ),
-                                  filled: true,
-                                  fillColor: const Color(0xFF101B16),
-                                  contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(24), borderSide: BorderSide(color: sectionBorder)),
-                                  enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(24), borderSide: BorderSide(color: sectionBorder)),
-                                ),
+                                      _searchFocusNode.unfocus();
+                                    });
+                                  },
+                                )).toList(),
                               ),
                             ),
-                          ],
-                        ),
+                          Expanded(
+                            child: loading
+                                ? Center(child: CircularProgressIndicator(color: sectionPrimary))
+                                : error != null
+                                    ? Center(child: Text(error!, style: const TextStyle(color: Colors.redAccent)))
+                                    : packages.isEmpty
+                                        ? Center(child: Text(
+                                            appText('لا توجد باقات حالياً', 'No packages yet', 'Henüz paket yok'),
+                                            style: TextStyle(color: sectionSecondaryText),
+                                          ))
+                                        : Padding(
+                                            padding: const EdgeInsets.fromLTRB(8, 0, 12, 6),
+                                            child: _packageDetails(),
+                                          ),
+                          ),
+                        ],
                       ),
                     ),
-                    if (_searchFocused && _searchQuery.trim().isEmpty && !loading)
-                      Container(
-                        width: double.infinity,
-                        padding: const EdgeInsets.fromLTRB(14, 4, 14, 10),
-                        child: Wrap(
-                          spacing: 8,
-                          runSpacing: 8,
-                          children: _availableSearchCategories.map((category) => ActionChip(
-                            label: Text(category, style: const TextStyle(color: Colors.white)),
-                            backgroundColor: _selectedSearchCategory == category ? sectionPrimary : sectionPanel,
-                            side: BorderSide(color: sectionPrimary.withOpacity(0.45)),
-                            onPressed: () {
-                              setState(() {
-                                _selectedSearchCategory = category;
-                                _searchQuery = '';
-                                _searchController.clear();
-                                _searchFocusNode.unfocus();
-                              });
-                            },
-                          )).toList(),
-                        ),
-                      ),
-                    Expanded(
-                      child: loading
-                          ? Center(child: CircularProgressIndicator(color: sectionPrimary))
-                          : error != null
-                              ? Center(child: Text(error!, style: const TextStyle(color: Colors.redAccent)))
-                              : packages.isEmpty
-                                  ? Center(child: Text(
-                                      appText('لا توجد باقات حالياً', 'No packages yet', 'Henüz paket yok'),
-                                      style: TextStyle(color: sectionSecondaryText),
-                                    ))
-                                  : Padding(
-                                      padding: const EdgeInsets.fromLTRB(10, 0, 14, 8),
-                                      child: _packageDetails(),
-                                    ),
-                    ),
-                  ],
-                ),
+                  ),
+                ],
               ),
             ),
           ],
         ),
       ),
     );
-  }
-}
+  }}
 
 
 
