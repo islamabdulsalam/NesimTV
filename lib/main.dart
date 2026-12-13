@@ -728,7 +728,7 @@ class _HomePageState extends State<HomePage> {
       final forceUpdate = value['force_update'] == true;
 
       final uri = Uri.parse(
-        'https://api.github.com/repos/fr3onsham94-code/klencod-flutter-ShamTV/releases/tags/${Uri.encodeComponent(releaseTag)}',
+        'https://api.github.com/repos/islamabdulsalam/NesimTV/releases/tags/${Uri.encodeComponent(releaseTag)}',
       );
       final client = HttpClient();
       Map<String, dynamic> release;
@@ -3680,7 +3680,7 @@ class _AppSettingsPageState extends State<AppSettingsPage> {
       }
 
       final releaseUri = Uri.parse(
-        'https://api.github.com/repos/fr3onsham94-code/klencod-flutter-ShamTV/releases/tags/${Uri.encodeComponent(releaseTag)}',
+        'https://api.github.com/repos/islamabdulsalam/NesimTV/releases/tags/${Uri.encodeComponent(releaseTag)}',
       );
       final githubClient = HttpClient();
       Map<String, dynamic> release;
