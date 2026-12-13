@@ -1893,6 +1893,8 @@ class _AdminPageState extends State<AdminPage> {
         .delete().eq('content_type', 'movie').eq('content_id', id);
     await AuthService.client.from('content_rating_stats')
         .delete().eq('content_type', 'movie').eq('content_id', id);
+    await AuthService.client.from('blocked_content_titles')
+        .delete().eq('content_type', 'movie').eq('content_id', id);
 
     // Verify the parent row was actually removed; PostgREST can return zero
     // rows when an RLS policy filters the delete without throwing an error.
