@@ -78,7 +78,7 @@ async function findRelease(app: AppName, tag: string | null, token: string, supa
   } else {
     const releases = await githubRequest("releases?per_page=100", token);
     if (!Array.isArray(releases)) throw new Error("GitHub releases response is invalid");
-    release = releases.find((item: any) =>
+    const candidates = releases.filter((item: any) =>
       item && item.draft !== true && item.prerelease !== true &&
       typeof item.tag_name === "string" &&
       item.tag_name.startsWith(config.tagPrefix) &&
@@ -86,6 +86,12 @@ async function findRelease(app: AppName, tag: string | null, token: string, supa
       Array.isArray(item.assets) &&
       item.assets.some((asset: any) => asset?.name === config.assetName)
     );
+    candidates.sort((a: any, b: any) => {
+      const aTime = Date.parse(String(a.published_at || a.created_at || "")) || 0;
+      const bTime = Date.parse(String(b.published_at || b.created_at || "")) || 0;
+      return bTime - aTime;
+    });
+    release = candidates[0];
   }
   if (!release || release.draft === true || release.prerelease === true) {
     throw new Error("No published release found for " + app);
