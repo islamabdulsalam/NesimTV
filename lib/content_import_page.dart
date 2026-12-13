@@ -941,8 +941,32 @@ class _ContentImportPageState extends State<ContentImportPage> {
           ..sort((a, b) => (b['_match_score'] as double).compareTo(a['_match_score'] as double));
 
         if (similarMatches.isNotEmpty) {
-          manualDuplicates.add({'item': item, 'matches': similarMatches, 'reason': 'similar_title', 'resolved': false});
-          setState(() => duplicates++);
+          if (type == 'movie' && similarMatches.length == 1) {
+            final movieId = similarMatches.single['id'].toString();
+            final sources = (item['stream_sources'] as List? ?? [])
+                .whereType<Map>().map((v) => Map<String, dynamic>.from(v))
+                .where((v) => (v['url']?.toString() ?? '').trim().isNotEmpty).toList();
+            final oldServers = await AuthService.client.from('playback_servers')
+                .select('stream_url').eq('movie_id', movieId);
+            final knownUrls = oldServers.map((v) => v['stream_url']?.toString() ?? '').toSet();
+            var nextOrder = oldServers.length;
+            for (var j = 0; j < sources.length; j++) {
+              final streamUrl = sources[j]['url'].toString().trim();
+              if (!knownUrls.add(streamUrl)) continue;
+              await AuthService.client.from('playback_servers').insert({
+                'movie_id': movieId,
+                'source_page_url': emptyNull(item['page_url']),
+                'server_name': (sources[j]['name']?.toString().trim().isNotEmpty == true)
+                    ? sources[j]['name'].toString().trim() : 'سيرفر ' + (nextOrder + 1).toString(),
+                'stream_url': streamUrl, 'sort_order': nextOrder++, 'is_active': true,
+              });
+            }
+            await _ensureContentInPackages('movie', movieId);
+            setState(() => imported++);
+          } else {
+            manualDuplicates.add({'item': item, 'matches': similarMatches, 'reason': 'similar_title', 'resolved': false});
+            setState(() => duplicates++);
+          }
           continue;
         }
         try {
