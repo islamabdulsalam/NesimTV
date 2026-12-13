@@ -2467,7 +2467,7 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
     final screenSize = MediaQuery.sizeOf(context);
     final isWideLayout = screenSize.width > screenSize.height;
     final effectiveGridColumns = isWideLayout
-        ? ((screenSize.width - 36) / 132).floor().clamp(6, 9).toInt()
+        ? ((screenSize.width - 220) / 245).floor().clamp(4, 7).toInt()
         : gridColumns;
     return Column(
       children: [
