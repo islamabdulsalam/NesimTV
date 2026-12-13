@@ -95,7 +95,7 @@ function isPlayerEmbedUrl(raw: string, page: URL): boolean {
 }
 
 function extractSources(html: string, page: URL) {
-  const found = new Map<string,{url:string;name:string}>();
+  const found = new Map<string,Source>();
   const add = (raw: string | undefined, name: string, tag: "embed" | "media") => {
     if (!raw) return;
     try {
