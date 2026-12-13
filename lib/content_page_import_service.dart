@@ -178,31 +178,75 @@ class ContentPageImportService {
 
       // Generic public server buttons/links: do not depend on provider names.
       // Follow ordinary watch/player pages and collect their visible media/embed candidates.
+      // MySeed places the real providers behind its public watch page.
+      // Inspect the watch page itself, then follow its visible provider buttons
+      // (Voe, MixDrop, LuluStream, etc.) one additional public hop.
       final serverPages = _extractPublicServerPageLinks(html, uri);
+      final visitedPlayerPages = <String>{};
       for (final candidate in serverPages.take(8)) {
         final pageUrl = candidate['url']?.toString() ?? '';
-        if (pageUrl.isEmpty) continue;
+        if (pageUrl.isEmpty || !visitedPlayerPages.add(pageUrl)) continue;
         try {
           final playerUri = _validatedUri(pageUrl);
-          final playerHtml = await _fetchPublicHtml(playerUri).timeout(const Duration(seconds: 8));
+          final playerHtml = await _fetchPublicHtml(playerUri)
+              .timeout(const Duration(seconds: 8));
           final extracted = _extractStreamSources(playerHtml, playerUri);
-          if (extracted.isEmpty) {
+          sources.addAll(extracted.map((source) => {
+            ...source,
+            'name': candidate['name']?.toString().trim().isNotEmpty == true
+                ? '${candidate['name']} - ${source['name'] ?? playerUri.host}'
+                : source['name'],
+          }));
+
+          // Follow visible server links on the watch/player page. This is
+          // the missing MySeed step: its detail page points to /watch/, while
+          // the actual Voe/MixDrop/LuluStream buttons are rendered there.
+          final nestedPages = _extractPublicServerPageLinks(playerHtml, playerUri);
+          for (final nested in nestedPages.take(8)) {
+            final nestedUrl = nested['url']?.toString() ?? '';
+            if (nestedUrl.isEmpty || !visitedPlayerPages.add(nestedUrl)) continue;
+            try {
+              final providerUri = _validatedUri(nestedUrl);
+              final providerHtml = await _fetchPublicHtml(providerUri)
+                  .timeout(const Duration(seconds: 8));
+              final providerSources = _extractStreamSources(providerHtml, providerUri);
+              if (providerSources.isEmpty) {
+                // Keep a public external player page as a selectable fallback;
+                // the app's WebView resolver can inspect the provider page.
+                if (providerUri.host.toLowerCase() != playerUri.host.toLowerCase()) {
+                  sources.add({
+                    'url': providerUri.toString(),
+                    'name': nested['name']?.toString().trim().isNotEmpty == true
+                        ? nested['name'].toString().trim()
+                        : StreamSourceDetector.sourceName(providerUri.toString()),
+                    'kind': 'player_page',
+                  });
+                }
+              } else {
+                sources.addAll(providerSources.map((source) => {
+                  ...source,
+                  'name': nested['name']?.toString().trim().isNotEmpty == true
+                      ? '${nested['name']} - ${source['name'] ?? providerUri.host}'
+                      : source['name'],
+                }));
+              }
+            } catch (_) {
+              // One unavailable provider must not cancel other servers.
+            }
+          }
+
+          // If the original button already points to a known external provider
+          // and its public page exposes no static iframe/media, retain that page.
+          if (extracted.isEmpty &&
+              nestedPages.isEmpty &&
+              playerUri.host.toLowerCase() != uri.host.toLowerCase()) {
             sources.add({
               'url': playerUri.toString(),
               'name': candidate['name']?.toString().trim().isNotEmpty == true
                   ? candidate['name'].toString().trim()
-                  : 'مشغل ${playerUri.host}',
+                  : StreamSourceDetector.sourceName(playerUri.toString()),
               'kind': 'player_page',
             });
-          } else {
-            for (final source in extracted) {
-              sources.add({
-                ...source,
-                'name': candidate['name']?.toString().trim().isNotEmpty == true
-                    ? '${candidate['name']} - ${source['name'] ?? playerUri.host}'
-                    : source['name'],
-              });
-            }
           }
         } catch (_) {
           // A single provider page may be unavailable; keep processing other servers.
@@ -500,9 +544,14 @@ class ContentPageImportService {
       final target = pageUri.resolveUri(parsed);
       if ((target.scheme != 'http' && target.scheme != 'https') ||
           target.host.isEmpty || target.toString() == pageUri.toString()) return;
-      final marker = ('$label $hint ${target.path}').toLowerCase();
-      if (!RegExp(r'(server|stream|player|embed|watch|play|video|quality|مشاهدة|شاهد|سيرفر|جودة|تشغيل|مشغل|بث)')
-          .hasMatch(marker)) return;
+      final marker = ('$label $hint ${target.host} ${target.path}').toLowerCase();
+      final looksLikeProvider = RegExp(
+        r'(voe\\.sx|voe\\.to|voe\\.st|lulustream|lulu\\.st|mixdrop|doodstream|streamtape|streamsb|voesx)',
+        caseSensitive: false,
+      ).hasMatch(marker);
+      if (!looksLikeProvider &&
+          !RegExp(r'(server|stream|player|embed|watch|play|video|quality|مشاهدة|شاهد|سيرفر|جودة|تشغيل|مشغل|بث)')
+              .hasMatch(marker)) return;
       try { _validatedUri(target.toString()); } catch (_) { return; }
       found[target.toString()] = {
         'url': target.toString(),
