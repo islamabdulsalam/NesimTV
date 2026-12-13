@@ -6,7 +6,7 @@ const corsHeaders = {
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
 
-type Source = { url: string; name: string };
+type Source = { url: string; name: string; referer?: string };
 
 function json(data: unknown, status = 200) {
   return new Response(JSON.stringify(data), {
@@ -102,7 +102,7 @@ function extractSources(html: string, page: URL) {
       const value = raw.replace(/&amp;/g,"&").replace(/\\\//g,"/").replace(/\\u0026/g,"&").trim();
       const url = validateUrl(new URL(value,page).toString());
       if (tag === "media" ? !isDirectMediaUrl(url) : !isPlayerEmbedUrl(url.toString(),page)) return;
-      found.set(url.toString(),{url:url.toString(),name});
+      found.set(url.toString(),{url:url.toString(),name,referer:page.toString()});
     } catch {}
   };
   for (const match of html.matchAll(/<(?:iframe|frame|embed)\b[^>]*>/gi)) {
@@ -388,7 +388,7 @@ Deno.serve(async (req: Request) => {
           const healthy = await probePlaybackUrl({
             id: known?.id || "",
             stream_url: candidate.url,
-            referer: sourcePageUrl,
+            referer: candidate.referer || sourcePageUrl,
           });
           return { candidate, known, healthy };
         }));
@@ -417,7 +417,7 @@ Deno.serve(async (req: Request) => {
             server_name: selected.name || "السيرفر الجديد",
             stream_url: selected.url,
             user_agent: "Mozilla/5.0 (Linux; Android 10) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36",
-            referer: sourcePageUrl,
+            referer: selected.referer || sourcePageUrl,
             sort_order: -Date.now(),
             is_active: true,
           })
@@ -436,10 +436,11 @@ Deno.serve(async (req: Request) => {
         const { error: rotateError } = await db.from("playback_servers").update({
           is_active: true,
           source_page_url: sourcePageUrl,
+          referer: selected.referer || sourcePageUrl,
           sort_order: nextSortOrder,
         }).eq("id", replacementRow.id).eq(foreignKey, contentId);
         if (rotateError) throw rotateError;
-        saved = { ...replacementRow, is_active: true, source_page_url: sourcePageUrl, sort_order: nextSortOrder };
+        saved = { ...replacementRow, is_active: true, source_page_url: sourcePageUrl, referer: selected.referer || sourcePageUrl, sort_order: nextSortOrder };
       }
 
       let removedOldServers = 0;
