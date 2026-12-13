@@ -714,6 +714,7 @@ class _HomePageState extends State<HomePage> {
     recentHistory = ShamTVLocalStore.getHistory();
     loadCategoryBadgeSetting();
     authRefreshNotifier.addListener(onAuthChanged);
+    appSettingsRefreshNotifier.addListener(onHomeSettingsChanged);
     localProfileRefreshNotifier.addListener(onProfileChanged);
     channelRefreshNotifier.addListener(onChannelsChanged);
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -894,6 +895,10 @@ class _HomePageState extends State<HomePage> {
     if (mounted) setState(() {});
   }
 
+  void onHomeSettingsChanged() {
+    unawaited(loadCategoryBadgeSetting());
+  }
+
   void onAuthChanged() {
     if (mounted) setState(() {});
   }
@@ -913,6 +918,7 @@ class _HomePageState extends State<HomePage> {
   void dispose() {
     AppTheme.revision.removeListener(_onThemeChanged);
     authRefreshNotifier.removeListener(onAuthChanged);
+    appSettingsRefreshNotifier.removeListener(onHomeSettingsChanged);
     localProfileRefreshNotifier.removeListener(onProfileChanged);
     channelRefreshNotifier.removeListener(onChannelsChanged);
     _featuredTimer?.cancel();
