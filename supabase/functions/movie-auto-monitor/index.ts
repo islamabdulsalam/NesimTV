@@ -538,9 +538,8 @@ Deno.serve(async (req: Request) => {
     summary.checked++;
     summary.results.push({monitor_id:monitor.id,added,linked,error:errorMessage});
   }
-  // Individual movie pages remain on the regular monitor cycle. The manual
-  // all-servers action targets the configured category/source servers above.
-  if (!force) {
+  // Process due individual movie pages during scheduled and manual scans.
+  // Each item keeps the interval inherited from its configured section.
   const {data:pageMovies,error:pageMoviesError} = await db.from("movies")
     .select("id,title,source_page_url,source_page_checked_at,source_monitor_interval_minutes")
     .eq("source_monitor_enabled",true).not("source_page_url","is",null)
@@ -586,14 +585,23 @@ Deno.serve(async (req: Request) => {
     summary.results.push({movie_id:movieRow.id,mode:"individual_page",error:pageError});
     }));
   }
-  }
 
   let hasMore = false;
   if (runId) {
     const {data:remaining,error:remainingError} = await db.from("movie_source_monitors")
       .select("id").eq("is_active",true).neq("last_run_id",runId).limit(1);
     if (remainingError) return json({error:remainingError.message},500);
-    hasMore = (remaining || []).length > 0;
+    const {data:remainingPages,error:remainingPagesError} = await db.from("movies")
+      .select("id,source_page_checked_at,source_monitor_interval_minutes")
+      .eq("source_monitor_enabled",true).not("source_page_url","is",null)
+      .order("source_page_checked_at",{ascending:true,nullsFirst:true}).limit(200);
+    if (remainingPagesError) return json({error:remainingPagesError.message},500);
+    const hasDuePages = (remainingPages || []).some((row:any) => {
+      const last = row.source_page_checked_at ? new Date(row.source_page_checked_at).getTime() : 0;
+      const interval = Math.max(15,Number(row.source_monitor_interval_minutes)||60)*60000;
+      return !last || now-last >= interval;
+    });
+    hasMore = (remaining || []).length > 0 || hasDuePages;
     if (hasMore) {
       const headers = new Headers({"Content-Type":"application/json"});
       const authorization = req.headers.get("authorization");
