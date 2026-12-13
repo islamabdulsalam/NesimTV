@@ -2581,16 +2581,7 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
       orElse: () => <String, dynamic>{},
     );
     final contents = selectedItems;
-    // The admin value is posters per row; the layout always has two rows.
-    final pageSize = gridColumns * 2;
-    final totalPages = (contents.length / pageSize).ceil();
-    final currentPage = totalPages == 0
-        ? 0
-        : _packagePageIndex.clamp(0, totalPages - 1).toInt();
-    final visibleContents = contents
-        .skip(currentPage * pageSize)
-        .take(pageSize)
-        .toList(growable: false);
+    // Two poster rows; the admin setting controls the number visible per row.
     const effectiveGridColumns = 2;
     return Column(
       children: [
@@ -2658,12 +2649,18 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
                       // The admin setting is the number of posters visible in
                       // EACH row. Keep exactly two rows and size each poster
                       // so that the selected number fits across the screen.
-                      final posterWidth = ((constraints.maxWidth - 20 -
-                                  (12 * (gridColumns - 1))) /
-                              gridColumns)
-                          .clamp(88.0, 340.0)
-                          .toDouble();
-                      return GridView.builder(
+                      final rowHeight = ((constraints.maxHeight - 42) / 2).clamp(105.0, 260.0).toDouble();
+                      final posterWidth = (rowHeight * 0.70).clamp(112.0, 220.0).toDouble();
+                      return NotificationListener<ScrollNotification>(
+                        onNotification: (notification) {
+                          if (notification.metrics.axis == Axis.horizontal &&
+                              notification.metrics.extentAfter < 360 &&
+                              _packageHasMore[selectedPackageId] == true) {
+                            _loadMorePackage(selectedPackageId!);
+                          }
+                          return false;
+                        },
+                        child: GridView.builder(
                         scrollDirection: Axis.horizontal,
                         physics: const AlwaysScrollableScrollPhysics(),
                         padding: const EdgeInsets.fromLTRB(10, 8, 10, 20),
@@ -2673,9 +2670,9 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
                           crossAxisSpacing: 7,
                           mainAxisSpacing: 12,
                         ),
-                        itemCount: visibleContents.length,
+                        itemCount: contents.length,
                         itemBuilder: (context, index) {
-                          final item = visibleContents[index];
+                          final item = contents[index];
                           return GestureDetector(
                             onTap: () => widget.onSelect(item),
                             child: Column(
@@ -2710,12 +2707,12 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
                             ),
                           );
                         },
+                        ),
                       );
                     },
                   ),
                 ),
         ),
-        if (totalPages > 1)
           Padding(
             padding: const EdgeInsets.fromLTRB(8, 3, 8, 7),
             child: Row(
@@ -2744,9 +2741,6 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
               ],
             ),
           ),
-        if (_searchQuery.trim().isEmpty && _selectedSearchCategory == null &&
-            selectedPackageId != null)
-          _loadMorePackageButton(selectedPackageId!),
       ],
     );
   }
