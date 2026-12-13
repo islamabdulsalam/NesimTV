@@ -425,7 +425,50 @@ class ShamTVBackgroundImportService {
           return {...record, '_score': score, '_years_compatible': yearsCompatible};
         }).where((record) => (record['_score'] as double) >= 0.78 && record['_years_compatible'] == true).toList()
           ..sort((a, b) => (b['_score'] as double).compareTo(a['_score'] as double));
-        if (canMergeDetectedSeason) {
+        if (type == 'movie' && !sourceAlreadyExists && similarMatches.length == 1) {
+          final existingId = similarMatches.single['id'].toString();
+          final sources = (item['stream_sources'] as List? ?? []).whereType<Map>()
+              .map((v) => Map<String, dynamic>.from(v))
+              .where((v) => (v['url']?.toString() ?? '').trim().isNotEmpty).toList();
+          final oldRows = await AuthService.client.from('playback_servers')
+              .select('stream_url').eq('movie_id', existingId);
+          final knownUrls = oldRows.map((v) => v['stream_url']?.toString() ?? '').toSet();
+          var nextOrder = oldRows.length;
+          for (var i = 0; i < sources.length; i++) {
+            final streamUrl = sources[i]['url'].toString().trim();
+            if (!knownUrls.add(streamUrl)) continue;
+            await AuthService.client.from('playback_servers').insert({
+              'movie_id': existingId,
+              'source_page_url': _nullIfEmpty(item['page_url']),
+              'server_name': _nullIfEmpty(sources[i]['name']) ?? ('سيرفر ' + (nextOrder + 1).toString()),
+              'stream_url': streamUrl, 'sort_order': nextOrder++, 'is_active': true,
+            });
+          }
+          for (final packageId in packages) {
+            final found = await AuthService.client.from('content_package_items')
+                .select('id').eq('package_id', packageId)
+                .eq('content_type', 'movie').eq('content_id', existingId).limit(1);
+            if (found.isEmpty) await AuthService.client.from('content_package_items').insert({
+              'package_id': packageId, 'content_type': 'movie', 'content_id': existingId,
+            });
+          }
+          if (job['monitor_movies'] == true) {
+            final categoryUri = Uri.tryParse(job['category_url']?.toString() ?? '');
+            if (categoryUri != null && categoryUri.host.isNotEmpty &&
+                (categoryUri.scheme == 'http' || categoryUri.scheme == 'https')) {
+              for (final packageId in packages) {
+                await AuthService.client.from('movie_source_monitors').upsert({
+                  'package_id': packageId, 'source_url': categoryUri.toString(),
+                  'source_host': categoryUri.host,
+                  'category': categories.isEmpty ? null : categories.join('، '),
+                  'check_interval_minutes': job['movie_monitor_interval'] ?? 60,
+                  'is_active': true,
+                }, onConflict: 'package_id,source_url');
+              }
+            }
+          }
+          job['imported'] = (job['imported'] as int) + 1;
+        } else if (canMergeDetectedSeason) {
           final existingId = exactSeasonMatches.single['id'].toString();
           await _saveAkwamEpisodes(
             existingId, itemUrl, job['publish'] == true,
