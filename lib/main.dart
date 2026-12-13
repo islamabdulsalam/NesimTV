@@ -4895,6 +4895,7 @@ class _ChannelsPackagesPageState extends State<ChannelsPackagesPage> {
   bool swipeSidebarEnabled = true;
   double sidebarWidth=110,sidebarButtonSize=42,packageFontSize=11,sectionFontSize=12,packageIconSize=15,packageItemHeight=38;
   double sidebarButtonX=2, sidebarButtonY=2;
+  double liveMenuOpacity = 0.95;
 
   @override
   void initState() {
@@ -4964,6 +4965,22 @@ class _ChannelsPackagesPageState extends State<ChannelsPackagesPage> {
       packageIconSize = (prefs.getDouble('shamtv_catalog_package_icon') ?? 15).clamp(12, 22).toDouble();
       packageItemHeight = (prefs.getDouble('shamtv_catalog_package_height') ?? 38).clamp(30, 60).toDouble();
     });
+    try {
+      final row = await AuthService.client
+          .from('app_settings')
+          .select('setting_value')
+          .eq('setting_key', 'player_channel_list')
+          .maybeSingle();
+      final value = row?['setting_value'];
+      if (value is Map && mounted) {
+        final opacity = double.tryParse(value['opacity']?.toString() ?? '');
+        if (opacity != null) {
+          setState(() => liveMenuOpacity = opacity.clamp(0.20, 1).toDouble());
+        }
+      }
+    } catch (_) {
+      // Keep the last known opacity if shared settings cannot be loaded.
+    }
   }
 
   String _livePackageLabel(Map<String, dynamic> package) {
@@ -4998,7 +5015,7 @@ class _ChannelsPackagesPageState extends State<ChannelsPackagesPage> {
       width: sidebarWidth,
       child: Material(
         elevation: 12,
-        color: packageMenuBackground.withOpacity(_channelListOpacity),
+        color: packageMenuBackground.withOpacity(liveMenuOpacity),
         child: ListView(
           padding: const EdgeInsets.all(8),
           children: [
@@ -5010,8 +5027,8 @@ class _ChannelsPackagesPageState extends State<ChannelsPackagesPage> {
                 padding: const EdgeInsets.only(top: 7),
                 child: Material(
                   color: active
-                      ? packageMenuPrimary.withOpacity(_channelListOpacity)
-                      : packageMenuPanel.withOpacity(_channelListOpacity),
+                      ? packageMenuPrimary.withOpacity(liveMenuOpacity)
+                      : packageMenuPanel.withOpacity(liveMenuOpacity),
                   borderRadius: BorderRadius.circular(8),
                   child: InkWell(
                     onTap: () {
