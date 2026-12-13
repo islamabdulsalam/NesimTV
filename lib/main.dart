@@ -7512,7 +7512,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
 
         if (payload is Map && payload['success'] == true && newServers.isNotEmpty) {
           // Keep only the selected replacement in the active player session.
-          _runtimeServers = [newServers.first];
+          _runtimeServers = newServers;
           currentServerIndex = 0;
           _failedServers.clear();
           final nextUrl = valueOf(_runtimeServers.first['stream_url']).trim();
