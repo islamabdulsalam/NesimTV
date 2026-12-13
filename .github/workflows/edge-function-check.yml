@@ -3,6 +3,8 @@ name: Check SHAM TV Edge Functions
 on:
   push:
     branches:
+      - main
+      - variant/sham-tv-landscape
       - fix/cleanup-stale-managed-playback-links
   pull_request:
     branches:
