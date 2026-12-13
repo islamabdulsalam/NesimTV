@@ -581,9 +581,8 @@ Deno.serve(async (req: Request) => {
     summary.checked++;summary.results.push({monitor_id:monitor.id,added,error:errorMessage,mode:"section"});
   }
 
-  // Saved episode pages remain on the normal scheduled cycle; the manual
-  // all-servers run checks the configured series sources above.
-  if (!force && processedSeriesMonitors === 0 && processedSectionMonitors === 0) {
+  // Recheck due saved episode pages during scheduled and manual scans.
+  // Each episode follows the interval inherited from its configured series section.
   // Independently recheck saved episode pages, even if a provider removes
   // an episode from the current series listing.
   const {data:enabledSeasons,error:enabledSeasonsError}=enabledSeriesIds.length
@@ -632,8 +631,6 @@ Deno.serve(async (req: Request) => {
     }));
   }
 
-  }
-
   let hasMore = false;
   if (runId) {
     const [remainingSeries,remainingSections] = await Promise.all([
@@ -644,7 +641,21 @@ Deno.serve(async (req: Request) => {
     ]);
     if (remainingSeries.error) return json({error:remainingSeries.error.message},500);
     if (remainingSections.error) return json({error:remainingSections.error.message},500);
-    hasMore = (remainingSeries.data || []).length > 0 || (remainingSections.data || []).length > 0;
+    const {data:remainingEpisodePages,error:remainingEpisodePagesError}=enabledSeasonIds.length
+      ? await db.from("episodes")
+          .select("id,source_page_checked_at,source_monitor_interval_minutes")
+          .eq("source_monitor_enabled",true).in("season_id",enabledSeasonIds)
+          .not("source_page_url","is",null)
+          .order("source_page_checked_at",{ascending:true,nullsFirst:true}).limit(200)
+      : {data:[],error:null};
+    if (remainingEpisodePagesError) return json({error:remainingEpisodePagesError.message},500);
+    const hasDueEpisodes=(remainingEpisodePages||[]).some((row:any)=>{
+      const last=row.source_page_checked_at?new Date(row.source_page_checked_at).getTime():0;
+      const interval=Math.max(15,Number(row.source_monitor_interval_minutes)||60)*60000;
+      return !last||now-last>=interval;
+    });
+    hasMore = (remainingSeries.data || []).length > 0 ||
+      (remainingSections.data || []).length > 0 || hasDueEpisodes;
     if (hasMore) {
       const headers = new Headers({"Content-Type":"application/json"});
       const authorization = req.headers.get("authorization");
