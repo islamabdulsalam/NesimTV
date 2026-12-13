@@ -2603,8 +2603,8 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
       orElse: () => <String, dynamic>{},
     );
     final contents = selectedItems;
-    // Two poster rows; the admin setting controls the number visible per row.
-    const effectiveGridColumns = 2;
+    // The admin setting controls the number of posters in each row.
+    final effectiveGridColumns = gridColumns.clamp(2, 6).toInt();
     return Column(
       children: [
         Padding(
@@ -2668,14 +2668,13 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
                   onRefresh: _loadPackages,
                   child: LayoutBuilder(
                     builder: (context, constraints) {
-                      // The admin setting is the number of posters visible in
-                      // EACH row. Keep exactly two rows and size each poster
-                      // so that the selected number fits across the screen.
+                      // Show two rows at a time. The admin setting controls
+                      // how many posters appear across each row; remaining
+                      // posters are reached by vertical scrolling.
                       final rowHeight = ((constraints.maxHeight - 42) / 2).clamp(105.0, 260.0).toDouble();
-                      final posterWidth = ((constraints.maxWidth - 34 - (gridColumns - 1) * 12) / gridColumns).clamp(76.0, 220.0).toDouble();
                       return NotificationListener<ScrollNotification>(
                         onNotification: (notification) {
-                          if (notification.metrics.axis == Axis.horizontal &&
+                          if (notification.metrics.axis == Axis.vertical &&
                               notification.metrics.extentAfter < 360 &&
                               _packageHasMore[selectedPackageId] == true) {
                             _loadMorePackage(selectedPackageId!);
@@ -2683,12 +2682,12 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
                           return false;
                         },
                         child: GridView.builder(
-                        scrollDirection: Axis.horizontal,
+                        scrollDirection: Axis.vertical,
                         physics: const AlwaysScrollableScrollPhysics(),
                         padding: const EdgeInsets.fromLTRB(10, 8, 10, 20),
                         gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
                           crossAxisCount: effectiveGridColumns,
-                          mainAxisExtent: posterWidth,
+                          mainAxisExtent: rowHeight,
                           crossAxisSpacing: 7,
                           mainAxisSpacing: 12,
                         ),
