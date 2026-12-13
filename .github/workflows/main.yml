@@ -106,7 +106,7 @@ jobs:
           echo "Using unique SHAM TV version $VERSION_NAME+$BUILD_NUMBER"
 
       - name: Build APK
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/variant/sham-tv-landscape')
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_PUBLISHABLE_KEY: ${{ secrets.SUPABASE_PUBLISHABLE_KEY }}
@@ -127,7 +127,7 @@ jobs:
           "$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -n 1)/apksigner" verify --verbose --print-certs "$APK"
 
       - name: Upload APK artifact
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/variant/sham-tv-landscape')
         uses: actions/upload-artifact@v4
         with:
           name: ${{ github.ref == 'refs/heads/variant/sham-tv-landscape' && 'sham-tv-plus-release' || 'app-release' }}
@@ -136,7 +136,7 @@ jobs:
           retention-days: 7
 
       - name: Publish permanent GitHub Release
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/variant/sham-tv-landscape')
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
