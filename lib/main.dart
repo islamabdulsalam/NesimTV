@@ -1683,7 +1683,7 @@ class _HomePageState extends State<HomePage> {
                   return LayoutBuilder(
                     builder: (context, constraints) {
                       final count = visibleCount.clamp(2, 6).toInt();
-                      final itemWidth = ((constraints.maxWidth - 8 * (count - 1)) / count).clamp(72.0, 230.0).toDouble();
+                      final itemWidth = ((constraints.maxWidth - 8 * (count - 1)) / count).clamp(72.0, constraints.maxWidth).toDouble();
                       return ListView.builder(
                         scrollDirection: Axis.horizontal,
                         reverse: true,
