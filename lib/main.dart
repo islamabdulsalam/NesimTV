@@ -4836,52 +4836,169 @@ class _DetailsPageState extends State<DetailsPage> {
             icon: Icon(isFavorite ? Icons.favorite : Icons.favorite_border, color: isFavorite ? gold : Colors.white)),
         ]),
         body: MediaQuery.of(context).orientation == Orientation.landscape && !isChannel
-            ? Padding(
-                padding: const EdgeInsets.fromLTRB(14, 10, 14, 14),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Expanded(
-                      flex: isSeries ? 5 : 4,
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          _detailsHero(title, poster, backdrop, isChannel: false),
-                          const SizedBox(height: 10),
-                          if (isSeries)
-                            Expanded(
-                              child: SingleChildScrollView(
-                                physics: const BouncingScrollPhysics(),
-                                child: Padding(
-                                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-                                  child: information,
-                                ),
-                              ),
-                            ),
+            ? Stack(
+                fit: StackFit.expand,
+                children: [
+                  if (backdrop.isNotEmpty)
+                    Image.network(backdrop, fit: BoxFit.cover,
+                      errorBuilder: (_, __, ___) => ColoredBox(color: bg))
+                  else
+                    ColoredBox(color: bg),
+                  const DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.centerLeft,
+                        end: Alignment.centerRight,
+                        colors: [
+                          Color(0xCC050505),
+                          Color(0xB8050505),
+                          Color(0xE6050505),
                         ],
                       ),
                     ),
-                    const SizedBox(width: 16),
-                    Expanded(
-                      flex: isSeries ? 6 : 5,
-                      child: isSeries
-                          ? _seriesEpisodesSection(independentScroll: true)
-                          : Column(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: [
-                                _moviePlaySection(item, title, isChannel: false),
-                                const SizedBox(height: 18),
-                                Expanded(
-                                  child: SingleChildScrollView(
-                                    physics: const BouncingScrollPhysics(),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 16, 20, 18),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        SizedBox(
+                          width: MediaQuery.sizeOf(context).width * 0.22,
+                          child: Center(
+                            child: ClipRRect(
+                              borderRadius: BorderRadius.circular(12),
+                              child: AspectRatio(
+                                aspectRatio: 2 / 3,
+                                child: poster.isEmpty
+                                    ? ColoredBox(color: panel,
+                                        child: Icon(Icons.movie, color: gold, size: 54))
+                                    : Image.network(poster, fit: BoxFit.contain,
+                                        errorBuilder: (_, __, ___) => ColoredBox(
+                                          color: panel,
+                                          child: Icon(Icons.movie, color: gold, size: 54),
+                                        )),
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 24),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              Text(title, maxLines: 2, overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(color: Colors.white, fontSize: 25,
+                                  fontWeight: FontWeight.bold)),
+                              const SizedBox(height: 10),
+                              Expanded(
+                                flex: isSeries ? 4 : 6,
+                                child: SingleChildScrollView(
+                                  physics: const BouncingScrollPhysics(),
+                                  child: Padding(
+                                    padding: const EdgeInsets.only(right: 6, bottom: 8),
                                     child: information,
                                   ),
                                 ),
-                              ],
-                            ),
+                              ),
+                              const SizedBox(height: 12),
+                              if (isSeries)
+                                Expanded(
+                                  flex: 6,
+                                  child: Row(
+                                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                                    children: [
+                                      SizedBox(
+                                        width: 132,
+                                        child: Column(
+                                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                                          children: [
+                                            Text(appText('المواسم', 'Seasons', 'Sezonlar'),
+                                              style: const TextStyle(color: Colors.white,
+                                                fontSize: 16, fontWeight: FontWeight.bold)),
+                                            const SizedBox(height: 8),
+                                            Expanded(
+                                              child: seasonsLoading
+                                                  ? Center(child: CircularProgressIndicator(color: gold))
+                                                  : seasonsError != null
+                                                      ? const Center(child: Text('تعذر تحميل المواسم',
+                                                          style: TextStyle(color: Colors.redAccent)))
+                                                      : ListView.separated(
+                                                          itemCount: seasons.length,
+                                                          separatorBuilder: (_, __) => const SizedBox(height: 6),
+                                                          itemBuilder: (context, index) {
+                                                            final season = seasons[index];
+                                                            final selected = index == selectedSeasonIndex;
+                                                            final label = valueOf(season['name'],
+                                                              appText('الموسم ${season['season_number']}',
+                                                                'Season ${season['season_number']}',
+                                                                'Sezon ${season['season_number']}'));
+                                                            return ChoiceChip(
+                                                              label: SizedBox(width: double.infinity,
+                                                                child: Text(label, textAlign: TextAlign.center,
+                                                                  maxLines: 2, overflow: TextOverflow.ellipsis)),
+                                                              selected: selected,
+                                                              onSelected: (_) => setState(() => selectedSeasonIndex = index),
+                                                              selectedColor: gold,
+                                                              backgroundColor: const Color(0xFF292929),
+                                                              labelStyle: TextStyle(color: Colors.white,
+                                                                fontSize: 11, fontWeight: selected
+                                                                  ? FontWeight.bold : FontWeight.normal),
+                                                              side: BorderSide.none,
+                                                              showCheckmark: false,
+                                                            );
+                                                          },
+                                                        ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                      const SizedBox(width: 14),
+                                      Expanded(
+                                        child: Column(
+                                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                                          children: [
+                                            Text(appText('الحلقات', 'Episodes', 'Bölümler'),
+                                              style: const TextStyle(color: Colors.white,
+                                                fontSize: 16, fontWeight: FontWeight.bold)),
+                                            const SizedBox(height: 8),
+                                            Expanded(
+                                              child: seasons.isEmpty
+                                                  ? Center(child: Text(
+                                                      appText('لا توجد مواسم منشورة حالياً',
+                                                        'No seasons published yet',
+                                                        'Henüz sezon yayınlanmadı'),
+                                                      style: const TextStyle(color: Colors.white70)))
+                                                  : ClipRRect(
+                                                      borderRadius: BorderRadius.circular(10),
+                                                      child: SingleChildScrollView(
+                                                        physics: const AlwaysScrollableScrollPhysics(),
+                                                        child: _episodeList(seasons[
+                                                          selectedSeasonIndex.clamp(0, seasons.length - 1).toInt()
+                                                        ]),
+                                                      ),
+                                                    ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                )
+                              else
+                                Align(
+                                  alignment: Alignment.centerRight,
+                                  child: SizedBox(
+                                    width: 230,
+                                    child: _moviePlaySection(item, title, isChannel: false),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                      ],
                     ),
-                  ],
-                ),
+                  ),
+                ],
               )
             : SingleChildScrollView(
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
