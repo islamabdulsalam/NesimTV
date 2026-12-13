@@ -4849,15 +4849,16 @@ class _DetailsPageState extends State<DetailsPage> {
                         children: [
                           _detailsHero(title, poster, backdrop, isChannel: false),
                           const SizedBox(height: 10),
-                          Expanded(
-                            child: SingleChildScrollView(
-                              physics: const BouncingScrollPhysics(),
-                              child: Padding(
-                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-                                child: information,
+                          if (isSeries)
+                            Expanded(
+                              child: SingleChildScrollView(
+                                physics: const BouncingScrollPhysics(),
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                                  child: information,
+                                ),
                               ),
                             ),
-                          ),
                         ],
                       ),
                     ),
