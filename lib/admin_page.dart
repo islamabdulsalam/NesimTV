@@ -1914,6 +1914,7 @@ class _AdminPageState extends State<AdminPage> {
     if (isSeries) {
       await AuthService.client.from('series_source_monitors')
           .delete().eq('series_id', id);
+
       final seasons = await _extraLoad('seasons', {'series_id': 'eq.$id'});
       final episodeIds = <String>[];
       for (final season in seasons) {
@@ -1925,34 +1926,31 @@ class _AdminPageState extends State<AdminPage> {
       if (episodeIds.isNotEmpty) {
         await AuthService.client.from('playback_servers')
             .delete().inFilter('episode_id', episodeIds);
-        await AuthService.client.from('user_library')
-            .delete().eq('content_type', 'episode').inFilter('content_id', episodeIds);
-        await AuthService.client.from('user_notifications')
-            .delete().eq('content_type', 'episode').inFilter('content_id', episodeIds);
-        await AuthService.client.from('episodes').delete().inFilter('id', episodeIds);
+        await AuthService.client.from('episodes')
+            .delete().inFilter('id', episodeIds);
       }
-      await AuthService.client.from('seasons').delete().eq('series_id', id);
+      await AuthService.client.from('seasons')
+          .delete().eq('series_id', id);
     } else {
-      await AuthService.client.from('playback_servers').delete().eq('channel_id', id);
+      await AuthService.client.from('playback_servers')
+          .delete().eq('channel_id', id);
     }
 
     final contentType = isSeries ? 'series' : 'channel';
     await AuthService.client.from('content_package_items')
         .delete().eq('content_type', contentType).eq('content_id', id);
-    await AuthService.client.from('user_library')
-        .delete().eq('content_type', contentType).eq('content_id', id);
-    await AuthService.client.from('user_ratings')
-        .delete().eq('content_type', contentType).eq('content_id', id);
-    await AuthService.client.from('user_notifications')
-        .delete().eq('content_type', contentType).eq('content_id', id);
     await AuthService.client.from('content_rating_stats')
         .delete().eq('content_type', contentType).eq('content_id', id);
+    if (isSeries) {
+      await AuthService.client.from('blocked_content_titles')
+          .delete().eq('content_type', 'series').eq('content_id', id);
+    }
 
     final table = isSeries ? 'series' : 'channels';
     final removed = await AuthService.client
         .from(table).delete().eq('id', id).select('id');
     if (removed.isEmpty) {
-      throw Exception('لم يُحذف العنصر: لم تسمح قاعدة البيانات بالحذف أو أن العنصر غير موجود.');
+      throw Exception('لم يُحذف العنصر: لم تسمح صلاحيات قاعدة البيانات بالحذف أو أن العنصر غير موجود.');
     }
   }
 
