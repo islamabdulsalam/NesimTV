@@ -179,12 +179,12 @@ class ContentPageImportService {
       // Generic public server buttons/links: do not depend on provider names.
       // Follow ordinary watch/player pages and collect their visible media/embed candidates.
       final serverPages = _extractPublicServerPageLinks(html, uri);
-      for (final candidate in serverPages.take(12)) {
+      for (final candidate in serverPages.take(8)) {
         final pageUrl = candidate['url']?.toString() ?? '';
         if (pageUrl.isEmpty) continue;
         try {
           final playerUri = _validatedUri(pageUrl);
-          final playerHtml = await _fetchPublicHtml(playerUri);
+          final playerHtml = await _fetchPublicHtml(playerUri).timeout(const Duration(seconds: 8));
           final extracted = _extractStreamSources(playerHtml, playerUri);
           if (extracted.isEmpty) {
             sources.add({
