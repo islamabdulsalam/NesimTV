@@ -176,6 +176,39 @@ class ContentPageImportService {
         }
       }
 
+      // Generic public server buttons/links: do not depend on provider names.
+      // Follow ordinary watch/player pages and collect their visible media/embed candidates.
+      final serverPages = _extractPublicServerPageLinks(html, uri);
+      for (final candidate in serverPages.take(12)) {
+        final pageUrl = candidate['url']?.toString() ?? '';
+        if (pageUrl.isEmpty) continue;
+        try {
+          final playerUri = _validatedUri(pageUrl);
+          final playerHtml = await _fetchPublicHtml(playerUri);
+          final extracted = _extractStreamSources(playerHtml, playerUri);
+          if (extracted.isEmpty) {
+            sources.add({
+              'url': playerUri.toString(),
+              'name': candidate['name']?.toString().trim().isNotEmpty == true
+                  ? candidate['name'].toString().trim()
+                  : 'مشغل ${playerUri.host}',
+              'kind': 'player_page',
+            });
+          } else {
+            for (final source in extracted) {
+              sources.add({
+                ...source,
+                'name': candidate['name']?.toString().trim().isNotEmpty == true
+                    ? '${candidate['name']} - ${source['name'] ?? playerUri.host}'
+                    : source['name'],
+              });
+            }
+          }
+        } catch (_) {
+          // A single provider page may be unavailable; keep processing other servers.
+        }
+      }
+
       final uniqueSources = <String, Map<String, dynamic>>{};
       for (final source in sources) {
         final sourceUrl = source['url']?.toString() ?? '';
@@ -446,6 +479,54 @@ class ContentPageImportService {
       } catch (_) {}
     }
     return null;
+  }
+
+  static List<Map<String, dynamic>> _extractPublicServerPageLinks(String html, Uri pageUri) {
+    final found = <String, Map<String, dynamic>>{};
+    final normalized = html.replaceAll(r'\\/', '/').replaceAll('&amp;', '&');
+    final anchorPattern = RegExp(r'<a\\b[^>]*>[\\s\\S]*?</a>', caseSensitive: false);
+    final buttonPattern = RegExp(r'<(?:button|div|li|span)\\b[^>]*>', caseSensitive: false);
+    const attributes = ['href', 'data-href', 'data-url', 'data-src', 'data-embed',
+      'data-video', 'data-link', 'onclick'];
+    void consider(String? raw, String label, String hint) {
+      if (raw == null || raw.trim().isEmpty) return;
+      final cleaned = raw.trim().replaceAll(r'\\/', '/')
+          .replaceAll('&amp;', '&').replaceAll(r'\\u0026', '&');
+      final match = RegExp(r'''(?:https?://[^\\s"'<>]+|/[^\\s"'<>]+)''')
+          .firstMatch(cleaned);
+      if (match == null) return;
+      final parsed = Uri.tryParse(match.group(0)!);
+      if (parsed == null) return;
+      final target = pageUri.resolveUri(parsed);
+      if ((target.scheme != 'http' && target.scheme != 'https') ||
+          target.host.isEmpty || target.toString() == pageUri.toString()) return;
+      final marker = ('$label $hint ${target.path}').toLowerCase();
+      if (!RegExp(r'(server|stream|player|embed|watch|play|video|quality|مشاهدة|شاهد|سيرفر|جودة|تشغيل|مشغل|بث)')
+          .hasMatch(marker)) return;
+      try { _validatedUri(target.toString()); } catch (_) { return; }
+      found[target.toString()] = {
+        'url': target.toString(),
+        'name': label.trim().isEmpty ? 'سيرفر ${target.host}' : label.trim(),
+      };
+    }
+    for (final match in anchorPattern.allMatches(normalized)) {
+      final block = match.group(0)!;
+      final opening = RegExp(r'<a\\b[^>]*>', caseSensitive: false).firstMatch(block)?.group(0);
+      if (opening == null) continue;
+      final attrs = _attributes(opening);
+      final label = _clean(attrs['title'] ?? attrs['aria-label'] ??
+          block.replaceAll(RegExp(r'<[^>]*>'), ' '));
+      final hint = '${attrs['class'] ?? ''} ${attrs['id'] ?? ''} ${attrs['rel'] ?? ''}';
+      for (final key in attributes) { consider(attrs[key], label, hint); }
+    }
+    for (final match in buttonPattern.allMatches(normalized)) {
+      final tag = match.group(0)!;
+      final attrs = _attributes(tag);
+      final label = _clean(attrs['title'] ?? attrs['aria-label'] ?? attrs['data-title'] ?? '');
+      final hint = '${attrs['class'] ?? ''} ${attrs['id'] ?? ''}';
+      for (final key in attributes) { consider(attrs[key], label, hint); }
+    }
+    return found.values.take(24).toList();
   }
 
   static List<Map<String, dynamic>> _extractStreamSources(String html, Uri pageUri) {
