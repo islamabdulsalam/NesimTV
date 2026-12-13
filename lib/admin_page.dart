@@ -1262,7 +1262,7 @@ class _AdminPageState extends State<AdminPage> {
         ),
         _settingsExpansion(
           title: 'قائمة القنوات داخل المشغّل',
-          subtitle: 'التحكم بعرض القائمة وارتفاعها وحجم خط أسماء القنوات',
+          subtitle: 'التحكم بعرض قائمة الباقات والقنوات وارتفاعها وحجم الخط وشفافية الخلفية',
           icon: Icons.video_library_rounded,
           children: [_playerChannelListSettingsCard(), _playerChannelFitSettingsCard()],
         ),
@@ -2888,14 +2888,14 @@ class _AdminPageState extends State<AdminPage> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text('إعدادات قائمة القنوات داخل المشغّل', style: TextStyle(color: adminGold, fontWeight: FontWeight.bold)),
+          Text('إعدادات قائمة الباقات والقنوات داخل المشغّل', style: TextStyle(color: adminGold, fontWeight: FontWeight.bold)),
           const SizedBox(height: 6),
-          Text('تحكم بعرض القائمة وارتفاعها وحجم خط أسماء القنوات وشفافية خلفيتها. تُحفظ الإعدادات مركزياً وتُطبّق على جميع المستخدمين.', style: TextStyle(color: adminSecondaryText, fontSize: 11, height: 1.5)),
+          Text('تحكم بعرض قائمة الباقات والقنوات وارتفاعها وحجم الخط وشفافية الخلفية والعناصر. تُحفظ الإعدادات مركزياً وتُطبّق على جميع المستخدمين.', style: TextStyle(color: adminSecondaryText, fontSize: 11, height: 1.5)),
           const SizedBox(height: 10),
           _playerChannelSlider('عرض القائمة', playerChannelListWidth, 220, 420, (v) => setState(() => playerChannelListWidth = v)),
           _playerChannelSlider('ارتفاع القائمة', playerChannelListHeight * 100, 55, 95, (v) => setState(() => playerChannelListHeight = v / 100), suffix: '%'),
           _playerChannelSlider('حجم خط أسماء القنوات', playerChannelFontSize, 11, 22, (v) => setState(() => playerChannelFontSize = v)),
-          _playerChannelSlider('شفافية خلفية القائمة', playerChannelOpacity * 100, 35, 100, (v) => setState(() => playerChannelOpacity = v / 100), suffix: '%'),
+          _playerChannelSlider('شفافية قائمة الباقات والقنوات', playerChannelOpacity * 100, 20, 100, (v) => setState(() => playerChannelOpacity = v / 100), suffix: '%'),
           Align(
             alignment: Alignment.centerLeft,
             child: ElevatedButton.icon(
