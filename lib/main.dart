@@ -7619,8 +7619,16 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
             : <Map<String, dynamic>>[];
 
         if (payload is Map && payload['success'] == true && newServers.isNotEmpty) {
-          // Keep only the selected replacement in the active player session.
-          _runtimeServers = newServers;
+          // Keep newly discovered servers first while preserving all saved fallbacks.
+          final merged = <String, Map<String, dynamic>>{};
+          for (final server in [...newServers, ..._runtimeServers]) {
+            final url = valueOf(server['stream_url']).trim();
+            if (url.isEmpty) continue;
+            final id = valueOf(server['id']).trim();
+            final key = id.isNotEmpty ? 'id:$id' : 'url:$url';
+            merged[key] = {...(merged[key] ?? <String, dynamic>{}), ...Map<String, dynamic>.from(server)};
+          }
+          _runtimeServers = merged.values.toList();
           currentServerIndex = 0;
           _failedServers.clear();
           final nextUrl = valueOf(_runtimeServers.first['stream_url']).trim();
