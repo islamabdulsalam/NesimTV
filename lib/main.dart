@@ -2061,6 +2061,10 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
   double titleFontSize = 12;
   double sidebarWidth = 110;
   double sidebarButtonSize = 42;
+  double packageFontSize = 11;
+  double sectionFontSize = 12;
+  double packageIconSize = 15;
+  double packageItemHeight = 38;
   double sidebarButtonX = 2;
   double sidebarButtonY = 2;
   List<Map<String, dynamic>> packages = [];
