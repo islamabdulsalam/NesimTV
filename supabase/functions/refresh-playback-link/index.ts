@@ -518,7 +518,7 @@ Deno.serve(async (req: Request) => {
       const { data: activeServers, error: activeReadError } = await db.from("playback_servers")
         .select("id,server_name,stream_url,source_page_url,user_agent,referer,origin,cookie,drm_key,license_url,sort_order")
         .eq(foreignKey, contentId).eq("is_active", true)
-        .order("sort_order", { ascending: true }).limit(30);
+        .order("sort_order", { ascending: true }).limit(1000);
       if (activeReadError) throw activeReadError;
 
       const rows = (activeServers || []) as PlaybackServerRow[];
