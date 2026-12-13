@@ -2917,7 +2917,7 @@ class _AdminPageState extends State<AdminPage> {
           _playerChannelSlider('عرض القائمة', playerChannelListWidth, 220, 420, (v) => setState(() => playerChannelListWidth = v)),
           _playerChannelSlider('ارتفاع القائمة', playerChannelListHeight * 100, 55, 95, (v) => setState(() => playerChannelListHeight = v / 100), suffix: '%'),
           _playerChannelSlider('حجم خط أسماء القنوات', playerChannelFontSize, 11, 22, (v) => setState(() => playerChannelFontSize = v)),
-          _playerChannelSlider('شفافية قائمة الباقات والقنوات', playerChannelOpacity * 100, 35, 100, (v) => setState(() => playerChannelOpacity = v / 100), suffix: '%'),
+          _playerChannelSlider('شفافية قائمة الباقات والقنوات', playerChannelOpacity * 100, 20, 100, (v) => setState(() => playerChannelOpacity = v / 100), suffix: '%'),
           Align(
             alignment: Alignment.centerLeft,
             child: ElevatedButton.icon(
