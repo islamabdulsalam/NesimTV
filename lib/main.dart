@@ -2866,8 +2866,8 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
         ),
       ),
     );
-  }}
-
+  }
+}
 
 
 class AccountPage extends StatefulWidget {
