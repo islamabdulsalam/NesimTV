@@ -1,0 +1,1 @@
+create unique index if not exists app_presence_session_id_uidx on public.app_presence (session_id);
