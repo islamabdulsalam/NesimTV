@@ -69,8 +69,11 @@ class _BackgroundImportStatusPageState extends State<BackgroundImportStatusPage>
         ])),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, 'skip'), child: const Text('تخطي')),
-          if (job!['content_type'] == 'series' && matches.any((m) => (m['id'] ?? '').toString().isNotEmpty) && reason != 'source_url')
-            TextButton(onPressed: () => Navigator.pop(ctx, 'merge'), child: const Text('دمج كموسم')),
+          if (reason != 'source_url' &&
+              ((job!['content_type'] == 'series' && matches.any((m) => (m['id'] ?? '').toString().isNotEmpty)) ||
+               (job!['content_type'] == 'movie' && matches.where((m) => (m['id'] ?? '').toString().isNotEmpty).length == 1)))
+            TextButton(onPressed: () => Navigator.pop(ctx, 'merge'),
+                child: Text(job!['content_type'] == 'movie' ? 'دمج السيرفرات مع الفيلم الموجود' : 'دمج كموسم')),
           if (reason != 'source_url') FilledButton(onPressed: () => Navigator.pop(ctx, 'separate'), child: const Text('استيراد منفرد')),
         ],
       ));
@@ -80,36 +83,41 @@ class _BackgroundImportStatusPageState extends State<BackgroundImportStatusPage>
       if (action == 'merge') {
         final valid = matches.where((m) => (m['id'] ?? '').toString().isNotEmpty).toList();
         if (valid.isEmpty) continue;
-        String selectedId = valid.first['id'].toString();
-        final seasonController = TextEditingController(text: seasonNumber.toString());
-        Map<String, dynamic>? choice;
-        try {
-          choice = await showDialog<Map<String, dynamic>>(context: context, builder: (ctx) => StatefulBuilder(builder: (ctx, setDialogState) => AlertDialog(
-            backgroundColor: AppTheme.panel,
-            title: const Text('دمج الموسم مع مسلسل موجود'),
-            content: Column(mainAxisSize: MainAxisSize.min, children: [
-              DropdownButtonFormField<String>(
-                value: selectedId, isExpanded: true,
-                decoration: const InputDecoration(labelText: 'المسلسل الأساسي'),
-                items: valid.map((m) => DropdownMenuItem<String>(value: m['id'].toString(), child: Text((m['title'] ?? 'بدون عنوان').toString(), overflow: TextOverflow.ellipsis))).toList(),
-                onChanged: (v) { if (v != null) setDialogState(() => selectedId = v); },
-              ),
-              TextField(controller: seasonController, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'رقم الموسم')),
-              const Text('ستضاف الحلقات والسيرفرات دون حذف الموجود.'),
-            ]),
-            actions: [
-              TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إلغاء')),
-              FilledButton(onPressed: () {
-                final n = int.tryParse(seasonController.text.trim());
-                if (n == null || n < 1 || n > 100) return;
-                Navigator.pop(ctx, {'series_id': selectedId, 'season_number': n});
-              }, child: const Text('اعتماد الدمج')),
-            ],
-          )));
-        } finally { seasonController.dispose(); }
-        if (choice == null) continue;
-        seriesId = choice['series_id'].toString();
-        seasonNumber = (choice['season_number'] as num).toInt();
+        if (job!['content_type'] == 'movie') {
+          if (valid.length != 1) continue;
+          seriesId = valid.single['id'].toString();
+        } else {
+          String selectedId = valid.first['id'].toString();
+          final seasonController = TextEditingController(text: seasonNumber.toString());
+          Map<String, dynamic>? choice;
+          try {
+            choice = await showDialog<Map<String, dynamic>>(context: context, builder: (ctx) => StatefulBuilder(builder: (ctx, setDialogState) => AlertDialog(
+              backgroundColor: AppTheme.panel,
+              title: const Text('دمج الموسم مع مسلسل موجود'),
+              content: Column(mainAxisSize: MainAxisSize.min, children: [
+                DropdownButtonFormField<String>(
+                  value: selectedId, isExpanded: true,
+                  decoration: const InputDecoration(labelText: 'المسلسل الأساسي'),
+                  items: valid.map((m) => DropdownMenuItem<String>(value: m['id'].toString(), child: Text((m['title'] ?? 'بدون عنوان').toString(), overflow: TextOverflow.ellipsis))).toList(),
+                  onChanged: (v) { if (v != null) setDialogState(() => selectedId = v); },
+                ),
+                TextField(controller: seasonController, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'رقم الموسم')),
+                const Text('ستضاف الحلقات والسيرفرات دون حذف الموجود.'),
+              ]),
+              actions: [
+                TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إلغاء')),
+                FilledButton(onPressed: () {
+                  final n = int.tryParse(seasonController.text.trim());
+                  if (n == null || n < 1 || n > 100) return;
+                  Navigator.pop(ctx, {'series_id': selectedId, 'season_number': n});
+                }, child: const Text('اعتماد الدمج')),
+              ],
+            )));
+          } finally { seasonController.dispose(); }
+          if (choice == null) continue;
+          seriesId = choice['series_id'].toString();
+          seasonNumber = (choice['season_number'] as num).toInt();
+        }
       }
       await ShamTVBackgroundImportService.resolveDuplicate(jobId: jobId, duplicateIndex: i, action: action, existingSeriesId: seriesId, seasonNumber: seasonNumber);
       job = await ShamTVBackgroundImportService.job(jobId);
