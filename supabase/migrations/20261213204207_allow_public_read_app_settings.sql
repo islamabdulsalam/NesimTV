@@ -1,0 +1,1 @@
+create policy "Public can read app settings" on public.app_settings for select to anon, authenticated using (true);
