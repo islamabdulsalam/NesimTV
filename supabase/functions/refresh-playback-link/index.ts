@@ -156,24 +156,24 @@ function findPublicWatchUrls(html: string, page: URL, allowedHost: string): stri
 
 function extractPublicServerPageLinks(html: string, page: URL): Array<{url:string;name:string}> {
   const found = new Map<string,{url:string;name:string}>();
-  const normalized = html.replace(/\\\\\\//g,"/").replace(/\\\\u0026/g,"&").replace(/&amp;/g,"&");
+  const normalized = html.replace(/\\\//g,"/").replace(/\\u0026/g,"&").replace(/&amp;/g,"&");
   const consider = (raw: string | undefined, label: string, hint: string) => {
     if (!raw) return;
-    const match = /(?:https?:\\/\\/[^\\s"'<>]+|\\/[^\\s"'<>]+|\\.{1,2}\\/[^\\s"'<>]+)/i.exec(raw.trim());
+    const match = /(?:https?:\/\/[^\s"'<>]+|\/[^\s"'<>]+|\.{1,2}\/[^\s"'<>]+)/i.exec(raw.trim());
     if (!match) return;
     try {
       const target = validateUrl(new URL(match[0], page).toString());
       if (target.toString() === page.toString()) return;
       const marker = (label + " " + hint + " " + target.hostname + " " + target.pathname).toLowerCase();
-      const knownProvider = /(?:voe\\.sx|voe\\.to|voe\\.st|lulustream|lulu\\.st|mixdrop|doodstream|streamtape|streamsb|streamwish|filemoon|vidhide|uqload|dailymotion)/i.test(marker);
+      const knownProvider = /(?:voe\.sx|voe\.to|voe\.st|lulustream|lulu\.st|mixdrop|doodstream|streamtape|streamsb|streamwish|filemoon|vidhide|uqload|dailymotion)/i.test(marker);
       const serverHint = /(?:server|stream|player|embed|watch|play|video|quality|مشاهدة|شاهد|سيرفر|جودة|تشغيل|مشغل|بث)/i.test(marker);
       if (!knownProvider && !serverHint) return;
       found.set(target.toString(), {url:target.toString(), name:clean(label) || target.hostname});
     } catch {}
   };
-  for (const match of normalized.matchAll(/<a\\b[^>]*>[\\s\\S]*?<\\/a>/gi)) {
+  for (const match of normalized.matchAll(/<a\b[^>]*>[\s\S]*?<\/a>/gi)) {
     const block = match[0];
-    const opening = /<a\\b[^>]*>/i.exec(block)?.[0] || "";
+    const opening = /<a\b[^>]*>/i.exec(block)?.[0] || "";
     const a = attrs(opening);
     const label = clean(a.title || a["aria-label"] || a["data-title"] || block.replace(/<[^>]*>/g," "));
     const hint = [a.class,a.id,a.rel].filter(Boolean).join(" ");
@@ -181,7 +181,7 @@ function extractPublicServerPageLinks(html: string, page: URL): Array<{url:strin
       consider(a[key],label,hint);
     }
   }
-  for (const match of normalized.matchAll(/<(?:button|div|li|span|iframe|frame)\\b[^>]*>/gi)) {
+  for (const match of normalized.matchAll(/<(?:button|div|li|span|iframe|frame)\b[^>]*>/gi)) {
     const a = attrs(match[0]);
     const label = clean(a.title || a["aria-label"] || a["data-title"] || a.alt || "");
     const hint = [a.class,a.id,a.name].filter(Boolean).join(" ");
@@ -197,15 +197,12 @@ async function inspectSourcePage(sourceUrl: string): Promise<{ pageUrl: string; 
   const page = await fetchHtml(original.toString(), original.hostname);
   let sources = extractSources(page.html, page.url);
   const watchUrls = findPublicWatchUrls(page.html, page.url, original.hostname);
-  for (const watchUrl of watchUrls) {
+  const watchResults = await Promise.all(watchUrls.map(async watchUrl => {
     try {
       const watch = await fetchHtml(watchUrl, original.hostname);
-      sources = [...sources, ...extractSources(watch.html, watch.url)];
-
-      // Akwam watch pages commonly list several external server buttons.
-      // Inspect each public provider page, not just the first iframe found.
+      const foundOnWatch = extractSources(watch.html, watch.url);
       const providerPages = extractPublicServerPageLinks(watch.html, watch.url);
-      const inspectedProviders = await Promise.all(providerPages.slice(0, 24).map(async provider => {
+      const providerResults = await Promise.all(providerPages.slice(0,24).map(async provider => {
         try {
           const providerPage = await fetchHtml(provider.url);
           const embedded = extractSources(providerPage.html, providerPage.url);
@@ -217,11 +214,13 @@ async function inspectSourcePage(sourceUrl: string): Promise<{ pageUrl: string; 
           return [] as Source[];
         }
       }));
-      sources = [...sources, ...inspectedProviders.flat()];
+      return [...foundOnWatch, ...providerResults.flat()];
     } catch {
       // Keep other public sources; never bypass a blocked page or protection.
+      return [] as Source[];
     }
-  }
+  }));
+  sources = [...sources, ...watchResults.flat()];
   const unique = [...new Map(sources.map(source => [source.url, source])).values()].slice(0, 30);
   return { pageUrl: sourceUrl, sources: unique };
 }
@@ -334,29 +333,39 @@ Deno.serve(async (req: Request) => {
     .eq("id", contentId).maybeSingle();
   if (contentError) return json({ error: contentError.message }, 500);
   if (!content || content.is_published !== true) return json({ error: "Content not found" }, 404);
-  const sourcePageUrl = String(content.source_page_url || "").trim();
-  // On-demand refresh from the Watch button must work even when background
-  // source monitoring is disabled. A configured source page is still required.
-  // Background monitoring jobs enforce source_monitor_enabled separately.
-  if (body.mode !== "health_check" && !sourcePageUrl) {
-    return json({
-      success: false,
-      refreshed: false,
-      reason: "no_source_page",
-      error: "لم يتم تعيين صفحة مصدر لهذا المحتوى",
-      servers: [],
-      newServers: [],
-    });
-  }
+  const configuredSourcePageUrl = String(content.source_page_url || "").trim();
+  let sourcePageUrl = configuredSourcePageUrl;
 
   // Fetch and validate new public candidates without deleting existing servers.
-  // Old failed rows are removed only after the player confirms a replacement.
+  // Old failed rows are removed only after a healthy replacement is confirmed.
   if (body.mode === "refresh_candidates") {
     try {
       const { data: allContentServers, error: allServersReadError } = await db.from("playback_servers")
         .select("id,server_name,stream_url,sort_order,user_agent,referer,origin,cookie,source_page_url,drm_key,license_url,is_active")
         .eq(foreignKey, contentId);
       if (allServersReadError) throw allServersReadError;
+
+      let legacyPageUrl = "";
+      try {
+        const legacyUrl = validateUrl(String(content.stream_url || "").trim());
+        if (!isDirectMediaUrl(legacyUrl)) legacyPageUrl = legacyUrl.toString();
+      } catch {}
+      sourcePageUrl = configuredSourcePageUrl ||
+        String((allContentServers || []).find((row: any) => String(row.source_page_url || "").trim())?.source_page_url || "").trim() ||
+        legacyPageUrl;
+
+      // Use source metadata stored on either the content or its server rows.
+      // This also supports older records created before source_page_url was added to content.
+      if (!sourcePageUrl) {
+        return json({
+          success: false,
+          refreshed: false,
+          reason: "no_source_page",
+          error: "لا يوجد رابط صفحة مصدر محفوظ لهذا المحتوى",
+          servers: [],
+          newServers: [],
+        });
+      }
       const knownByUrl = new Map((allContentServers || []).map((row: any) => [String(row.stream_url || ""), row]));
       const failedServerId = String(body.failedServerId || "").trim();
       const failedRow = (allContentServers || []).find((row: any) => row.id === failedServerId);
@@ -364,26 +373,29 @@ Deno.serve(async (req: Request) => {
       const inspected = await inspectSourcePage(sourcePageUrl);
       const candidates = inspected.sources
         .filter(source => source.url !== String(failedRow?.stream_url || ""))
-        .slice(0, 30);
+        .slice(0, 12);
       let selected: Source | null = null;
       let replacementRow: any = null;
 
-      // Reuse the next healthy saved candidate when possible; otherwise save one new row.
-      // Stop at the first healthy candidate so the app never accumulates a batch of servers.
-      for (const candidate of candidates) {
-        const known = knownByUrl.get(candidate.url) as any;
-        if (known && (known.is_active === false ||
-            String(known.drm_key || "").trim() || String(known.license_url || "").trim())) {
-          continue;
-        }
-        if (await probePlaybackUrl({
-          id: known?.id || "",
-          stream_url: candidate.url,
-          referer: sourcePageUrl,
-        })) {
-          selected = candidate;
-          replacementRow = known || null;
-          break;
+      // Probe small batches in parallel instead of waiting up to 7 seconds per server.
+      for (let index = 0; index < candidates.length && !selected; index += 6) {
+        const batch = await Promise.all(candidates.slice(index, index + 6).map(async candidate => {
+          const known = knownByUrl.get(candidate.url) as any;
+          if (known && (known.is_active === false ||
+              String(known.drm_key || "").trim() || String(known.license_url || "").trim())) {
+            return { candidate, known, healthy: false };
+          }
+          const healthy = await probePlaybackUrl({
+            id: known?.id || "",
+            stream_url: candidate.url,
+            referer: sourcePageUrl,
+          });
+          return { candidate, known, healthy };
+        }));
+        const winner = batch.find(result => result.healthy);
+        if (winner) {
+          selected = winner.candidate;
+          replacementRow = winner.known || null;
         }
       }
 
