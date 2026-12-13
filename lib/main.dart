@@ -467,10 +467,10 @@ Future<void> openWatchRecord(BuildContext context, Map<String, dynamic> record) 
             failedServerId: servers.isNotEmpty ? valueOf(servers.first['id']).trim() : '',
             rotateOnly: true,
           );
-          // Wait briefly for a very fast result; slow scraping continues in the
-          // background and cannot hold the Watch button hostage.
+          // Wait for the refreshed server result so the Watch action can use it.
+          // The 22-second cap prevents an unresponsive source site from blocking playback indefinitely.
           final freshServers = await refreshFuture.timeout(
-            servers.isEmpty ? const Duration(seconds: 6) : const Duration(milliseconds: 700),
+            const Duration(seconds: 22),
             onTimeout: () => <Map<String, dynamic>>[],
           );
           if (!context.mounted) return;
@@ -4092,10 +4092,10 @@ class _DetailsPageState extends State<DetailsPage> {
           failedServerId: servers.isNotEmpty ? valueOf(servers.first['id']).trim() : '',
           rotateOnly: true,
         );
-        // A quick replacement is used immediately. Otherwise the resolver keeps
-        // running in the background and the saved server opens without waiting.
+        // Wait for the refreshed server result so the Watch action can use it.
+        // A timeout falls back to the previously saved server.
         final freshServers = await refreshFuture.timeout(
-          servers.isEmpty ? const Duration(seconds: 6) : const Duration(milliseconds: 700),
+          const Duration(seconds: 22),
           onTimeout: () => <Map<String, dynamic>>[],
         );
         if (!mounted) return;
@@ -6775,7 +6775,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
         rotateOnly: true,
       );
       final freshServers = await refreshFuture.timeout(
-        savedServers.isEmpty ? const Duration(seconds: 6) : const Duration(milliseconds: 700),
+        const Duration(seconds: 22),
         onTimeout: () => <Map<String, dynamic>>[],
       );
       if (!mounted) return;
