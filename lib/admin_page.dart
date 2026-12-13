@@ -665,6 +665,8 @@ class _AdminPageState extends State<AdminPage> {
     );
   }
 
+  static const String _appUpdateSettingKey = 'app_update_plus';
+
   Future<void> loadAppLinksAndUpdateSettings() async {
     if (!AuthService.isLoggedIn || !AuthService.isAdmin) return;
     if (mounted) setState(() => appSettingsLoading = true);
@@ -672,7 +674,7 @@ class _AdminPageState extends State<AdminPage> {
       final rows = await AuthService.client
           .from('app_settings')
           .select('setting_key,setting_value')
-          .inFilter('setting_key', ['invite_link', 'app_update', 'player_welcome']);
+          .inFilter('setting_key', ['invite_link', _appUpdateSettingKey, 'player_welcome']);
       for (final row in rows) {
         final key = row['setting_key']?.toString();
         final value = row['setting_value'];
@@ -684,7 +686,7 @@ class _AdminPageState extends State<AdminPage> {
           playerWelcomeEnabled = value['enabled'] != false;
           playerWelcomeMessageController.text =
               value['message']?.toString() ?? playerWelcomeMessageController.text;
-        } else if (key == 'app_update' && value is Map) {
+        } else if (key == _appUpdateSettingKey && value is Map) {
           updateNotesController.text = value['release_notes']?.toString() ?? '';
           forceUpdateEnabled = value['force_update'] == true;
           updatePublishedEnabled = value['published'] == true;
@@ -699,56 +701,29 @@ class _AdminPageState extends State<AdminPage> {
     await loadLatestGithubRelease();
   }
 
-  static const String _githubLatestReleaseApi =
-      'https://api.github.com/repos/islamabdulsalam/NesimTV/releases?per_page=100';
-
   Future<void> loadLatestGithubRelease() async {
     if (mounted) setState(() {
       githubReleaseLoading = true;
       githubReleaseError = null;
     });
     try {
-      final response = await http.get(
-        Uri.parse(_githubLatestReleaseApi),
-        headers: const {
-          'Accept': 'application/vnd.github+json',
-          'X-GitHub-Api-Version': '2022-11-28',
-          'User-Agent': 'ShamTV-Android-App',
-        },
+      final response = await AuthService.client.functions.invoke(
+        'github-release-proxy',
+        body: {'action': 'latest', 'app': 'plus'},
       );
-      if (response.statusCode != 200) {
-        throw Exception('GitHub أعاد الحالة ${response.statusCode}');
+      if (response.status < 200 || response.status >= 300 || response.data is! Map) {
+        final data = response.data;
+        throw Exception(data is Map
+            ? (data['error']?.toString() ?? 'تعذر جلب إصدار GitHub')
+            : 'تعذر جلب إصدار GitHub (${response.status})');
       }
-      final releases = (jsonDecode(response.body) as List)
-          .whereType<Map>()
-          .map((release) => Map<String, dynamic>.from(release))
-          .where((release) {
-            final tag = release['tag_name']?.toString() ?? '';
-            return tag.startsWith('sham-tv-plus-v') &&
-                release['draft'] != true &&
-                release['prerelease'] != true;
-          }).toList();
-      if (releases.isEmpty) {
-        throw Exception('لا يوجد إصدار SHAM TV Plus منشور على GitHub');
+      final release = Map<String, dynamic>.from(response.data as Map);
+      final apk = release['apk_asset'];
+      if (release['tag_name'] == null || apk is! Map ||
+          apk['name']?.toString().isEmpty != false ||
+          apk['browser_download_url']?.toString().isEmpty != false) {
+        throw Exception('الإصدار لا يحتوي ملف APK صالحاً لهذا التطبيق');
       }
-      releases.sort((a, b) {
-        final aDate = DateTime.tryParse(a['published_at']?.toString() ?? '') ??
-            DateTime.fromMillisecondsSinceEpoch(0);
-        final bDate = DateTime.tryParse(b['published_at']?.toString() ?? '') ??
-            DateTime.fromMillisecondsSinceEpoch(0);
-        return bDate.compareTo(aDate);
-      });
-      final release = releases.first;
-      final assets = (release['assets'] as List? ?? [])
-          .whereType<Map>()
-          .map((asset) => Map<String, dynamic>.from(asset))
-          .toList();
-      final apk = assets.firstWhere(
-        (asset) => (asset['name']?.toString().toLowerCase() ?? '') == 'sham-tv-plus.apk',
-        orElse: () => <String, dynamic>{},
-      );
-      if (apk.isEmpty) throw Exception('إصدار SHAM TV Plus لا يحتوي ملف SHAM-TV-Plus.apk');
-      release['apk_asset'] = apk;
       if (mounted) setState(() => latestGithubRelease = release);
     } catch (e) {
       if (mounted) setState(() => githubReleaseError = e.toString());
@@ -802,7 +777,7 @@ class _AdminPageState extends State<AdminPage> {
       await AuthService.client.from('app_settings').upsert([
         {'setting_key': 'invite_link', 'setting_value': inviteLink},
         {
-          'setting_key': 'app_update',
+          'setting_key': _appUpdateSettingKey,
           'setting_value': {
             'published': publishLatest ? true : updatePublishedEnabled,
             'release_tag': publishLatest ? latestTag : publishedReleaseTag,
@@ -830,7 +805,7 @@ class _AdminPageState extends State<AdminPage> {
     setState(() => appSettingsSaving = true);
     try {
       await AuthService.client.from('app_settings').upsert({
-        'setting_key': 'app_update',
+        'setting_key': _appUpdateSettingKey,
         'setting_value': {
           'published': false,
           'release_tag': publishedReleaseTag,
@@ -1518,7 +1493,7 @@ class _AdminPageState extends State<AdminPage> {
                   Builder(builder: (context) {
                     final release = latestGithubRelease!;
                     final tag = release['tag_name']?.toString() ?? '';
-                    final versionTag = tag.startsWith('v') ? tag.substring(1) : tag;
+                    final versionTag = tag.startsWith('sham-tv-plus-v') ? tag.substring('sham-tv-plus-v'.length) : tag;
                     final split = versionTag.split('+');
                     final versionName = split.isNotEmpty ? split.first : versionTag;
                     final buildNumber = split.length > 1 ? split.last : 'غير محدد';
