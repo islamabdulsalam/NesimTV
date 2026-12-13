@@ -5615,31 +5615,25 @@ class _AdminPageState extends State<AdminPage> {
       for (var offset = 0; offset < ids.length; offset += batchSize) {
         final batch = ids.skip(offset).take(batchSize).toList();
 
-        // Remove all dependent rows for this batch concurrently, then remove
-        // the movies themselves. This avoids six sequential requests per movie.
+        // Clean only the dependent tables that exist in the live schema.
         await Future.wait<dynamic>([
           AuthService.client.from('playback_servers')
               .delete().inFilter('movie_id', batch),
           AuthService.client.from('content_package_items')
               .delete().eq('content_type', 'movie').inFilter('content_id', batch),
-          AuthService.client.from('user_library')
-              .delete().eq('content_type', 'movie').inFilter('content_id', batch),
-          AuthService.client.from('user_ratings')
-              .delete().eq('content_type', 'movie').inFilter('content_id', batch),
-          AuthService.client.from('user_notifications')
-              .delete().eq('content_type', 'movie').inFilter('content_id', batch),
           AuthService.client.from('content_rating_stats')
+              .delete().eq('content_type', 'movie').inFilter('content_id', batch),
+          AuthService.client.from('blocked_content_titles')
               .delete().eq('content_type', 'movie').inFilter('content_id', batch),
         ]);
 
+        // Select returned IDs so an RLS-filtered no-op cannot be reported as success.
         final removed = await AuthService.client
             .from('movies').delete().inFilter('id', batch).select('id');
-        if (removed.length != batch.length) {
-          throw Exception('تم حذف ${removed.length} فقط من أصل ${batch.length} فيلم في هذه الدفعة؛ تحقق من صلاحيات الحذف والارتباطات.');
-        }
         deleted += removed.length;
-        if (mounted) {
-          setState(() => bulkDeleteDone = deleted);
+        if (mounted) setState(() => bulkDeleteDone = deleted);
+        if (removed.length != batch.length) {
+          throw Exception('حُذف ${removed.length} فقط من أصل ${batch.length} فيلم في هذه الدفعة؛ تحقق من صلاحيات الحذف والارتباطات.');
         }
       }
 
