@@ -1655,8 +1655,8 @@ class _HomePageState extends State<HomePage> {
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
                     RichText(text: TextSpan(children: [
-                      TextSpan(text: 'NESIM ', style: TextStyle(color: homeText, fontSize: 28, fontWeight: FontWeight.w900, letterSpacing: 1.3)),
-                      TextSpan(text: 'TV PLUS', style: TextStyle(color: const Color(0xFF27B889), fontSize: 28, fontWeight: FontWeight.w900, letterSpacing: 1.3)),
+                      TextSpan(text: 'SHAM ', style: TextStyle(color: homeText, fontSize: 28, fontWeight: FontWeight.w900, letterSpacing: 1.3)),
+                      TextSpan(text: 'PLUS', style: TextStyle(color: const Color(0xFF27B889), fontSize: 28, fontWeight: FontWeight.w900, letterSpacing: 1.3)),
                     ])),
                     Text('عالمك الترفيهي في مكان واحد', style: TextStyle(color: homeSecondaryText, fontSize: 13)),
                   ],
