@@ -2672,7 +2672,7 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
                       // EACH row. Keep exactly two rows and size each poster
                       // so that the selected number fits across the screen.
                       final rowHeight = ((constraints.maxHeight - 42) / 2).clamp(105.0, 260.0).toDouble();
-                      final posterWidth = (rowHeight * 0.70).clamp(112.0, 220.0).toDouble();
+                      final posterWidth = ((constraints.maxWidth - 34 - (gridColumns - 1) * 12) / gridColumns).clamp(76.0, 220.0).toDouble();
                       return NotificationListener<ScrollNotification>(
                         onNotification: (notification) {
                           if (notification.metrics.axis == Axis.horizontal &&
@@ -4758,7 +4758,7 @@ class _DetailsPageState extends State<DetailsPage> {
     ));
   }
 
-  Widget _seriesEpisodesSection() {
+  Widget _seriesEpisodesSection({bool independentScroll = false}) {
     final selectedSeason = seasons.isNotEmpty ? seasons[selectedSeasonIndex.clamp(0, seasons.length - 1).toInt()] : null;
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Row(children: [
@@ -4794,7 +4794,16 @@ class _DetailsPageState extends State<DetailsPage> {
           },
         )),
         const SizedBox(height: 12),
-        if (selectedSeason != null) _episodeList(selectedSeason),
+        if (selectedSeason != null)
+          independentScroll
+              ? Expanded(child: ClipRRect(
+                  borderRadius: BorderRadius.circular(10),
+                  child: SingleChildScrollView(
+                    physics: const AlwaysScrollableScrollPhysics(),
+                    child: _episodeList(selectedSeason),
+                  ),
+                ))
+              : _episodeList(selectedSeason),
       ],
     ]);
   }
@@ -4827,25 +4836,72 @@ class _DetailsPageState extends State<DetailsPage> {
             onPressed: _toggleFavorite,
             icon: Icon(isFavorite ? Icons.favorite : Icons.favorite_border, color: isFavorite ? gold : Colors.white)),
         ]),
-        body: SingleChildScrollView(
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            _detailsHero(title, poster, backdrop, isChannel: isChannel),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(12, 10, 12, 18),
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                if (!isSeries) ...[
-                  _moviePlaySection(item, title, isChannel: isChannel),
-                  const SizedBox(height: 20),
-                ],
-                information,
-                if (isSeries) ...[
-                  const SizedBox(height: 24),
-                  _seriesEpisodesSection(),
-                ],
-              ]),
-            ),
-          ]),
-        ),
+        body: MediaQuery.of(context).orientation == Orientation.landscape && !isChannel
+            ? Padding(
+                padding: const EdgeInsets.fromLTRB(14, 10, 14, 14),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Expanded(
+                      flex: isSeries ? 5 : 4,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          _detailsHero(title, poster, backdrop, isChannel: false),
+                          const SizedBox(height: 10),
+                          Expanded(
+                            child: SingleChildScrollView(
+                              physics: const BouncingScrollPhysics(),
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                                child: information,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 16),
+                    Expanded(
+                      flex: isSeries ? 6 : 5,
+                      child: isSeries
+                          ? _seriesEpisodesSection(independentScroll: true)
+                          : Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                _moviePlaySection(item, title, isChannel: false),
+                                const SizedBox(height: 18),
+                                Expanded(
+                                  child: SingleChildScrollView(
+                                    physics: const BouncingScrollPhysics(),
+                                    child: information,
+                                  ),
+                                ),
+                              ],
+                            ),
+                    ),
+                  ],
+                ),
+              )
+            : SingleChildScrollView(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  _detailsHero(title, poster, backdrop, isChannel: isChannel),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 10, 12, 18),
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      if (!isSeries) ...[
+                        _moviePlaySection(item, title, isChannel: isChannel),
+                        const SizedBox(height: 20),
+                      ],
+                      information,
+                      if (isSeries) ...[
+                        const SizedBox(height: 24),
+                        _seriesEpisodesSection(),
+                      ],
+                    ]),
+                  ),
+                ]),
+              ),
       ),
     );
   }
