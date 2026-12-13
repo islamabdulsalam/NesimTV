@@ -8781,7 +8781,7 @@ void _toggleControlsLock() {
                                       prefixIcon: Icon(Icons.search_rounded, color: gold, size: 20),
                                       isDense: true,
                                       filled: true,
-                                      fillColor: Colors.white.withOpacity(0.07),
+                                      fillColor: Colors.white.withOpacity(0.07 * _channelListOpacity),
                                       contentPadding: const EdgeInsets.symmetric(vertical: 9, horizontal: 10),
                                       border: OutlineInputBorder(borderRadius: BorderRadius.circular(9), borderSide: BorderSide.none),
                                     ),
@@ -8802,7 +8802,7 @@ void _toggleControlsLock() {
                                               return Padding(
                                                 padding: const EdgeInsets.only(bottom: 6),
                                                 child: Material(
-                                                  color: activePackage ? gold.withOpacity(0.22) : Colors.white.withOpacity(0.04),
+                                                  color: activePackage ? gold.withOpacity(0.22 * _channelListOpacity) : Colors.white.withOpacity(0.04 * _channelListOpacity),
                                                   borderRadius: BorderRadius.circular(7),
                                                   child: InkWell(
                                                     onTap: () => _selectLivePackageInPlayer(packageId),
@@ -8839,7 +8839,7 @@ void _toggleControlsLock() {
                                         appText('قناة ${index + 1}', 'Channel ${index + 1}', 'Kanal ${index + 1}'),
                                       );
                                       return Material(
-                                        color: active ? gold.withOpacity(0.16) : Colors.transparent,
+                                        color: active ? gold.withOpacity(0.16 * _channelListOpacity) : Colors.transparent,
                                         child: InkWell(
                                           onTap: () => _selectLiveChannelFromList(channel),
                                           onLongPress: AuthService.isAdmin ? () => _showLiveChannelActionsFromList(channel) : null,
