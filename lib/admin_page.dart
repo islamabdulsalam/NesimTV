@@ -1885,9 +1885,8 @@ class _AdminPageState extends State<AdminPage> {
   }
 
   Future<void> _deleteMovieRecord(String id) async {
-    // These are the only dependent movie tables in the live SHAM TV schema.
-    // playback_servers also has ON DELETE CASCADE, and package items have a
-    // cleanup trigger; remove them explicitly so cleanup is deterministic.
+    // Remove dependent rows explicitly before deleting the movie. The live
+    // schema does not provide a cascade for these content references.
     await AuthService.client.from('playback_servers')
         .delete().eq('movie_id', id);
     await AuthService.client.from('content_package_items')
