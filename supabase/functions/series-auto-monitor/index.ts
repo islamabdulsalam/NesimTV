@@ -8,6 +8,11 @@ const corsHeaders = {
   "Access-Control-Allow-Headers": "content-type, x-shamflix-monitor-secret",
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
+function chunks<T>(items: T[], size: number): T[][] {
+  const result: T[][] = [];
+  for (let i = 0; i < items.length; i += size) result.push(items.slice(i, i + size));
+  return result;
+}
 function json(data: unknown, status = 200) {
   return new Response(JSON.stringify(data), { status, headers: { ...corsHeaders, "Content-Type": "application/json" } });
 }
@@ -326,15 +331,20 @@ Deno.serve(async (req: Request) => {
     .select("id").eq("source_monitor_enabled",true);
   if (enabledSeriesError) return json({error:enabledSeriesError.message,stage:"enabled_series"},500);
   const enabledSeriesIds = (enabledSeries || []).map((row:any)=>row.id);
-  let monitorQuery = db.from("series_source_monitors")
-    .select("id,series_id,source_url,season_number,check_interval_minutes,last_checked_at,last_run_id")
-    .eq("is_active",true).in("series_id",enabledSeriesIds)
-    .order("last_checked_at",{ascending:true,nullsFirst:true}).limit(2);
-  if (runId) monitorQuery = monitorQuery.neq("last_run_id",runId);
-  const {data:monitors,error:listError} = enabledSeriesIds.length
-    ? await monitorQuery
-    : {data:[],error:null};
-  if (listError) return json({error:listError.message,stage:"series_monitors"},500);
+  const monitors: any[] = [];
+  for (const ids of chunks(enabledSeriesIds, 100)) {
+    let query = db.from("series_source_monitors")
+      .select("id,series_id,source_url,season_number,check_interval_minutes,last_checked_at,last_run_id")
+      .eq("is_active",true).in("series_id",ids)
+      .order("last_checked_at",{ascending:true,nullsFirst:true}).limit(2);
+    if (runId) query = query.neq("last_run_id",runId);
+    const {data,error} = await query;
+    if (error) return json({error:error.message,stage:"series_monitors"},500);
+    monitors.push(...(data || []));
+  }
+  monitors.sort((a,b) => (a.last_checked_at ? Date.parse(a.last_checked_at) : 0) -
+    (b.last_checked_at ? Date.parse(b.last_checked_at) : 0));
+  monitors.splice(2);
   const now = Date.now();
   const summary = {checked:0,added:0,skipped:0,failed:0,results:[] as unknown[]};
   let processedSeriesMonitors = 0;
@@ -585,19 +595,25 @@ Deno.serve(async (req: Request) => {
   // Each episode follows the interval inherited from its configured series section.
   // Independently recheck saved episode pages, even if a provider removes
   // an episode from the current series listing.
-  const {data:enabledSeasons,error:enabledSeasonsError}=enabledSeriesIds.length
-    ? await db.from("seasons").select("id,series_id,season_number").in("series_id",enabledSeriesIds)
-    : {data:[],error:null};
-  if(enabledSeasonsError)return json({error:enabledSeasonsError.message,stage:"enabled_seasons"},500);
-  const enabledSeasonIds=(enabledSeasons||[]).map((row:any)=>row.id);
-  const {data:episodePages,error:episodePagesError}=enabledSeasonIds.length
-    ? await db.from("episodes")
-        .select("id,episode_number,title,source_page_url,source_page_checked_at,source_monitor_interval_minutes,season_id")
-        .eq("source_monitor_enabled",true).in("season_id",enabledSeasonIds)
-        .not("source_page_url","is",null)
-        .order("source_page_checked_at",{ascending:true,nullsFirst:true}).limit(200)
-    : {data:[],error:null};
-  if(episodePagesError)return json({error:episodePagesError.message,stage:"episode_pages"},500);
+  const enabledSeasons: any[] = [];
+  for (const ids of chunks(enabledSeriesIds, 100)) {
+    const {data,error} = await db.from("seasons").select("id,series_id,season_number").in("series_id",ids);
+    if (error) return json({error:error.message,stage:"enabled_seasons"},500);
+    enabledSeasons.push(...(data || []));
+  }
+  const enabledSeasonIds=enabledSeasons.map((row:any)=>row.id);
+  const episodePages: any[] = [];
+  for (const ids of chunks(enabledSeasonIds, 100)) {
+    const {data,error} = await db.from("episodes")
+      .select("id,episode_number,title,source_page_url,source_page_checked_at,source_monitor_interval_minutes,season_id")
+      .eq("source_monitor_enabled",true).in("season_id",ids)
+      .not("source_page_url","is",null)
+      .order("source_page_checked_at",{ascending:true,nullsFirst:true}).limit(200);
+    if (error) return json({error:error.message,stage:"episode_pages"},500);
+    episodePages.push(...(data || []));
+  }
+  episodePages.sort((a,b) => (a.source_page_checked_at ? Date.parse(a.source_page_checked_at) : 0) -
+    (b.source_page_checked_at ? Date.parse(b.source_page_checked_at) : 0));
   const dueEpisodes=(episodePages||[]).filter((row:any)=>{
     const last=row.source_page_checked_at?new Date(row.source_page_checked_at).getTime():0;
     const interval=Math.max(15,Number(row.source_monitor_interval_minutes)||60)*60000;
@@ -633,29 +649,33 @@ Deno.serve(async (req: Request) => {
 
   let hasMore = false;
   if (runId) {
-    const [remainingSeries,remainingSections] = await Promise.all([
-      db.from("series_source_monitors").select("id").eq("is_active",true)
-        .in("series_id",enabledSeriesIds).neq("last_run_id",runId).limit(1),
-      db.from("series_section_monitors").select("id").eq("is_active",true)
-        .neq("last_run_id",runId).limit(1),
-    ]);
-    if (remainingSeries.error) return json({error:remainingSeries.error.message},500);
-    if (remainingSections.error) return json({error:remainingSections.error.message},500);
-    const {data:remainingEpisodePages,error:remainingEpisodePagesError}=enabledSeasonIds.length
-      ? await db.from("episodes")
-          .select("id,source_page_checked_at,source_monitor_interval_minutes")
-          .eq("source_monitor_enabled",true).in("season_id",enabledSeasonIds)
-          .not("source_page_url","is",null)
-          .order("source_page_checked_at",{ascending:true,nullsFirst:true}).limit(200)
-      : {data:[],error:null};
-    if (remainingEpisodePagesError) return json({error:remainingEpisodePagesError.message},500);
-    const hasDueEpisodes=(remainingEpisodePages||[]).some((row:any)=>{
+    let remainingSeriesExists = false;
+    for (const ids of chunks(enabledSeriesIds, 100)) {
+      const {data,error} = await db.from("series_source_monitors").select("id").eq("is_active",true)
+        .in("series_id",ids).neq("last_run_id",runId).limit(1);
+      if (error) return json({error:error.message},500);
+      if ((data || []).length) { remainingSeriesExists = true; break; }
+    }
+    const {data:remainingSections,error:remainingSectionsError} = await db.from("series_section_monitors")
+      .select("id").eq("is_active",true).neq("last_run_id",runId).limit(1);
+    if (remainingSectionsError) return json({error:remainingSectionsError.message},500);
+    const remainingEpisodePages: any[] = [];
+    for (const ids of chunks(enabledSeasonIds, 100)) {
+      const {data,error} = await db.from("episodes")
+        .select("id,source_page_checked_at,source_monitor_interval_minutes")
+        .eq("source_monitor_enabled",true).in("season_id",ids)
+        .not("source_page_url","is",null)
+        .order("source_page_checked_at",{ascending:true,nullsFirst:true}).limit(200);
+      if (error) return json({error:error.message},500);
+      remainingEpisodePages.push(...(data || []));
+    }
+    const hasDueEpisodes=remainingEpisodePages.some((row:any)=>{
       const last=row.source_page_checked_at?new Date(row.source_page_checked_at).getTime():0;
       const interval=Math.max(15,Number(row.source_monitor_interval_minutes)||60)*60000;
       return !last||now-last>=interval;
     });
-    hasMore = (remainingSeries.data || []).length > 0 ||
-      (remainingSections.data || []).length > 0 || hasDueEpisodes;
+    hasMore = remainingSeriesExists ||
+      (remainingSections || []).length > 0 || hasDueEpisodes;
     if (hasMore) {
       const headers = new Headers({"Content-Type":"application/json"});
       const authorization = req.headers.get("authorization");
