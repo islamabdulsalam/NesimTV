@@ -607,9 +607,37 @@ class ShamTVBackgroundImportService {
       else { final sources = (item['stream_sources'] as List? ?? []).whereType<Map>().map((v) => Map<String, dynamic>.from(v)).where((v) => (v['url']?.toString() ?? '').trim().isNotEmpty).toList(); if (sources.isNotEmpty) await AuthService.client.from('playback_servers').insert([for (var i = 0; i < sources.length; i++) {'movie_id': newId, 'server_name': _nullIfEmpty(sources[i]['name']) ?? ('السيرفر ' + (i + 1).toString()), 'stream_url': sources[i]['url'].toString(), 'sort_order': i, 'is_active': true}]); }
       job['imported'] = ((job['imported'] as num?)?.toInt() ?? 0) + 1;
     } else if (action == 'merge') {
-      if (type != 'series' || existingSeriesId == null || existingSeriesId.isEmpty || seasonNumber < 1 || seasonNumber > 100) throw Exception('بيانات دمج الموسم غير صحيحة');
-      await _saveAkwamEpisodes(existingSeriesId, item['page_url']?.toString() ?? '', job['publish'] == true, seasonNumber: seasonNumber);
-      for (final packageId in packages) { final found = await AuthService.client.from('content_package_items').select('id').eq('package_id', packageId).eq('content_type', 'series').eq('content_id', existingSeriesId).limit(1); if (found.isEmpty) await AuthService.client.from('content_package_items').insert({'package_id': packageId, 'content_type': 'series', 'content_id': existingSeriesId}); }
+      if (existingSeriesId == null || existingSeriesId.isEmpty) throw Exception('لم يتم تحديد المحتوى الموجود للدمج معه');
+      if (type == 'series') {
+        if (seasonNumber < 1 || seasonNumber > 100) throw Exception('رقم الموسم غير صحيح');
+        await _saveAkwamEpisodes(existingSeriesId, item['page_url']?.toString() ?? '', job['publish'] == true, seasonNumber: seasonNumber);
+      } else {
+        final sources = (item['stream_sources'] as List? ?? []).whereType<Map>()
+            .map((v) => Map<String, dynamic>.from(v))
+            .where((v) => (v['url']?.toString() ?? '').trim().isNotEmpty).toList();
+        final oldRows = await AuthService.client.from('playback_servers')
+            .select('stream_url').eq('movie_id', existingSeriesId);
+        final knownUrls = oldRows.map((v) => v['stream_url']?.toString() ?? '').toSet();
+        var nextOrder = oldRows.length;
+        for (var i = 0; i < sources.length; i++) {
+          final streamUrl = sources[i]['url'].toString().trim();
+          if (!knownUrls.add(streamUrl)) continue;
+          await AuthService.client.from('playback_servers').insert({
+            'movie_id': existingSeriesId,
+            'source_page_url': _nullIfEmpty(item['page_url']),
+            'server_name': _nullIfEmpty(sources[i]['name']) ?? ('سيرفر ' + (nextOrder + 1).toString()),
+            'stream_url': streamUrl, 'sort_order': nextOrder++, 'is_active': true,
+          });
+        }
+      }
+      for (final packageId in packages) {
+        final found = await AuthService.client.from('content_package_items').select('id')
+            .eq('package_id', packageId).eq('content_type', type)
+            .eq('content_id', existingSeriesId).limit(1);
+        if (found.isEmpty) await AuthService.client.from('content_package_items').insert({
+          'package_id': packageId, 'content_type': type, 'content_id': existingSeriesId,
+        });
+      }
     }
     duplicate['resolved'] = true; duplicate['resolution'] = action; duplicate['resolved_at'] = DateTime.now().toIso8601String();
     job['pending_duplicates'] = pending; job['updated_at'] = DateTime.now().toIso8601String(); job['message'] = 'تم تحديث قرارات العناصر المكررة'; await _save(job);
