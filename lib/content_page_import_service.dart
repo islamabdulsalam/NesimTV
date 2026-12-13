@@ -483,16 +483,16 @@ class ContentPageImportService {
 
   static List<Map<String, dynamic>> _extractPublicServerPageLinks(String html, Uri pageUri) {
     final found = <String, Map<String, dynamic>>{};
-    final normalized = html.replaceAll(r'\\/', '/').replaceAll('&amp;', '&');
-    final anchorPattern = RegExp(r'<a\\b[^>]*>[\\s\\S]*?</a>', caseSensitive: false);
-    final buttonPattern = RegExp(r'<(?:button|div|li|span)\\b[^>]*>', caseSensitive: false);
+    final normalized = html.replaceAll(r'\/', '/').replaceAll('&amp;', '&');
+    final anchorPattern = RegExp(r'<a\b[^>]*>[\s\S]*?</a>', caseSensitive: false);
+    final buttonPattern = RegExp(r'<(?:button|div|li|span)\b[^>]*>', caseSensitive: false);
     const attributes = ['href', 'data-href', 'data-url', 'data-src', 'data-embed',
       'data-video', 'data-link', 'onclick'];
     void consider(String? raw, String label, String hint) {
       if (raw == null || raw.trim().isEmpty) return;
-      final cleaned = raw.trim().replaceAll(r'\\/', '/')
-          .replaceAll('&amp;', '&').replaceAll(r'\\u0026', '&');
-      final match = RegExp(r'''(?:https?://[^\\s"'<>]+|/[^\\s"'<>]+)''')
+      final cleaned = raw.trim().replaceAll(r'\/', '/')
+          .replaceAll('&amp;', '&').replaceAll(r'\u0026', '&');
+      final match = RegExp(r'''(?:https?://[^\s"'<>]+|/[^\s"'<>]+)''')
           .firstMatch(cleaned);
       if (match == null) return;
       final parsed = Uri.tryParse(match.group(0)!);
@@ -511,7 +511,7 @@ class ContentPageImportService {
     }
     for (final match in anchorPattern.allMatches(normalized)) {
       final block = match.group(0)!;
-      final opening = RegExp(r'<a\\b[^>]*>', caseSensitive: false).firstMatch(block)?.group(0);
+      final opening = RegExp(r'<a\b[^>]*>', caseSensitive: false).firstMatch(block)?.group(0);
       if (opening == null) continue;
       final attrs = _attributes(opening);
       final label = _clean(attrs['title'] ?? attrs['aria-label'] ??
