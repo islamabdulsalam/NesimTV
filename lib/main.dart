@@ -2058,6 +2058,8 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
   int gridColumns = 5;
   int _packagePageIndex = 0;
   double titleFontSize = 12;
+  double sidebarWidth = 110;
+  double sidebarButtonSize = 42;
   double sidebarButtonX = 2;
   double sidebarButtonY = 2;
   List<Map<String, dynamic>> packages = [];
@@ -2133,8 +2135,14 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
     final prefs = await SharedPreferences.getInstance();
     if (!mounted) return;
     setState(() {
+      sidebarWidth = (prefs.getDouble('shamtv_catalog_sidebar_width') ?? 110).clamp(90, 160).toDouble();
+      sidebarButtonSize = (prefs.getDouble('shamtv_catalog_sidebar_button') ?? 42).clamp(34, 56).toDouble();
       sidebarButtonX = (prefs.getDouble('shamtv_catalog_button_x') ?? 2).clamp(0, 100).toDouble();
       sidebarButtonY = (prefs.getDouble('shamtv_catalog_button_y') ?? 2).clamp(0, 100).toDouble();
+      packageFontSize = (prefs.getDouble('shamtv_catalog_package_font') ?? 11).clamp(9, 15).toDouble();
+      sectionFontSize = (prefs.getDouble('shamtv_catalog_section_font') ?? 12).clamp(10, 16).toDouble();
+      packageIconSize = (prefs.getDouble('shamtv_catalog_package_icon') ?? 15).clamp(12, 22).toDouble();
+      packageItemHeight = (prefs.getDouble('shamtv_catalog_package_height') ?? 38).clamp(30, 60).toDouble();
       swipeSidebarEnabled = prefs.getBool('shamtv_swipe_packages_sidebar') ?? true;
     });
   }
