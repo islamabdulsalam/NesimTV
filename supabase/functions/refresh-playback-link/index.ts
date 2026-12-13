@@ -374,11 +374,11 @@ Deno.serve(async (req: Request) => {
       const candidates = inspected.sources
         .filter(source => source.url !== String(failedRow?.stream_url || ""))
         .slice(0, 12);
-      let selected: Source | null = null;
-      let replacementRow: any = null;
-
-      // Probe small batches in parallel instead of waiting up to 7 seconds per server.
-      for (let index = 0; index < candidates.length && !selected; index += 6) {
+      // Probe every discovered candidate, not just the first healthy one.
+      // Akwam pages commonly expose several external player buttons; returning
+      // the complete healthy set lets the app try another provider if one fails.
+      const healthyCandidates: Array<{ candidate: Source; known: any }> = [];
+      for (let index = 0; index < candidates.length; index += 6) {
         const batch = await Promise.all(candidates.slice(index, index + 6).map(async candidate => {
           const known = knownByUrl.get(candidate.url) as any;
           if (known && (known.is_active === false ||
@@ -392,14 +392,12 @@ Deno.serve(async (req: Request) => {
           });
           return { candidate, known, healthy };
         }));
-        const winner = batch.find(result => result.healthy);
-        if (winner) {
-          selected = winner.candidate;
-          replacementRow = winner.known || null;
-        }
+        healthyCandidates.push(...batch
+          .filter(result => result.healthy)
+          .map(result => ({ candidate: result.candidate, known: result.known || null })));
       }
 
-      if (!selected) {
+      if (!healthyCandidates.length) {
         await db.from(table).update({
           source_page_last_error: "لم يتم العثور على سيرفر بديل يمكن الوصول إليه",
         }).eq("id", contentId);
@@ -407,41 +405,49 @@ Deno.serve(async (req: Request) => {
       }
 
       const rotateOnly = body.rotateOnly === true;
-      let saved: any = replacementRow;
+      const savedRows: any[] = [];
       let addedServers = 0;
-      if (!saved) {
-        const { data: inserted, error: insertError } = await db.from("playback_servers")
-          .insert({
-            [foreignKey]: contentId,
-            source_page_url: sourcePageUrl,
-            server_name: selected.name || "السيرفر الجديد",
-            stream_url: selected.url,
-            user_agent: "Mozilla/5.0 (Linux; Android 10) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36",
-            referer: selected.referer || sourcePageUrl,
-            sort_order: -Date.now(),
+      for (let index = 0; index < healthyCandidates.length; index++) {
+        const { candidate, known } = healthyCandidates[index];
+        let saved: any = known;
+        if (!saved) {
+          const { data: inserted, error: insertError } = await db.from("playback_servers")
+            .insert({
+              [foreignKey]: contentId,
+              source_page_url: sourcePageUrl,
+              server_name: candidate.name || "السيرفر الجديد",
+              stream_url: candidate.url,
+              user_agent: "Mozilla/5.0 (Linux; Android 10) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36",
+              referer: candidate.referer || sourcePageUrl,
+              sort_order: -Date.now() + index,
+              is_active: true,
+            })
+            .select("id,server_name,stream_url,sort_order,user_agent,referer,origin,cookie,source_page_url")
+            .single();
+          if (insertError) throw insertError;
+          if (!inserted?.id) throw new Error("لم يتم التحقق من حفظ السيرفر البديل");
+          saved = inserted;
+          addedServers++;
+        } else if (rotateOnly) {
+          const nextSortOrder = -Date.now() + index;
+          const { error: rotateError } = await db.from("playback_servers").update({
             is_active: true,
-          })
-          .select("id,server_name,stream_url,sort_order,user_agent,referer,origin,cookie,source_page_url")
-          .single();
-        if (insertError) throw insertError;
-        if (!inserted?.id) throw new Error("لم يتم التحقق من حفظ السيرفر البديل");
-        saved = inserted;
-        addedServers = 1;
+            source_page_url: sourcePageUrl,
+            referer: candidate.referer || sourcePageUrl,
+            sort_order: nextSortOrder,
+          }).eq("id", known.id).eq(foreignKey, contentId);
+          if (rotateError) throw rotateError;
+          saved = {
+            ...known,
+            is_active: true,
+            source_page_url: sourcePageUrl,
+            referer: candidate.referer || sourcePageUrl,
+            sort_order: nextSortOrder,
+          };
+        }
+        savedRows.push(saved);
       }
-
-      // During a normal Watch tap, rotate to a verified healthy alternative
-      // but preserve the previous row. Delete is reserved for an actual playback failure.
-      if (rotateOnly && replacementRow) {
-        const nextSortOrder = -Date.now();
-        const { error: rotateError } = await db.from("playback_servers").update({
-          is_active: true,
-          source_page_url: sourcePageUrl,
-          referer: selected.referer || sourcePageUrl,
-          sort_order: nextSortOrder,
-        }).eq("id", replacementRow.id).eq(foreignKey, contentId);
-        if (rotateError) throw rotateError;
-        saved = { ...replacementRow, is_active: true, source_page_url: sourcePageUrl, referer: selected.referer || sourcePageUrl, sort_order: nextSortOrder };
-      }
+      if (!savedRows.length) throw new Error("لم يتم حفظ أي سيرفر بديل صالح");
 
       let removedOldServers = 0;
       if (!rotateOnly && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(failedServerId)) {
@@ -466,22 +472,24 @@ Deno.serve(async (req: Request) => {
         }
       }
 
+      const savedIds = savedRows.map(row => row.id).filter(Boolean);
       const { data: verified, error: verifyError } = await db.from("playback_servers")
-        .select("id")
-        .eq("id", saved.id)
+        .select("id,server_name,stream_url,sort_order,user_agent,referer,origin,cookie,source_page_url")
+        .in("id", savedIds)
         .eq(foreignKey, contentId)
-        .eq("is_active", true)
-        .maybeSingle();
+        .eq("is_active", true);
       if (verifyError) throw verifyError;
-      if (!verified) throw new Error("لم يتم التحقق من بقاء السيرفر البديل");
+      const verifiedIds = new Set((verified || []).map((row: any) => row.id));
+      const finalRows = savedRows.filter(row => verifiedIds.has(row.id));
+      if (!finalRows.length) throw new Error("لم يتم التحقق من بقاء أي سيرفر بديل");
 
       return json({
         success: true,
         refreshed: true,
         addedServers,
         removedOldServers,
-        newServers: [saved],
-        servers: [saved],
+        newServers: finalRows,
+        servers: finalRows,
       });
     } catch (error) {
       const message = error instanceof Error ? error.message : "تعذر جلب سيرفر بديل";
