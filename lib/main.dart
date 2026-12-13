@@ -1827,23 +1827,7 @@ class _HomePageState extends State<HomePage> {
                 ],
               ),
             ),
-            const SizedBox(height: 7),
-            homePosterStrip('أحدث الأفلام', movies, isSeries: false, visibleCount: homeMoviesStripCount),
-            const SizedBox(height: 5),
-            homePosterStrip('أحدث المسلسلات', series, isSeries: true, visibleCount: homeSeriesStripCount),
-            const SizedBox(height: 5),
-            SizedBox(
-              height: 40,
-              child: Row(
-                children: [
-                  actionButton(Icons.workspace_premium_rounded, 'VIP', () => Navigator.push(context, MaterialPageRoute(builder: (_) => const AppSettingsPage())), accent: const Color(0xFFFFC64D)),
-                  actionButton(Icons.refresh_rounded, 'تحديث الباقات', refreshData),
-                  actionButton(Icons.send_rounded, 'قناتنا على التلغرام', () {
-                    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('رابط قناة التلغرام غير مضبوط حالياً')));
-                  }),
-                ],
-              ),
-            ),
+            const SizedBox(height: 10),
           ],
         ),
       ),
@@ -2597,9 +2581,8 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
     final contents = selectedItems;
     final screenSize = MediaQuery.sizeOf(context);
     final isWideLayout = screenSize.width > screenSize.height;
-    final effectiveGridColumns = isWideLayout
-        ? ((screenSize.width - 220) / 245).floor().clamp(4, 7).toInt()
-        : gridColumns;
+    // Two poster rows, scrolling horizontally across the landscape screen.
+    const effectiveGridColumns = 2;
     return Column(
       children: [
         Padding(
@@ -2662,15 +2645,16 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
                   backgroundColor: sectionPanel,
                   onRefresh: _loadPackages,
                   child: GridView.builder(
+                    scrollDirection: Axis.horizontal,
                     physics: const AlwaysScrollableScrollPhysics(),
                     padding: const EdgeInsets.fromLTRB(10, 8, 10, 20),
-                  gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                    // لكل قسم عدد أعمدة مستقل محفوظ في إعداداته.
-                    crossAxisCount: effectiveGridColumns,
-                    childAspectRatio: isWideLayout ? 0.68 : 0.58,
-                    crossAxisSpacing: 7,
-                    mainAxisSpacing: 12,
-                  ),
+                    gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                      crossAxisCount: effectiveGridColumns,
+                      // Portrait posters arranged in two rows across landscape.
+                      childAspectRatio: 1.42,
+                      crossAxisSpacing: 7,
+                      mainAxisSpacing: 12,
+                    ),
                   itemCount: contents.length,
                   itemBuilder: (context, index) {
                     final item = contents[index];
