@@ -2034,6 +2034,7 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
   bool _searchFocused = false;
   String? selectedPackageId;
   int gridColumns = 5;
+  int _packagePageIndex = 0;
   double titleFontSize = 12;
   double sidebarWidth = 110;
   double sidebarButtonSize = 42;
@@ -2359,6 +2360,7 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
   void _openPackage(String id) {
     setState(() {
       selectedPackageId = id;
+      _packagePageIndex = 0;
       sidebarOpen = false;
     });
   }
@@ -2579,9 +2581,16 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
       orElse: () => <String, dynamic>{},
     );
     final contents = selectedItems;
-    final screenSize = MediaQuery.sizeOf(context);
-    final isWideLayout = screenSize.width > screenSize.height;
-    // Two poster rows, scrolling horizontally across the landscape screen.
+    // The admin value is posters per row; the layout always has two rows.
+    final pageSize = gridColumns * 2;
+    final totalPages = (contents.length / pageSize).ceil();
+    final currentPage = totalPages == 0
+        ? 0
+        : _packagePageIndex.clamp(0, totalPages - 1).toInt();
+    final visibleContents = contents
+        .skip(currentPage * pageSize)
+        .take(pageSize)
+        .toList(growable: false);
     const effectiveGridColumns = 2;
     return Column(
       children: [
@@ -2664,9 +2673,9 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
                           crossAxisSpacing: 7,
                           mainAxisSpacing: 12,
                         ),
-                        itemCount: contents.length,
+                        itemCount: visibleContents.length,
                         itemBuilder: (context, index) {
-                          final item = contents[index];
+                          final item = visibleContents[index];
                           return GestureDetector(
                             onTap: () => widget.onSelect(item),
                             child: Column(
@@ -2706,6 +2715,35 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
                   ),
                 ),
         ),
+        if (totalPages > 1)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(8, 3, 8, 7),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                IconButton(
+                  tooltip: appText('الصفحة السابقة', 'Previous page', 'Önceki sayfa'),
+                  onPressed: currentPage > 0
+                      ? () => setState(() => _packagePageIndex = currentPage - 1)
+                      : null,
+                  icon: Icon(Icons.chevron_left_rounded, color: currentPage > 0 ? sectionPrimary : sectionSecondaryText),
+                ),
+                Text(
+                  appText('صفحة ${currentPage + 1} من $totalPages',
+                      'Page ${currentPage + 1} of $totalPages',
+                      'Sayfa ${currentPage + 1} / $totalPages'),
+                  style: TextStyle(color: sectionSecondaryText, fontSize: 11),
+                ),
+                IconButton(
+                  tooltip: appText('الصفحة التالية', 'Next page', 'Sonraki sayfa'),
+                  onPressed: currentPage < totalPages - 1
+                      ? () => setState(() => _packagePageIndex = currentPage + 1)
+                      : null,
+                  icon: Icon(Icons.chevron_right_rounded, color: currentPage < totalPages - 1 ? sectionPrimary : sectionSecondaryText),
+                ),
+              ],
+            ),
+          ),
         if (_searchQuery.trim().isEmpty && _selectedSearchCategory == null &&
             selectedPackageId != null)
           _loadMorePackageButton(selectedPackageId!),
