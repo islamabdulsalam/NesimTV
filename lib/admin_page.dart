@@ -2852,7 +2852,7 @@ class _AdminPageState extends State<AdminPage> {
           playerChannelListWidth = (double.tryParse(value['width']?.toString() ?? '') ?? 300).clamp(220, 420).toDouble();
           playerChannelListHeight = (double.tryParse(value['height_factor']?.toString() ?? '') ?? 0.88).clamp(0.55, 0.95).toDouble();
           playerChannelFontSize = (double.tryParse(value['font_size']?.toString() ?? '') ?? 14).clamp(11, 22).toDouble();
-          playerChannelOpacity = (double.tryParse(value['opacity']?.toString() ?? '') ?? 0.95).clamp(0.35, 1).toDouble();
+          playerChannelOpacity = (double.tryParse(value['opacity']?.toString() ?? '') ?? 0.95).clamp(0.20, 1).toDouble();
         });
       }
     } catch (e) {
