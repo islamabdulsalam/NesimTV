@@ -701,7 +701,20 @@ class ShamTVBackgroundImportService {
       if (number == null || number < 1) continue;
       final servers = (episode['servers'] as List? ?? []).whereType<Map>()
           .map((v) => Map<String, dynamic>.from(v))
-          .where((v) => StreamSourceDetector.isDirectMediaUrl(v['url']?.toString() ?? '')).toList();
+          .where((v) {
+            final rawUrl = v['url']?.toString().trim() ?? '';
+            final uri = Uri.tryParse(rawUrl);
+            if (uri == null ||
+                (uri.scheme != 'http' && uri.scheme != 'https') ||
+                uri.host.isEmpty) return false;
+            // Akwam often links to an external player page (Voe, MixDrop,
+            // StreamTape, etc.) rather than exposing a direct media URL.
+            // Keep those provider pages for the in-app player resolver, but
+            // never save Akwam's own /watch or /episode page as a server.
+            final host = uri.host.toLowerCase();
+            final isAkwamHost = host == 'akwam.ss' || host.endsWith('.akwam.ss');
+            return !isAkwamHost || StreamSourceDetector.isDirectMediaUrl(rawUrl);
+          }).toList();
       final firstUrl = servers.isEmpty ? '' : servers.first['url'].toString();
       final oldEpisode = await AuthService.client.from('episodes')
           .select('id').eq('season_id', seasonId)
