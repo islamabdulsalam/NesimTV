@@ -1535,47 +1535,76 @@ class _HomePageState extends State<HomePage> {
   }
 
   Widget homeContent() {
-    Widget navItem({
+    Widget mainCard({
       required IconData icon,
-      required String label,
-      required int index,
-      VoidCallback? onTap,
+      required String title,
+      required String subtitle,
+      required Color accent,
+      required VoidCallback onTap,
+      bool live = false,
     }) {
-      final selected = index == selectedTab;
-      return Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
-        child: Material(
-          color: Colors.transparent,
-          child: InkWell(
-            borderRadius: BorderRadius.circular(13),
-            onTap: onTap ?? () => setState(() => selectedTab = index),
-            child: AnimatedContainer(
-              duration: const Duration(milliseconds: 180),
-              width: 88,
-              padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 4),
-              decoration: BoxDecoration(
-                color: selected ? gold.withOpacity(0.16) : Colors.transparent,
-                borderRadius: BorderRadius.circular(13),
-                border: Border.all(
-                  color: selected ? gold.withOpacity(0.65) : Colors.transparent,
-                ),
-              ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(icon, color: selected ? gold : homeSecondaryText, size: 23),
-                  const SizedBox(height: 5),
-                  Text(
-                    label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: selected ? gold : homeSecondaryText,
-                      fontSize: 10,
-                      fontWeight: selected ? FontWeight.bold : FontWeight.w500,
-                    ),
+      return Expanded(
+        flex: live ? 13 : 10,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+          child: Material(
+            color: Colors.transparent,
+            child: InkWell(
+              borderRadius: BorderRadius.circular(30),
+              onTap: onTap,
+              child: Container(
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(30),
+                  gradient: LinearGradient(
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    colors: [accent.withOpacity(0.17), const Color(0xFF10151D)],
                   ),
-                ],
+                  border: Border.all(color: accent.withOpacity(0.30), width: 1.1),
+                ),
+                child: Stack(
+                  children: [
+                    Positioned(
+                      right: 18, bottom: 12,
+                      child: Icon(icon, size: 150, color: accent.withOpacity(0.045)),
+                    ),
+                    if (live)
+                      Positioned(
+                        top: 22, left: 22,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF8D3441).withOpacity(0.24),
+                            borderRadius: BorderRadius.circular(30),
+                            border: Border.all(color: const Color(0xFFE66D75).withOpacity(0.7)),
+                          ),
+                          child: const Text('● LIVE', style: TextStyle(color: Color(0xFFFF8585), fontWeight: FontWeight.w900, letterSpacing: 1.2)),
+                        ),
+                      ),
+                    Center(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Container(
+                            width: 104, height: 104,
+                            decoration: BoxDecoration(
+                              color: accent.withOpacity(0.14),
+                              borderRadius: BorderRadius.circular(28),
+                              border: Border.all(color: accent.withOpacity(0.28)),
+                            ),
+                            child: Icon(icon, color: accent, size: 58),
+                          ),
+                          const SizedBox(height: 22),
+                          Text(title, style: TextStyle(color: homeText, fontSize: live ? 32 : 27, fontWeight: FontWeight.w700)),
+                          const SizedBox(height: 8),
+                          Text(subtitle, textAlign: TextAlign.center,
+                            style: TextStyle(color: homeSecondaryText, fontSize: 14),
+                            maxLines: 1, overflow: TextOverflow.ellipsis),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
           ),
@@ -1583,156 +1612,110 @@ class _HomePageState extends State<HomePage> {
       );
     }
 
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Expanded(
-          child: Column(
-            children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(22, 7, 22, 5),
+    Widget actionButton(IconData icon, String label, VoidCallback onTap, {Color? accent}) {
+      final color = accent ?? homeText;
+      return Expanded(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 9),
+          child: SizedBox(
+            height: 68,
+            child: Material(
+              color: const Color(0xFF292E38),
+              borderRadius: BorderRadius.circular(18),
+              child: InkWell(
+                borderRadius: BorderRadius.circular(18),
+                onTap: onTap,
                 child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    Text(
-                      'SHAM',
-                      style: TextStyle(
-                        color: homeText,
-                        fontSize: 25,
-                        fontWeight: FontWeight.w900,
-                        letterSpacing: 1.1,
-                      ),
-                    ),
-                    Text(
-                      ' TV PLUS',
-                      style: TextStyle(
-                        color: gold,
-                        fontSize: 25,
-                        fontWeight: FontWeight.w900,
-                        letterSpacing: 1.1,
-                      ),
-                    ),
-                    const Spacer(),
-                    Text(
-                      TimeOfDay.now().format(context),
-                      style: TextStyle(color: homeSecondaryText, fontSize: 13),
-                    ),
-                    const SizedBox(width: 8),
-                    IconButton(
-                      tooltip: appText('الإعدادات', 'Settings', 'Ayarlar'),
-                      onPressed: () => Navigator.push(
-                        context,
-                        MaterialPageRoute(builder: (_) => const AppSettingsPage()),
-                      ),
-                      icon: Icon(Icons.settings_outlined, color: gold, size: 24),
-                    ),
+                    Icon(icon, color: color, size: 27),
+                    const SizedBox(width: 13),
+                    Flexible(child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis,
+                      style: TextStyle(color: homeText, fontSize: 17, fontWeight: FontWeight.w600))),
                   ],
                 ),
               ),
-              Expanded(
-                child: RefreshIndicator(
-                  color: gold,
-                  backgroundColor: panel,
-                  onRefresh: refreshData,
-                  child: ListView(
-                    padding: const EdgeInsets.only(bottom: 20),
-                    children: [
-                      featuredHero(),
-                      continueWatchingSection(),
-                      mediaSection(
-                        appText('أحدث الأفلام', 'Latest Movies', 'Son Filmler'),
-                        movies,
-                        isSeries: false,
-                      ),
-                      mediaSection(
-                        appText('أحدث المسلسلات', 'Latest Series', 'Son Diziler'),
-                        series,
-                        isSeries: true,
-                      ),
-                      recentChannelsSection(),
-                    ],
-                  ),
-                ),
-              ),
-            ],
+            ),
           ),
         ),
-        Container(
-          width: 108,
-          margin: const EdgeInsets.fromLTRB(5, 7, 7, 7),
-          decoration: BoxDecoration(
-            color: const Color(0xFF101010),
-            borderRadius: BorderRadius.circular(18),
-            border: Border.all(color: gold.withOpacity(0.22)),
+      );
+    }
+
+    return Container(
+      color: const Color(0xFF080E13),
+      padding: const EdgeInsets.fromLTRB(28, 18, 28, 22),
+      child: Column(
+        children: [
+          SizedBox(
+            height: 82,
+            child: Row(
+              children: [
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    RichText(text: TextSpan(children: [
+                      TextSpan(text: 'NESIM ', style: TextStyle(color: homeText, fontSize: 28, fontWeight: FontWeight.w900, letterSpacing: 1.3)),
+                      TextSpan(text: 'TV PLUS', style: TextStyle(color: const Color(0xFF27B889), fontSize: 28, fontWeight: FontWeight.w900, letterSpacing: 1.3)),
+                    ])),
+                    Text('عالمك الترفيهي في مكان واحد', style: TextStyle(color: homeSecondaryText, fontSize: 13)),
+                  ],
+                ),
+                const Spacer(),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
+                  decoration: BoxDecoration(color: const Color(0xFF26343A), borderRadius: BorderRadius.circular(28)),
+                  child: const Text('جاهز للمشاهدة...', style: TextStyle(color: Color(0xFF35C99A), fontSize: 14, fontWeight: FontWeight.w600)),
+                ),
+                const SizedBox(width: 16),
+                IconButton(
+                  tooltip: appText('الإعدادات', 'Settings', 'Ayarlar'),
+                  onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const AppSettingsPage())),
+                  icon: const Icon(Icons.settings_rounded, color: Color(0xFFE5EAF0), size: 27),
+                  style: IconButton.styleFrom(backgroundColor: const Color(0xFF29313B), fixedSize: const Size(54, 54)),
+                ),
+                const SizedBox(width: 18),
+                Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    Text(TimeOfDay.now().format(context), style: TextStyle(color: homeText, fontSize: 25, fontWeight: FontWeight.w700)),
+                    Text(DateTime.now().toString().substring(0, 10), style: TextStyle(color: homeSecondaryText, fontSize: 12)),
+                  ],
+                ),
+              ],
+            ),
           ),
-          child: Column(
-            children: [
-              const SizedBox(height: 14),
-              Container(
-                width: 48,
-                height: 48,
-                decoration: BoxDecoration(
-                  color: gold.withOpacity(0.13),
-                  shape: BoxShape.circle,
-                  border: Border.all(color: gold.withOpacity(0.5)),
-                ),
-                child: Icon(Icons.play_arrow_rounded, color: gold, size: 32),
-              ),
-              const SizedBox(height: 5),
-              Text(
-                'SHAM',
-                style: TextStyle(color: homeText, fontSize: 12, fontWeight: FontWeight.w900),
-              ),
-              Text(
-                'TV PLUS',
-                style: TextStyle(color: gold, fontSize: 9, fontWeight: FontWeight.w800),
-              ),
-              const SizedBox(height: 18),
-              navItem(icon: Icons.home_rounded, label: appText('الرئيسية', 'Home', 'Ana Sayfa'), index: 0),
-              navItem(icon: Icons.movie_outlined, label: appText('الأفلام', 'Movies', 'Filmler'), index: 1),
-              navItem(icon: Icons.live_tv_outlined, label: appText('المسلسلات', 'Series', 'Diziler'), index: 2),
-              navItem(
-                icon: Icons.cell_tower_rounded,
-                label: appText('مباشر', 'Live TV', 'Canlı TV'),
-                index: 3,
-                onTap: () => Navigator.of(context).push(
-                  MaterialPageRoute(
-                    builder: (_) => const ChannelsPackagesPage(cinemaLaunch: true),
-                  ),
-                ),
-              ),
-              const Spacer(),
-              navItem(
-                icon: Icons.favorite_border_rounded,
-                label: appText('المفضلة', 'Favorites', 'Favoriler'),
-                index: 4,
-                onTap: () => Navigator.push(
-                  context,
-                  MaterialPageRoute(builder: (_) => const FavoritesPage()),
-                ),
-              ),
-              navItem(
-                icon: Icons.history_rounded,
-                label: appText('السجل', 'History', 'Geçmiş'),
-                index: 5,
-                onTap: () => Navigator.push(
-                  context,
-                  MaterialPageRoute(builder: (_) => const WatchHistoryPage()),
-                ),
-              ),
-              navItem(
-                icon: Icons.settings_outlined,
-                label: appText('الإعدادات', 'Settings', 'Ayarlar'),
-                index: 6,
-                onTap: () => Navigator.push(
-                  context,
-                  MaterialPageRoute(builder: (_) => const AppSettingsPage()),
-                ),
-              ),
-              const SizedBox(height: 12),
-            ],
+          const SizedBox(height: 10),
+          Expanded(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                mainCard(icon: Icons.video_library_rounded, title: 'المسلسلات', subtitle: 'أحدث وأقوى المسلسلات',
+                  accent: const Color(0xFF8588F5), onTap: () => setState(() => selectedTab = 2)),
+                mainCard(icon: Icons.live_tv_rounded, title: 'القنوات', subtitle: 'أفضل القنوات بين يديك',
+                  accent: const Color(0xFF39C99C), live: true,
+                  onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const ChannelsPackagesPage(cinemaLaunch: true)))),
+                mainCard(icon: Icons.local_movies_rounded, title: 'الأفلام', subtitle: 'أحدث الأفلام وأفضلها',
+                  accent: const Color(0xFFF2B84D), onTap: () => setState(() => selectedTab = 1)),
+              ],
+            ),
           ),
-        ),
-      ],
+          const SizedBox(height: 18),
+          SizedBox(
+            height: 72,
+            child: Row(
+              children: [
+                actionButton(Icons.workspace_premium_rounded, 'VIP', () => Navigator.push(context, MaterialPageRoute(builder: (_) => const AppSettingsPage())), accent: const Color(0xFFFFC64D)),
+                actionButton(Icons.refresh_rounded, 'تحديث الباقات', refreshData),
+                actionButton(Icons.send_rounded, 'قناتنا على التلغرام', () {
+                  ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('رابط قناة التلغرام غير مضبوط حالياً')));
+                }),
+              ],
+            ),
+          ),
+        ],
+      ),
     );
   }
 
