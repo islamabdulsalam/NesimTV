@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: sham-tv-plus-release-${{ github.ref }}
@@ -98,9 +98,28 @@ jobs:
           "$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -n 1)/apksigner" verify --verbose --print-certs "$APK"
 
       - name: Upload signed APK
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: SHAM-TV-Plus-release-apk
           path: build/app/outputs/flutter-apk/app-release.apk
           if-no-files-found: error
           retention-days: 14
+
+      
+      - name: Publish permanent SHAM TV Plus GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG="sham-tv-plus-v${VERSION_NAME}+${BUILD_NUMBER}"
+          APK="build/app/outputs/flutter-apk/app-release.apk"
+          test -s "$APK"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG already exists."
+            exit 1
+          fi
+          cp "$APK" SHAM-TV-Plus.apk
+          gh release create "$TAG" SHAM-TV-Plus.apk \
+            --title "SHAM TV Plus ${VERSION_NAME} (Build ${BUILD_NUMBER})" \
+            --notes "SHAM TV Plus version ${VERSION_NAME}, Android build ${BUILD_NUMBER}."
