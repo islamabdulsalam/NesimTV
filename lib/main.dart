@@ -685,6 +685,7 @@ class _HomePageState extends State<HomePage> {
     recentHistory = ShamTVLocalStore.getHistory();
     loadCategoryBadgeSetting();
     authRefreshNotifier.addListener(onAuthChanged);
+    appSettingsRefreshNotifier.addListener(onHomeSettingsChanged);
     localProfileRefreshNotifier.addListener(onProfileChanged);
     channelRefreshNotifier.addListener(onChannelsChanged);
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -890,6 +891,10 @@ class _HomePageState extends State<HomePage> {
     if (mounted) setState(() {});
   }
 
+  void onHomeSettingsChanged() {
+    unawaited(loadHomeStripCounts());
+  }
+
   void onAuthChanged() {
     if (mounted) setState(() {});
   }
@@ -909,6 +914,7 @@ class _HomePageState extends State<HomePage> {
   void dispose() {
     AppTheme.revision.removeListener(_onThemeChanged);
     authRefreshNotifier.removeListener(onAuthChanged);
+    appSettingsRefreshNotifier.removeListener(onHomeSettingsChanged);
     localProfileRefreshNotifier.removeListener(onProfileChanged);
     channelRefreshNotifier.removeListener(onChannelsChanged);
     _featuredTimer?.cancel();
@@ -4992,7 +4998,7 @@ class _ChannelsPackagesPageState extends State<ChannelsPackagesPage> {
       width: sidebarWidth,
       child: Material(
         elevation: 12,
-        color: packageMenuBackground,
+        color: packageMenuBackground.withOpacity(_channelListOpacity),
         child: ListView(
           padding: const EdgeInsets.all(8),
           children: [
@@ -5003,7 +5009,9 @@ class _ChannelsPackagesPageState extends State<ChannelsPackagesPage> {
               return Padding(
                 padding: const EdgeInsets.only(top: 7),
                 child: Material(
-                  color: active ? packageMenuPrimary : packageMenuPanel,
+                  color: active
+                      ? packageMenuPrimary.withOpacity(_channelListOpacity)
+                      : packageMenuPanel.withOpacity(_channelListOpacity),
                   borderRadius: BorderRadius.circular(8),
                   child: InkWell(
                     onTap: () {
@@ -6172,7 +6180,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
           _channelListWidth = (double.tryParse(value['width']?.toString() ?? '') ?? 300).clamp(220, 420).toDouble();
           _channelListHeightFactor = (double.tryParse(value['height_factor']?.toString() ?? '') ?? 0.88).clamp(0.55, 0.95).toDouble();
           _channelListFontSize = (double.tryParse(value['font_size']?.toString() ?? '') ?? 14).clamp(11, 22).toDouble();
-          _channelListOpacity = (double.tryParse(value['opacity']?.toString() ?? '') ?? 0.95).clamp(0.35, 1).toDouble();
+          _channelListOpacity = (double.tryParse(value['opacity']?.toString() ?? '') ?? 0.95).clamp(0.20, 1).toDouble();
         });
       }
     } catch (_) {
