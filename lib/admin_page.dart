@@ -1885,24 +1885,24 @@ class _AdminPageState extends State<AdminPage> {
   }
 
   Future<void> _deleteMovieRecord(String id) async {
-    await AuthService.client.from('playback_servers').delete().eq('movie_id', id);
+    // These are the only dependent movie tables in the live SHAM TV schema.
+    // playback_servers also has ON DELETE CASCADE, and package items have a
+    // cleanup trigger; remove them explicitly so cleanup is deterministic.
+    await AuthService.client.from('playback_servers')
+        .delete().eq('movie_id', id);
     await AuthService.client.from('content_package_items')
-        .delete().eq('content_type', 'movie').eq('content_id', id);
-    await AuthService.client.from('user_library')
-        .delete().eq('content_type', 'movie').eq('content_id', id);
-    await AuthService.client.from('user_ratings')
-        .delete().eq('content_type', 'movie').eq('content_id', id);
-    await AuthService.client.from('user_notifications')
         .delete().eq('content_type', 'movie').eq('content_id', id);
     await AuthService.client.from('content_rating_stats')
         .delete().eq('content_type', 'movie').eq('content_id', id);
 
-    // Use the authenticated Supabase client for deletion so the active
-    // session/RLS policy is applied consistently (the legacy REST request
-    // could silently target a different API-key/session context).
-    await AuthService.client.from('movies').delete().eq('id', id);
+    // Verify the parent row was actually removed; PostgREST can return zero
+    // rows when an RLS policy filters the delete without throwing an error.
+    final removed = await AuthService.client
+        .from('movies').delete().eq('id', id).select('id');
+    if (removed.isEmpty) {
+      throw Exception('لم يُحذف الفيلم: لم تسمح صلاحيات قاعدة البيانات بالحذف أو أن الفيلم غير موجود.');
+    }
   }
-
   Future<void> deleteMovie(String id) async {
     await _deleteMovieRecord(id);
     await loadMovies();
