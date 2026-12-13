@@ -384,8 +384,45 @@ class ContentPageImportService {
         try {
           final watchHtml = await _fetchPublicHtml(watchUri);
           servers.addAll(_extractStreamSources(watchHtml, watchUri));
+
+          // MySeed can expose provider buttons on the watch page rather than
+          // embedding the provider directly. Inspect every public server page
+          // independently so one unavailable host cannot hide the others.
+          final providerPages = _extractPublicServerPageLinks(watchHtml, watchUri);
+          final visitedProviders = <String>{watchUri.toString()};
+          for (final provider in providerPages.take(40)) {
+            final providerUrl = provider['url']?.toString() ?? '';
+            if (providerUrl.isEmpty || !visitedProviders.add(providerUrl)) continue;
+            try {
+              final providerUri = _validatedUri(providerUrl);
+              final providerHtml = await _fetchPublicHtml(providerUri)
+                  .timeout(const Duration(seconds: 15));
+              final providerSources = _extractStreamSources(providerHtml, providerUri);
+              if (providerSources.isEmpty) {
+                // Keep the external player page as a player-page candidate.
+                // The player resolver, not the importer, determines whether
+                // that provider can be played on this device.
+                servers.add({
+                  'url': providerUri.toString(),
+                  'name': provider['name']?.toString().trim().isNotEmpty == true
+                      ? provider['name'].toString().trim()
+                      : StreamSourceDetector.sourceName(providerUri.toString()),
+                  'kind': 'player_page',
+                });
+              } else {
+                servers.addAll(providerSources.map((source) => {
+                  ...source,
+                  'name': provider['name']?.toString().trim().isNotEmpty == true
+                      ? '${provider['name']} - ${source['name'] ?? providerUri.host}'
+                      : source['name'],
+                }));
+              }
+            } catch (_) {
+              // Continue with the remaining public provider buttons.
+            }
+          }
         } catch (_) {}
-        // صفحة /watch/ ليست رابط بث، لذلك لا تُضاف إلى قائمة سيرفرات الحلقة.
+        // صفحة /watch/ ليست رابط بث؛ لا نضيفها كسيرفر بحد ذاتها.
       }
       return {
         'episode_number': resolvedEpisodeNumber,
