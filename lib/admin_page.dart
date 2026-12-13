@@ -1897,13 +1897,9 @@ class _AdminPageState extends State<AdminPage> {
     await AuthService.client.from('content_rating_stats')
         .delete().eq('content_type', 'movie').eq('content_id', id);
 
-    final response = await http.delete(
-      moviesUrl.replace(queryParameters: {'id': 'eq.$id'}),
-      headers: headers,
-    );
-    if (response.statusCode != 200 && response.statusCode != 204) {
-      throw Exception(_readError(response));
-    }
+    // Use the authenticated Supabase client for deletion so the active
+    // session/RLS policy is applied consistently.
+    await AuthService.client.from('movies').delete().eq('id', id);
   }
 
   Future<void> deleteMovie(String id) async {
@@ -1951,13 +1947,7 @@ class _AdminPageState extends State<AdminPage> {
         .delete().eq('content_type', contentType).eq('content_id', id);
 
     final table = isSeries ? 'series' : 'channels';
-    final response = await http.delete(
-      catalogUrl(table).replace(queryParameters: {'id': 'eq.$id'}),
-      headers: headers,
-    );
-    if (response.statusCode != 200 && response.statusCode != 204) {
-      throw Exception(_readError(response));
-    }
+    await AuthService.client.from(table).delete().eq('id', id);
   }
 
   Future<void> togglePublish(
