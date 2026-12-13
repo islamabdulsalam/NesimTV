@@ -915,6 +915,7 @@ class _HomePageState extends State<HomePage> {
 
   void onHomeSettingsChanged() {
     unawaited(loadHomeStripCounts());
+    unawaited(loadCategoryBadgeSetting());
   }
 
   void onAuthChanged() {
