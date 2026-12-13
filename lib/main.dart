@@ -2713,34 +2713,6 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
                   ),
                 ),
         ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(8, 3, 8, 7),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                IconButton(
-                  tooltip: appText('الصفحة السابقة', 'Previous page', 'Önceki sayfa'),
-                  onPressed: currentPage > 0
-                      ? () => setState(() => _packagePageIndex = currentPage - 1)
-                      : null,
-                  icon: Icon(Icons.chevron_left_rounded, color: currentPage > 0 ? sectionPrimary : sectionSecondaryText),
-                ),
-                Text(
-                  appText('صفحة ${currentPage + 1} من $totalPages',
-                      'Page ${currentPage + 1} of $totalPages',
-                      'Sayfa ${currentPage + 1} / $totalPages'),
-                  style: TextStyle(color: sectionSecondaryText, fontSize: 11),
-                ),
-                IconButton(
-                  tooltip: appText('الصفحة التالية', 'Next page', 'Sonraki sayfa'),
-                  onPressed: currentPage < totalPages - 1
-                      ? () => setState(() => _packagePageIndex = currentPage + 1)
-                      : null,
-                  icon: Icon(Icons.chevron_right_rounded, color: currentPage < totalPages - 1 ? sectionPrimary : sectionSecondaryText),
-                ),
-              ],
-            ),
-          ),
       ],
     );
   }
