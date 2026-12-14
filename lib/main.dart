@@ -4374,6 +4374,28 @@ class _DetailsPageState extends State<DetailsPage> {
     );
   }
 
+  Map<String, String> _playbackProbeHeaders(List<Map<String, dynamic>> servers) {
+    if (servers.isEmpty) return const <String, String>{};
+    final server = servers.first;
+    final result = <String, String>{};
+    final rawHeaders = server['request_headers'];
+    if (rawHeaders is Map) {
+      for (final entry in rawHeaders.entries) {
+        final key = entry.key.toString().trim();
+        final value = entry.value?.toString() ?? '';
+        if (key.isNotEmpty && value.isNotEmpty) result[key] = value;
+      }
+    }
+    for (final field in ['user_agent', 'referer', 'origin', 'cookie']) {
+      final value = valueOf(server[field]).trim();
+      if (value.isEmpty) continue;
+      final name = field == 'user_agent' ? 'User-Agent' :
+          field[0].toUpperCase() + field.substring(1);
+      result[name] = value;
+    }
+    return result;
+  }
+
   bool _isDirectMediaUrl(String value) {
     final uri = Uri.tryParse(value.trim());
     if (uri == null || !uri.hasScheme) return false;
@@ -4424,7 +4446,14 @@ class _DetailsPageState extends State<DetailsPage> {
       );
       return;
     }
-    if (!_isDirectMediaUrl(url)) {
+    // افحص محتوى الرابط نفسه؛ بعض قنوات HLS تعيد #EXTM3U من مسار HTML/PHP
+    // أو endpoint بلا امتداد m3u8، وتستخدم أسماء مقاطع غير تقليدية مثل .js.
+    final detectedHlsUrl = _isDirectMediaUrl(url)
+        ? null
+        : await StreamSourceDetector.probeHlsPlaylistUrl(
+            url, headers: _playbackProbeHeaders(servers));
+    if (detectedHlsUrl != null) url = detectedHlsUrl;
+    if (!_isDirectMediaUrl(url) && detectedHlsUrl == null) {
       if ((contentType == 'movie' || contentType == 'episode') &&
           (uri.scheme == 'http' || uri.scheme == 'https')) {
         // First resolve public player/embed pages automatically. If extraction
