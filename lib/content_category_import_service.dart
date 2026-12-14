@@ -18,6 +18,7 @@ class ContentCategoryImportService {
     int pageLimit = maxPages,
     int itemLimit = maxItems,
     Future<void> Function()? onProgress,
+    Future<List<Map<String, dynamic>>> Function(String url)? dynamicServerResolver,
   }) async {
     var current = _validatedUri(rawUrl);
     if (ContentPageImportService.isRejectedContentPage(current.toString())) {
@@ -86,7 +87,10 @@ class ContentCategoryImportService {
         final batch = detailBatch.skip(start).take(detailConcurrency);
         final inspected = await Future.wait(batch.map((candidate) async {
         try {
-          final details = await ContentPageImportService.inspect(candidate['page_url'].toString());
+          final details = await ContentPageImportService.inspect(
+            candidate['page_url'].toString(),
+            dynamicServerResolver: dynamicServerResolver,
+          );
           final inspectedTitle = details['title']?.toString() ?? '';
           if (ContentPageImportService.isRejectedContentPage(
             candidate['page_url'].toString(), title: inspectedTitle,
