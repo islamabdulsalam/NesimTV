@@ -1,3 +1,7 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
 /// أسماء مصادر المحتوى التي يتعرّف عليها ShamTV.
 /// التعرّف على المصدر لا يعني أن كل خوادمه أو محتواه متاح دائماً.
 class StreamSourceDetector {
@@ -36,6 +40,64 @@ class StreamSourceDetector {
     'YoutubeLive': ['youtube.com/live'],
     'Youtube': ['youtube.com', 'youtu.be', 'googlevideo.com'],
   };
+
+  /// يتحقق من محتوى رابط HTTP قبل تصنيفه كصفحة تضمين؛ بعض مزودي البث
+  /// يعيدون قائمة HLS فعلية من endpoint لا ينتهي بـ .m3u8.
+  static Future<String?> probeHlsPlaylistUrl(
+    String rawUrl, {
+    Map<String, String> headers = const <String, String>{},
+  }) async {
+    final uri = Uri.tryParse(rawUrl.trim());
+    if (uri == null || !{'http', 'https'}.contains(uri.scheme.toLowerCase())) {
+      return null;
+    }
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 5);
+    try {
+      final request = await client.getUrl(uri).timeout(const Duration(seconds: 6));
+      request.followRedirects = true;
+      request.headers.set(HttpHeaders.acceptHeader,
+          'application/vnd.apple.mpegurl, application/x-mpegURL, */*');
+      request.headers.set(HttpHeaders.userAgentHeader,
+          headers.entries.firstWhere(
+            (entry) => entry.key.toLowerCase() == 'user-agent',
+            orElse: () => const MapEntry('User-Agent',
+                'Mozilla/5.0 (Linux; Android 10) AppleWebKit/537.36 Chrome/120.0 Mobile Safari/537.36'),
+          ).value);
+      for (final entry in headers.entries) {
+        final key = entry.key.trim();
+        if (key.isEmpty || RegExp(
+          r'^(host|content-length|connection|proxy-)',
+          caseSensitive: false,
+        ).hasMatch(key)) continue;
+        if (key.toLowerCase() == 'user-agent') continue;
+        request.headers.set(key, entry.value);
+      }
+      final response = await request.close().timeout(const Duration(seconds: 6));
+      if (response.statusCode < 200 || response.statusCode >= 300) return null;
+      final iterator = StreamIterator<List<int>>(response);
+      final bytes = <int>[];
+      try {
+        while (bytes.length < 65536 &&
+            await iterator.moveNext().timeout(const Duration(seconds: 5))) {
+          bytes.addAll(iterator.current);
+          final preview = latin1.decode(bytes, allowInvalid: true);
+          if (preview.contains('#EXTM3U')) break;
+        }
+      } finally {
+        await iterator.cancel();
+      }
+      final body = utf8.decode(bytes, allowMalformed: true)
+          .replaceFirst('\uFEFF', '').trimLeft();
+      if (!body.startsWith('#EXTM3U')) return null;
+      return response.redirects.isNotEmpty
+          ? response.redirects.last.location.toString()
+          : uri.toString();
+    } catch (_) {
+      return null;
+    } finally {
+      client.close(force: true);
+    }
+  }
 
   static bool isDirectMediaUrl(String rawUrl) {
     final uri = Uri.tryParse(rawUrl.trim());
