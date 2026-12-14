@@ -2280,15 +2280,22 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
     }
     try {
       try {
-        final gridSetting = await AuthService.client
+        final namespacedGridKey = widget.contentType == 'movie'
+            ? 'movies_grid_columns_sham_tv_plus'
+            : 'series_grid_columns_sham_tv_plus';
+        final legacyGridKey = widget.contentType == 'movie'
+            ? 'movies_grid_columns'
+            : 'series_grid_columns';
+        var gridSetting = await AuthService.client
             .from('app_settings')
             .select('setting_value')
-            .eq(
-              'setting_key',
-              widget.contentType == 'movie'
-                  ? 'movies_grid_columns_sham_tv_plus'
-                  : 'series_grid_columns_sham_tv_plus',
-            )
+            .eq('setting_key', namespacedGridKey)
+            .maybeSingle();
+        // Preserve the previous layout the first time this app-specific key is used.
+        gridSetting ??= await AuthService.client
+            .from('app_settings')
+            .select('setting_value')
+            .eq('setting_key', legacyGridKey)
             .maybeSingle();
         final savedColumns = int.tryParse(
           gridSetting?['setting_value']?.toString() ?? '',
