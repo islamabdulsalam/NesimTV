@@ -1256,21 +1256,37 @@ class _AdminPageState extends State<AdminPage> {
     required IconData icon,
     required List<Widget> children,
   }) {
-    return Container(
-      margin: const EdgeInsets.only(bottom: 12),
-      decoration: BoxDecoration(
-        color: adminPanel,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: adminGold.withOpacity(0.18)),
+    return Card(
+      margin: const EdgeInsets.only(bottom: 10),
+      color: adminPanel,
+      elevation: 0,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12),
+        side: BorderSide(color: adminGold.withOpacity(0.20)),
       ),
+      clipBehavior: Clip.antiAlias,
       child: Theme(
-        data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
+        data: Theme.of(context).copyWith(
+          dividerColor: Colors.transparent,
+          splashColor: adminGold.withOpacity(0.06),
+          highlightColor: adminGold.withOpacity(0.04),
+        ),
         child: ExpansionTile(
-          tilePadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-          childrenPadding: const EdgeInsets.fromLTRB(12, 4, 12, 16),
-          leading: Icon(icon, color: adminGold, size: 24),
-          title: Text(title, style: TextStyle(color: adminText, fontWeight: FontWeight.bold, fontSize: 14)),
-          subtitle: Text(subtitle, style: TextStyle(color: adminSecondaryText, fontSize: 11, height: 1.35)),
+          tilePadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 5),
+          childrenPadding: const EdgeInsets.fromLTRB(8, 0, 8, 12),
+          leading: Icon(icon, color: adminGold, size: 22),
+          title: Text(
+            title,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(color: adminText, fontWeight: FontWeight.bold, fontSize: 14),
+          ),
+          subtitle: Text(
+            subtitle,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(color: adminSecondaryText, fontSize: 11, height: 1.3),
+          ),
           iconColor: adminGold,
           collapsedIconColor: adminSecondaryText,
           children: children,
