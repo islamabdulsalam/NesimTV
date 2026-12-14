@@ -2089,6 +2089,7 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
   List<Map<String, dynamic>> packages = [];
   static const int _packagePageSize = 50;
   final Map<String, List<Map<String, dynamic>>> packageContents = {};
+  final Map<String, List<Map<String, dynamic>>> _allPackageSeriesContents = {};
   final Map<String, int> _packageOffsets = {};
   final Map<String, bool> _packageHasMore = {};
   final Map<String, bool> _packageLoadingMore = {};
@@ -2205,7 +2206,8 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
           rows.addAll(page.map((row) => Map<String, dynamic>.from(row)));
           if (page.length < 500) break;
         }
-        allCatalogItems = rows;
+        rows.sort((a, b) => _seriesDisplayDate(b).compareTo(_seriesDisplayDate(a)));
+         allCatalogItems = rows;
         _allCatalogItemsLoaded = true;
       } catch (_) {
         // Search can still use the items already loaded in package batches.
@@ -2225,6 +2227,17 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
     }
     try {
       final offset = _packageOffsets[packageId] ?? 0;
+      final cachedSeries = _allPackageSeriesContents[packageId];
+      if (widget.contentType == 'series' && cachedSeries != null) {
+        final nextItems = cachedSeries.skip(offset).take(_packagePageSize).toList();
+        packageContents[packageId] = [
+          ...(packageContents[packageId] ?? <Map<String, dynamic>>[]),
+          ...nextItems,
+        ];
+        _packageOffsets[packageId] = offset + nextItems.length;
+        _packageHasMore[packageId] = _packageOffsets[packageId]! < cachedSeries.length;
+        return;
+      }
       final links = await AuthService.client
           .from('content_package_items')
           .select('content_id')
@@ -2248,8 +2261,7 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
       final current = packageContents[packageId] ?? <Map<String, dynamic>>[];
       final seen = current.map((item) => valueOf(item['id'])).toSet();
       current.addAll(items.where((item) => !seen.contains(valueOf(item['id']))));
-      current.sort((a, b) => (b['created_at']?.toString() ?? '')
-          .compareTo(a['created_at']?.toString() ?? ''));
+      current.sort((a, b) => _seriesDisplayDate(b).compareTo(_seriesDisplayDate(a)));
       packageContents[packageId] = current;
       _packageOffsets[packageId] = offset + links.length;
       _packageHasMore[packageId] = links.length == _packagePageSize;
@@ -2335,6 +2347,7 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
           rows.map((row) => Map<String, dynamic>.from(row)).toList();
       packageContents.clear();
       _packageOffsets.clear();
+      _allPackageSeriesContents.clear();
       _packageHasMore.clear();
       _packageLoadingMore.clear();
       allCatalogItems = [];
@@ -2342,13 +2355,20 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
 
       await Future.wait(loadedPackages.map((package) async {
         final packageId = package['id'].toString();
-        final links = await AuthService.client
-            .from('content_package_items')
-            .select('content_id')
-            .eq('package_id', packageId)
-            .eq('content_type', widget.contentType)
-            .order('id')
-            .range(0, _packagePageSize - 1);
+        final links = widget.contentType == 'series'
+            ? await AuthService.client
+                .from('content_package_items')
+                .select('content_id')
+                .eq('package_id', packageId)
+                .eq('content_type', widget.contentType)
+                .order('id')
+            : await AuthService.client
+                .from('content_package_items')
+                .select('content_id')
+                .eq('package_id', packageId)
+                .eq('content_type', widget.contentType)
+                .order('id')
+                .range(0, _packagePageSize - 1);
         final ids = links
             .map((row) => row['content_id'].toString())
             .where((id) => id.isNotEmpty)
@@ -2363,12 +2383,19 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
           items = contentRows
               .map((row) => Map<String, dynamic>.from(row))
               .toList()
-            ..sort((a, b) => (b['created_at']?.toString() ?? '')
-                .compareTo(a['created_at']?.toString() ?? ''));
+            ..sort((a, b) => _seriesDisplayDate(b).compareTo(_seriesDisplayDate(a)));
+        }
+        if (widget.contentType == 'series') {
+          _allPackageSeriesContents[packageId] = items;
+          items = items.take(_packagePageSize).toList();
+          _packageOffsets[packageId] = items.length;
+          _packageHasMore[packageId] =
+              _packageOffsets[packageId]! < _allPackageSeriesContents[packageId]!.length;
+        } else {
+          _packageOffsets[packageId] = links.length;
+          _packageHasMore[packageId] = links.length == _packagePageSize;
         }
         packageContents[packageId] = items;
-        _packageOffsets[packageId] = links.length;
-        _packageHasMore[packageId] = links.length == _packagePageSize;
         _packageLoadingMore[packageId] = false;
       }));
 
