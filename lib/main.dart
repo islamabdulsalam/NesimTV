@@ -2699,6 +2699,16 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
                       // how many posters appear across each row; remaining
                       // posters are reached by vertical scrolling.
                       final rowHeight = ((constraints.maxHeight - 42) / 2).clamp(105.0, 260.0).toDouble();
+                      // Keep Plus poster width close to the regular app's
+                      // compact catalog cards instead of stretching across
+                      // the much wider landscape grid cells.
+                      final gridCellWidth = ((constraints.maxWidth - 20 -
+                              (effectiveGridColumns - 1) * 7) /
+                          effectiveGridColumns);
+                      final posterCardWidth =
+                          gridCellWidth.clamp(48.0, 82.0).toDouble();
+                      final scaledPosterCardWidth =
+                          (posterCardWidth * posterScale).clamp(36.0, 110.0).toDouble();
                       return NotificationListener<ScrollNotification>(
                         onNotification: (notification) {
                           if (notification.metrics.axis == Axis.vertical &&
@@ -2723,13 +2733,16 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
                           final item = contents[index];
                           return GestureDetector(
                             onTap: () => widget.onSelect(item),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: [
-                                Expanded(child: _poster(item, width: double.infinity)),
-                                const SizedBox(height: 6),
-                                Container(
-                                  width: double.infinity,
+                            child: Center(
+                              child: SizedBox(
+                                width: scaledPosterCardWidth,
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                                  children: [
+                                    _poster(item, width: posterCardWidth),
+                                    const SizedBox(height: 6),
+                                    Container(
+                                      width: double.infinity,
                                   padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 7),
                                   decoration: BoxDecoration(
                                     color: AppTheme.color('mediaTitleBackground'),
@@ -2750,8 +2763,10 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
                                       height: 1.12,
                                     ),
                                   ),
+                                    ),
+                                  ],
                                 ),
-                              ],
+                              ),
                             ),
                           );
                         },
