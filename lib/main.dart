@@ -9015,7 +9015,8 @@ class ShamTVVideoProviders {
   static String? detect(String raw) {
     final uri = Uri.tryParse(raw.trim());
     if (uri == null) return null;
-    final host = uri.host.toLowerCase().replaceFirst(RegExp(r'^www\\.'), '');
+    final rawHost = uri.host.toLowerCase();
+    final host = rawHost.startsWith('www.') ? rawHost.substring(4) : rawHost;
     for (final entry in _hosts.entries) {
       if (entry.value.any((domain) => host == domain || host.endsWith('.$domain'))) {
         return entry.key;
