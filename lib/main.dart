@@ -1903,6 +1903,7 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
   String? selectedPackageId;
   int gridColumns = 5;
   double titleFontSize = 12;
+  double posterScale = 1.0;
   double sidebarWidth = 110;
   double sidebarButtonSize = 42;
   double sidebarButtonX = 2;
@@ -1929,6 +1930,7 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
     AppTheme.revision.addListener(_onThemeChanged);
     appSettingsRefreshNotifier.addListener(_onSidebarSettingsChanged);
     _loadSidebarSettings();
+    _loadGridColumnsSetting();
     _searchFocusNode.addListener(() {
       if (mounted) setState(() => _searchFocused = _searchFocusNode.hasFocus);
       if (_searchFocusNode.hasFocus) {
@@ -1960,21 +1962,28 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
             widget.contentType == 'movie'
                 ? 'movies_title_font_size_sham_tv'
                 : 'series_title_font_size_sham_tv',
+            widget.contentType == 'movie'
+                ? 'movies_poster_scale_sham_tv'
+                : 'series_poster_scale_sham_tv',
           ]);
       int? columns;
       double? fontSize;
+      double? savedPosterScale;
       for (final row in rows) {
         final settingKey = row['setting_key']?.toString();
         if (settingKey == key) {
           columns = int.tryParse(row['setting_value']?.toString() ?? '');
-        } else {
+        } else if (settingKey?.endsWith('_title_font_size_sham_tv') == true) {
           fontSize = double.tryParse(row['setting_value']?.toString() ?? '');
+        } else if (settingKey?.endsWith('_poster_scale_sham_tv') == true) {
+          savedPosterScale = double.tryParse(row['setting_value']?.toString() ?? '');
         }
       }
       if (mounted) {
         setState(() {
           if (columns != null) gridColumns = columns!.clamp(2, 6).toInt();
           if (fontSize != null) titleFontSize = fontSize!.clamp(9, 18).toDouble();
+          if (savedPosterScale != null) posterScale = savedPosterScale!.clamp(0.75, 1.35).toDouble();
         });
       }
     } catch (_) {}
@@ -2240,7 +2249,9 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
 
   Widget _poster(Map<String, dynamic> item, {double width = 66}) {
     final url = valueOf(item['poster_url']);
-    return ClipRRect(
+    return Transform.scale(
+      scale: posterScale,
+      child: ClipRRect(
       borderRadius: BorderRadius.circular(8),
       child: SizedBox(
         width: width,
@@ -2260,6 +2271,7 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
                   ),
                 ),
         ),
+      ),
       ),
     );
   }
