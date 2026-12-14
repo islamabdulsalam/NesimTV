@@ -2548,7 +2548,7 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
       child: Column(
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
             child: Row(
               children: [
                 Container(width: 4, height: 22, color: sectionPrimary),
@@ -2561,38 +2561,45 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
                     fontWeight: FontWeight.bold,
                   ),
                 ),
+                const Spacer(),
+                SizedBox(
+                  width: 230,
+                  height: 40,
+                  child: TextField(
+                    controller: _searchController,
+                    focusNode: _searchFocusNode,
+                    textDirection: TextDirection.rtl,
+                    style: TextStyle(color: sectionText, fontSize: 13),
+                    onChanged: (value) {
+                      setState(() {
+                        _searchQuery = value;
+                        _selectedSearchCategory = null;
+                      });
+                      if (value.trim().isNotEmpty) _loadAllCatalogItemsForSearch();
+                    },
+                    decoration: InputDecoration(
+                      hintText: widget.contentType == 'movie'
+                          ? appText('بحث عن فيلم', 'Search movies', 'Film ara')
+                          : appText('بحث عن مسلسل', 'Search series', 'Dizi ara'),
+                      prefixIcon: Icon(Icons.search, color: sectionPrimary, size: 19),
+                      suffixIcon: (_searchQuery.isEmpty && _selectedSearchCategory == null) ? null : IconButton(
+                        onPressed: () {
+                          _searchController.clear();
+                          setState(() {
+                            _searchQuery = '';
+                            _selectedSearchCategory = null;
+                          });
+                        },
+                        icon: Icon(Icons.close, color: sectionSecondaryText, size: 18),
+                      ),
+                      filled: true,
+                      fillColor: sectionPanel,
+                      contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(22), borderSide: BorderSide.none),
+                    ),
+                  ),
+                ),
               ],
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
-            child: TextField(
-              controller: _searchController,
-              focusNode: _searchFocusNode,
-              textDirection: TextDirection.rtl,
-              style: TextStyle(color: sectionText),
-              onChanged: (value) {
-                setState(() {
-                  _searchQuery = value;
-                  _selectedSearchCategory = null;
-                });
-                if (value.trim().isNotEmpty) {
-                  _loadAllCatalogItemsForSearch();
-                }
-              },
-              decoration: InputDecoration(
-                hintText: widget.contentType == 'movie' ? appText('ابحث عن فيلم...', 'Search movies...', 'Film ara...') : appText('ابحث عن مسلسل...', 'Search series...', 'Dizi ara...'),
-                prefixIcon: Icon(Icons.search, color: sectionPrimary),
-                suffixIcon: (_searchQuery.isEmpty && _selectedSearchCategory == null) ? null : IconButton(onPressed: () {
-                  _searchController.clear();
-                  setState(() {
-                    _searchQuery = '';
-                    _selectedSearchCategory = null;
-                  });
-                }, icon: Icon(Icons.close, color: sectionSecondaryText)),
-                filled: true, fillColor: sectionPanel,
-                border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
-              ),
             ),
           ),
           if (_searchFocused && _searchQuery.trim().isEmpty && !loading)
