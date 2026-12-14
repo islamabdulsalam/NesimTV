@@ -673,7 +673,10 @@ class _ContentImportPageState extends State<ContentImportPage> {
     int seasonNumber = 1,
   }) async {
     final importedEpisodes =
-        await ContentPageImportService.inspectAkwamSeries(pageUrl);
+        await ContentPageImportService.inspectAkwamSeries(
+          pageUrl,
+          dynamicServerResolver: _dynamicScanner.inspect,
+        );
     final seasons = await AuthService.client
         .from('seasons')
         .select('id,season_number')
