@@ -2421,7 +2421,7 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
       child: SizedBox(
         width: width,
         child: AspectRatio(
-          aspectRatio: 0.68,
+          aspectRatio: 2 / 3,
           child: url.isEmpty
               ? Container(
                   color: sectionPanel,
