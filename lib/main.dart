@@ -1950,16 +1950,16 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
   Future<void> _loadGridColumnsSetting() async {
     try {
       final key = widget.contentType == 'movie'
-          ? 'movies_grid_columns'
-          : 'series_grid_columns';
+          ? 'movies_grid_columns_sham_tv'
+          : 'series_grid_columns_sham_tv';
       final rows = await AuthService.client
           .from('app_settings')
           .select('setting_key,setting_value')
           .inFilter('setting_key', [
             key,
             widget.contentType == 'movie'
-                ? 'movies_title_font_size'
-                : 'series_title_font_size',
+                ? 'movies_title_font_size_sham_tv'
+                : 'series_title_font_size_sham_tv',
           ]);
       int? columns;
       double? fontSize;
@@ -2122,8 +2122,8 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
             .eq(
               'setting_key',
               widget.contentType == 'movie'
-                  ? 'movies_grid_columns'
-                  : 'series_grid_columns',
+                  ? 'movies_grid_columns_sham_tv'
+                  : 'series_grid_columns_sham_tv',
             )
             .maybeSingle();
         final savedColumns = int.tryParse(
@@ -2246,7 +2246,7 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
                 )
               : Image.network(
                   url,
-                  fit: BoxFit.cover,
+                  fit: BoxFit.contain,
                   errorBuilder: (_, __, ___) => Container(
                     color: sectionPanel,
                     child: Icon(Icons.movie, color: sectionPrimary, size: 28),
