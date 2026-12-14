@@ -263,7 +263,7 @@ class ContentPageImportService {
         dynamicPages.addAll(serverPages
             .map((entry) => entry['url']?.toString() ?? '')
             .where((value) => value.isNotEmpty));
-        for (final dynamicPage in dynamicPages.take(12)) {
+        for (final dynamicPage in dynamicPages.take(6)) {
           List<Map<String, dynamic>> candidates = [];
           try {
             candidates = await dynamicServerResolver(dynamicPage);
