@@ -2415,12 +2415,11 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
 
   Widget _poster(Map<String, dynamic> item, {double width = 66}) {
     final url = valueOf(item['poster_url']);
-    return Transform.scale(
-      scale: posterScale,
-      child: ClipRRect(
+    final displayWidth = width.isFinite ? width * posterScale : width;
+    return ClipRRect(
       borderRadius: BorderRadius.circular(8),
       child: SizedBox(
-        width: width,
+        width: displayWidth,
         child: AspectRatio(
           aspectRatio: 2 / 3,
           child: url.isEmpty
@@ -2437,7 +2436,6 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
                   ),
                 ),
         ),
-      ),
       ),
     );
   }
