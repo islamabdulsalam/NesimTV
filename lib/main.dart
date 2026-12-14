@@ -4352,6 +4352,7 @@ class _DetailsPageState extends State<DetailsPage> {
     List<Map<String, dynamic>> episodeQueue = const [],
     int episodeIndex = -1,
   }) async {
+    url = ShamTVVideoProviders.normalize(url);
     final prefsForNetwork = await SharedPreferences.getInstance();
     if (prefsForNetwork.getBool('shamtv_wifi_only') == true) {
       final connections = await Connectivity().checkConnectivity();
@@ -8994,6 +8995,57 @@ void _toggleControlsLock() {
 }
 
 
+/// Supported hosted-video providers. Pages that do not expose a public direct
+/// media URL remain playable through their own interactive embed in WebView.
+class ShamTVVideoProviders {
+  static const Map<String, List<String>> _hosts = {
+    'VOE': ['voe.sx', 'voe.to'],
+    'DoodStream': ['doodstream.com', 'dood.to', 'dood.so', 'dood.la', 'dood.ws', 'dood.pm', 'dood.re'],
+    'Streamtape': ['streamtape.com', 'streamtape.to', 'streamtape.net', 'streamtape.cc', 'streamtape.site'],
+    'MixDrop': ['mixdrop.co', 'mixdrop.to', 'mixdrop.ag', 'mixdrop.is', 'mixdrop.bz'],
+    'FileMoon': ['filemoon.sx', 'filemoon.to', 'filemoon.in'],
+    'Vidoza': ['vidoza.net', 'vidoza.org'],
+    'Vidmoly': ['vidmoly.to', 'vidmoly.me'],
+    'StreamWish': ['streamwish.to', 'streamwish.com', 'streamwish.site'],
+    'Netu.tv': ['netu.tv', 'netu.io'],
+    'VK Video': ['vk.com', 'vkvideo.ru'],
+    'OK.ru': ['ok.ru'],
+  };
+
+  static String? detect(String raw) {
+    final uri = Uri.tryParse(raw.trim());
+    if (uri == null) return null;
+    final host = uri.host.toLowerCase().replaceFirst(RegExp(r'^www\\.'), '');
+    for (final entry in _hosts.entries) {
+      if (entry.value.any((domain) => host == domain || host.endsWith('.$domain'))) {
+        return entry.key;
+      }
+    }
+    return null;
+  }
+
+  /// MySeed wraps the original VOE URL in a Base64 id query parameter.
+  /// Decode only known VOE hosts; leave all other URLs untouched.
+  static String normalize(String raw) {
+    final uri = Uri.tryParse(raw.trim());
+    if (uri == null) return raw;
+    final host = uri.host.toLowerCase();
+    if (host != 'myseed.tv' && host != 'www.myseed.tv') return raw;
+    final encoded = uri.queryParameters['id'];
+    if (encoded == null || encoded.isEmpty) return raw;
+    try {
+      final decoded = utf8.decode(base64Url.decode(base64Url.normalize(encoded)));
+      final target = Uri.tryParse(decoded.trim());
+      if (target == null || target.scheme != 'https' || !target.hasAuthority) return raw;
+      final targetHost = target.host.toLowerCase();
+      if (targetHost != 'voe.sx' && targetHost != 'www.voe.sx' &&
+          targetHost != 'voe.to' && targetHost != 'www.voe.to') return raw;
+      return target.toString();
+    } catch (_) {
+      return raw;
+    }
+  }
+}
 class ShamTVServerResolverPage extends StatefulWidget {
   final String url;
   final String title;
@@ -9014,6 +9066,7 @@ class _ShamTVServerResolverPageState extends State<ShamTVServerResolverPage> {
   late final WebViewController controller;
   Timer? timeoutTimer;
   String currentUrl = '';
+  String get providerName => ShamTVVideoProviders.detect(widget.url) ?? 'مشغّل الفيديو';
   bool checking = false;
   bool fallbackVisible = false;
   int navigationDepth = 0;
@@ -9287,7 +9340,7 @@ class _ShamTVServerResolverPageState extends State<ShamTVServerResolverPage> {
                       borderRadius: BorderRadius.circular(20),
                     ),
                     child: const Text(
-                      'اضغط تشغيل داخل صفحة السيرفر إذا لم يبدأ تلقائياً',
+                      'اضغط تشغيل داخل صفحة $providerName إذا لم يبدأ تلقائياً',
                       style: TextStyle(color: Colors.white, fontSize: 11),
                     ),
                   ),
