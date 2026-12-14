@@ -111,7 +111,23 @@ class ContentCategoryImportService {
               ContentPageImportService.isRejectedContentPage(
                 candidate['page_url'].toString(), title: candidateTitle,
               )) return null;
-          return candidate;
+          final fallback = Map<String, dynamic>.from(candidate);
+          if (dynamicServerResolver != null) {
+            try {
+              final dynamicServers = await dynamicServerResolver(
+                candidate['page_url'].toString(),
+              );
+              if (dynamicServers.isNotEmpty) {
+                fallback['stream_sources'] = dynamicServers
+                    .take(40)
+                    .map((server) => Map<String, dynamic>.from(server))
+                    .toList();
+              }
+            } catch (_) {
+              // Keep the discovered content card even if dynamic inspection fails.
+            }
+          }
+          return fallback;
         }
         }));
         results.addAll(inspected.whereType<Map<String, dynamic>>());
