@@ -6625,6 +6625,9 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
           _adminChannelFitMode = -1;
         }
       }
+      // Some live HLS endpoints are reported as non-seekable by FFmpeg/mpv.
+      // Force seekable handling so playback can start instead of showing the mpv hint.
+      await player.setProperty('force-seekable', 'yes');
       await player.open(Media(_currentPlaybackUrl!, httpHeaders: _headersForServer(null, _currentPlaybackUrl))).timeout(const Duration(seconds: 20));
       if (!mounted) return;
       await _savePreferredServer();
