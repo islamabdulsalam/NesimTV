@@ -714,9 +714,9 @@ class _AdminPageState extends State<AdminPage> {
   }
 
   Widget _posterScaleControl(String section, String title, double value, bool saving) {
+    var preview = value;
     return StatefulBuilder(
       builder: (context, setPreviewState) {
-        var preview = value;
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -1340,7 +1340,7 @@ class _AdminPageState extends State<AdminPage> {
           title: 'المظهر والألوان',
           subtitle: 'تخصيص ألوان واجهة التطبيق ومعاينتها',
           icon: Icons.palette_outlined,
-          children: [themePaletteSection()],
+          children: [themePaletteSection(), _contentCardColorsSection()],
         ),
         _settingsExpansion(
           title: 'إعدادات القائمة العائمة وقائمة الباقات',
@@ -1463,7 +1463,6 @@ class _AdminPageState extends State<AdminPage> {
             ),
           ),
         ),
-        _contentCardColorsSection(),
         Padding(
           padding: EdgeInsets.symmetric(horizontal: 8, vertical: 8),
           child: Text(
