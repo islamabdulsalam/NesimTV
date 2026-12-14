@@ -346,7 +346,10 @@ class ContentPageImportService {
   /// Imports publicly visible episode links from an Akwam series page.
   /// Only follows ordinary public episode/watch pages; it does not bypass
   /// authentication, anti-bot challenges, DRM, or protected player controls.
-  static Future<List<Map<String, dynamic>>> inspectAkwamSeries(String rawUrl) async {
+  static Future<List<Map<String, dynamic>>> inspectAkwamSeries(
+    String rawUrl, {
+    Future<List<Map<String, dynamic>>> Function(String url)? dynamicServerResolver,
+  }) async {
     final seriesUri = _validatedUri(rawUrl);
     if (seriesUri.host.toLowerCase() != 'akwam.ss' &&
         !seriesUri.host.toLowerCase().endsWith('.akwam.ss')) {
@@ -491,6 +494,62 @@ class ContentPageImportService {
             }
           }
         } catch (_) {}
+        // Reuse the same generic JavaScript scanner for episode watch pages.
+        if (dynamicServerResolver != null) {
+          try {
+            final dynamicServers = await dynamicServerResolver(watchUri.toString());
+            for (final server in dynamicServers.take(40)) {
+              final serverUrl = server['url']?.toString().trim() ?? '';
+              if (serverUrl.isEmpty) continue;
+              final serverName = server['name']?.toString().trim();
+              if (server['kind']?.toString() == 'stream') {
+                servers.add({
+                  'url': serverUrl,
+                  'name': serverName?.isNotEmpty == true
+                      ? serverName
+                      : StreamSourceDetector.sourceName(serverUrl),
+                  'kind': 'stream',
+                });
+                continue;
+              }
+              try {
+                final serverUri = _validatedUri(serverUrl);
+                final serverHtml = await _fetchPublicHtml(serverUri)
+                    .timeout(const Duration(seconds: 15));
+                final directSources = _extractStreamSources(serverHtml, serverUri);
+                if (directSources.isEmpty) {
+                  servers.add({
+                    'url': serverUri.toString(),
+                    'name': serverName?.isNotEmpty == true
+                        ? serverName
+                        : StreamSourceDetector.sourceName(serverUri.toString()),
+                    'kind': 'player_page',
+                  });
+                } else {
+                  servers.addAll(directSources.map((source) => {
+                    ...source,
+                    'name': serverName?.isNotEmpty == true
+                        ? '$serverName - ${source['name'] ?? serverUri.host}'
+                        : source['name'],
+                  }));
+                }
+              } catch (_) {
+                try {
+                  final serverUri = _validatedUri(serverUrl);
+                  servers.add({
+                    'url': serverUri.toString(),
+                    'name': serverName?.isNotEmpty == true
+                        ? serverName
+                        : StreamSourceDetector.sourceName(serverUri.toString()),
+                    'kind': 'player_page',
+                  });
+                } catch (_) {}
+              }
+            }
+          } catch (_) {
+            // Keep all static episode servers if dynamic inspection fails.
+          }
+        }
         // صفحة /watch/ ليست رابط بث؛ لا نضيفها كسيرفر بحد ذاتها.
       }
       return {
