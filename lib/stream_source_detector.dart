@@ -91,7 +91,9 @@ class StreamSourceDetector {
       final body = utf8.decode(bytes, allowMalformed: true)
           .replaceFirst('\uFEFF', '').trimLeft();
       if (!body.startsWith('#EXTM3U')) return null;
-      final finalUrl = response.request.uri.toString();
+      final finalUrl = response.redirects.isNotEmpty
+          ? uri.resolve(response.redirects.last.location.toString()).toString()
+          : uri.toString();
       _verifiedHlsPlaylistUrls
         ..add(rawUrl.trim())
         ..add(finalUrl);
