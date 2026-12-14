@@ -444,13 +444,8 @@ class _AdminPageState extends State<AdminPage> {
           .from('app_settings')
           .select('setting_key,setting_value')
           .inFilter('setting_key', [
-            'movies_grid_columns',
-            'series_grid_columns',
-            'channels_grid_columns',
-            'catalog_grid_columns',
-            'movies_title_font_size',
-            'series_title_font_size',
-            'channels_title_font_size',
+            'movies_grid_columns_sham_tv_plus', 'series_grid_columns_sham_tv_plus', 'channels_grid_columns_sham_tv_plus', 'catalog_grid_columns_sham_tv_plus', 'movies_title_font_size_sham_tv_plus', 'series_title_font_size_sham_tv_plus', 'channels_title_font_size_sham_tv_plus',
+            'movies_grid_columns', 'series_grid_columns', 'channels_grid_columns', 'catalog_grid_columns', 'movies_title_font_size', 'series_title_font_size', 'channels_title_font_size',
           ]);
       final values = <String, int>{};
       final fontValues = <String, double>{};
@@ -468,13 +463,13 @@ class _AdminPageState extends State<AdminPage> {
       }
       if (mounted) {
         setState(() {
-          final legacy = values['catalog_grid_columns'] ?? 5;
-          moviesGridColumns = values['movies_grid_columns'] ?? legacy;
-          seriesGridColumns = values['series_grid_columns'] ?? legacy;
-          channelsGridColumns = values['channels_grid_columns'] ?? legacy;
-          moviesTitleFontSize = fontValues['movies_title_font_size'] ?? 12;
-          seriesTitleFontSize = fontValues['series_title_font_size'] ?? 12;
-          channelsTitleFontSize = fontValues['channels_title_font_size'] ?? 11;
+          final legacy = values['catalog_grid_columns_sham_tv_plus'] ?? values['catalog_grid_columns'] ?? 5;
+          moviesGridColumns = values['movies_grid_columns_sham_tv_plus'] ?? values['movies_grid_columns'] ?? legacy;
+          seriesGridColumns = values['series_grid_columns_sham_tv_plus'] ?? values['series_grid_columns'] ?? legacy;
+          channelsGridColumns = values['channels_grid_columns_sham_tv_plus'] ?? values['channels_grid_columns'] ?? legacy;
+          moviesTitleFontSize = fontValues['movies_title_font_size_sham_tv_plus'] ?? fontValues['movies_title_font_size'] ?? 12;
+          seriesTitleFontSize = fontValues['series_title_font_size_sham_tv_plus'] ?? fontValues['series_title_font_size'] ?? 12;
+          channelsTitleFontSize = fontValues['channels_title_font_size_sham_tv_plus'] ?? fontValues['channels_title_font_size'] ?? 11;
         });
       }
     } catch (e) {
@@ -514,10 +509,10 @@ class _AdminPageState extends State<AdminPage> {
     }
     if (isSaving()) return;
     final settingKey = section == 'movies'
-        ? 'movies_grid_columns'
+        ? 'movies_grid_columns_sham_tv_plus'
         : section == 'series'
-            ? 'series_grid_columns'
-            : 'channels_grid_columns';
+            ? 'series_grid_columns_sham_tv_plus'
+            : 'channels_grid_columns_sham_tv_plus';
     setSaving(true);
     try {
       await AuthService.client.from('app_settings').upsert({
@@ -554,10 +549,10 @@ class _AdminPageState extends State<AdminPage> {
       return;
     }
     final settingKey = section == 'movies'
-        ? 'movies_title_font_size'
+        ? 'movies_title_font_size_sham_tv_plus'
         : section == 'series'
-            ? 'series_title_font_size'
-            : 'channels_title_font_size';
+            ? 'series_title_font_size_sham_tv_plus'
+            : 'channels_title_font_size_sham_tv_plus';
     void setSaving(bool saving) {
       if (!mounted) return;
       setState(() {
@@ -826,7 +821,7 @@ class _AdminPageState extends State<AdminPage> {
     if (!AuthService.isLoggedIn || !AuthService.isAdmin) return;
     try {
       final row = await AuthService.client.from('app_settings')
-          .select('setting_value').eq('setting_key', 'app_theme_palette').maybeSingle();
+          .select('setting_value').eq('setting_key', AppTheme.settingKey).maybeSingle();
       final value = row?['setting_value'];
       final palette = AppTheme.normalize(value is Map ? Map<String, dynamic>.from(value) : null);
       for (final entry in palette.entries) {
@@ -1171,17 +1166,21 @@ class _AdminPageState extends State<AdminPage> {
     required IconData icon,
     required List<Widget> children,
   }) {
-    return Card(
-      color: adminPanel,
-      margin: const EdgeInsets.only(bottom: 10),
+    return Container(
+      margin: const EdgeInsets.only(bottom: 12),
+      decoration: BoxDecoration(
+        color: adminPanel,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: adminGold.withOpacity(0.18)),
+      ),
       child: Theme(
         data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
         child: ExpansionTile(
-          tilePadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-          childrenPadding: const EdgeInsets.fromLTRB(12, 0, 12, 14),
-          leading: Icon(icon, color: adminGold),
-          title: Text(title, style: TextStyle(color: adminText, fontWeight: FontWeight.bold)),
-          subtitle: Text(subtitle, style: TextStyle(color: adminSecondaryText, fontSize: 11)),
+          tilePadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+          childrenPadding: const EdgeInsets.fromLTRB(12, 4, 12, 16),
+          leading: Icon(icon, color: adminGold, size: 24),
+          title: Text(title, style: TextStyle(color: adminText, fontWeight: FontWeight.bold, fontSize: 14)),
+          subtitle: Text(subtitle, style: TextStyle(color: adminSecondaryText, fontSize: 11, height: 1.35)),
           iconColor: adminGold,
           collapsedIconColor: adminSecondaryText,
           children: children,
@@ -1241,8 +1240,12 @@ class _AdminPageState extends State<AdminPage> {
     }
 
     return ListView(
-      padding: const EdgeInsets.all(14),
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 24),
       children: [
+        Padding(
+          padding: const EdgeInsets.only(bottom: 12),
+          child: Text('إعدادات التطبيق', style: TextStyle(color: adminGold, fontSize: 18, fontWeight: FontWeight.bold)),
+        ),
         _settingsExpansion(
           title: 'المظهر والألوان',
           subtitle: 'تخصيص ألوان واجهة التطبيق ومعاينتها',
