@@ -669,6 +669,30 @@ class HomePage extends StatefulWidget {
 class _HomePageState extends State<HomePage> {
   int selectedTab = 0;
   int selectedCategory = 0;
+  DateTime? _lastBackPressedAt;
+
+  void _handleSystemBack(bool didPop) {
+    if (didPop || !mounted) return;
+    if (selectedTab != 0) {
+      setState(() => selectedTab = 0);
+      _lastBackPressedAt = null;
+      return;
+    }
+    final now = DateTime.now();
+    final last = _lastBackPressedAt;
+    if (last == null || now.difference(last) > const Duration(seconds: 2)) {
+      _lastBackPressedAt = now;
+      messengerKey.currentState?.showSnackBar(
+        SnackBar(
+          content: Text(appText('اضغط زر الرجوع مرة ثانية للخروج', 'Press back again to exit', 'Çıkmak için geri tuşuna tekrar basın')),
+          duration: const Duration(seconds: 2),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+      return;
+    }
+    SystemNavigator.pop();
+  }
 
   Color get bg => AppTheme.sectionColor('home', 'background');
   Color get gold => AppTheme.sectionColor('home', 'primary');
@@ -1727,7 +1751,10 @@ class _HomePageState extends State<HomePage> {
       const AccountPage(),
     ];
 
-    return Directionality(
+    return PopScope(
+      canPop: false,
+      onPopInvoked: _handleSystemBack,
+      child: Directionality(
       textDirection: appLocaleNotifier.value.languageCode == 'ar' ? TextDirection.rtl : TextDirection.ltr,
       child: Scaffold(
         backgroundColor: bg,
@@ -1818,6 +1845,7 @@ class _HomePageState extends State<HomePage> {
             ),
           ),
         ),
+      ),
       ),
     );
   }
