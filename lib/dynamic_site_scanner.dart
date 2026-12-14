@@ -29,6 +29,12 @@ class DynamicSiteScanner {
         onPageFinished: (_) {
           _pageLoading = false;
           if (_pending != null) {
+            _finishTimer?.cancel();
+            _finishTimer = Timer(const Duration(seconds: 9), () {
+              if (_pending != null && !_pending!.isCompleted && !_pageLoading) {
+                _pending!.complete(_found.values.toList());
+              }
+            });
             controller.runJavaScript(_scanScript).catchError((_) {});
           }
         },
@@ -173,12 +179,12 @@ class DynamicSiteScanner {
       return serverWords.test(label) &&
         (el.tagName !== 'A' || !href || href === '#' || href.startsWith('javascript:'));
     })
-    .slice(0, 20);
+    .slice(0, 12);
   (async () => {
     for (const el of controls) {
       try {
         el.click();
-        await new Promise(resolve => setTimeout(resolve, 650));
+        await new Promise(resolve => setTimeout(resolve, 450));
         collect();
       } catch (_) {}
     }
