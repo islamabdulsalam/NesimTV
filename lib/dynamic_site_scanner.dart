@@ -183,9 +183,17 @@ class DynamicSiteScanner {
   (async () => {
     for (const el of controls) {
       try {
+        const serverName = clean(el.innerText || el.textContent ||
+          el.getAttribute('aria-label') || el.getAttribute('title'));
+        const before = new Set(found.keys());
         el.click();
         await new Promise(resolve => setTimeout(resolve, 450));
         collect();
+        for (const [url, row] of found.entries()) {
+          if (!before.has(url) && (!row.name || row.name === new URL(url).hostname)) {
+            row.name = serverName || row.name;
+          }
+        }
       } catch (_) {}
     }
     collect();
