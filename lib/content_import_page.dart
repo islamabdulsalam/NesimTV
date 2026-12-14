@@ -4,6 +4,7 @@ import 'admin_auth_service.dart';
 import 'admin_packages_page.dart';
 import 'app_theme.dart';
 import 'content_category_import_service.dart';
+import 'dynamic_site_scanner.dart';
 import 'content_page_import_service.dart';
 import 'shamtv_background_import_service.dart';
 
@@ -14,6 +15,7 @@ class ContentImportPage extends StatefulWidget {
 }
 
 class _ContentImportPageState extends State<ContentImportPage> {
+  late final DynamicSiteScanner _dynamicScanner = DynamicSiteScanner();
   final url = TextEditingController();
   final category = TextEditingController();
   final pageCount = TextEditingController(text: '1');
@@ -115,6 +117,7 @@ class _ContentImportPageState extends State<ContentImportPage> {
   @override
   void dispose() {
     _backgroundJobTimer?.cancel();
+    _dynamicScanner.dispose();
     url.dispose();
     category.dispose();
     pageCount.dispose();
@@ -451,6 +454,7 @@ class _ContentImportPageState extends State<ContentImportPage> {
             requestUrl,
             pageLimit: requestPages,
             onProgress: _renewManualScanLease,
+            dynamicServerResolver: _dynamicScanner.inspect,
           );
           if (!mounted) return;
           setState(() {
@@ -1164,7 +1168,8 @@ class _ContentImportPageState extends State<ContentImportPage> {
       child: Scaffold(
         backgroundColor: bg,
         appBar: AppBar(backgroundColor: bg, title: Text('استيراد المحتوى من المواقع', style: TextStyle(color: accent))),
-        body: ListView(padding: const EdgeInsets.all(14), children: [
+        body: Stack(children: [
+          ListView(padding: const EdgeInsets.all(14), children: [
           Card(color: panel, child: Padding(
             padding: const EdgeInsets.all(14),
             child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -1502,6 +1507,14 @@ class _ContentImportPageState extends State<ContentImportPage> {
                 child: Text('تمت الإضافة: $imported • المكرر: $duplicates • تعذر: $failed'),
               )),
           ],
+          ]),
+          Positioned(
+            left: 0,
+            bottom: 0,
+            child: IgnorePointer(
+              child: Opacity(opacity: 0.01, child: _dynamicScanner.buildView()),
+            ),
+          ),
         ]),
       ),
     );
