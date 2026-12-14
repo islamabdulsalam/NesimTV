@@ -2700,13 +2700,13 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
                       // posters are reached by vertical scrolling.
                       final rowHeight = ((constraints.maxHeight - 42) / 2).clamp(105.0, 260.0).toDouble();
                       // Keep Plus poster width close to the regular app's
-                      // compact catalog cards instead of stretching across
+                      // regular app's default poster width instead of stretching across
                       // the much wider landscape grid cells.
                       final gridCellWidth = ((constraints.maxWidth - 20 -
                               (effectiveGridColumns - 1) * 7) /
                           effectiveGridColumns);
                       final posterCardWidth =
-                          gridCellWidth.clamp(48.0, 82.0).toDouble();
+                          gridCellWidth.clamp(48.0, 66.0).toDouble();
                       final scaledPosterCardWidth =
                           (posterCardWidth * posterScale).clamp(36.0, 110.0).toDouble();
                       return NotificationListener<ScrollNotification>(
