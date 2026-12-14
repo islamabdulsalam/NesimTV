@@ -459,11 +459,11 @@ class _AdminPageState extends State<AdminPage> {
         final key = row['setting_key']?.toString() ?? '';
         final raw = row['setting_value']?.toString() ?? '';
         final value = int.tryParse(raw);
-        if (value != null && key.endsWith('_grid_columns')) {
+        if (value != null && key.contains('_grid_columns')) {
           values[key] = value.clamp(2, 6).toInt();
         }
         final font = double.tryParse(raw);
-        if (font != null && key.endsWith('_title_font_size')) {
+        if (font != null && key.contains('_title_font_size')) {
           fontValues[key] = font.clamp(9, 18).toDouble();
         }
         if (font != null && key.endsWith('_poster_scale_sham_tv_plus')) {
