@@ -115,6 +115,10 @@ class _AdminPageState extends State<AdminPage> {
   int channelsGridColumns = 5;
   double moviesTitleFontSize = 12;
   double seriesTitleFontSize = 12;
+  double moviesPosterScale = 1.0;
+  double seriesPosterScale = 1.0;
+  bool moviesPosterScaleSaving = false;
+  bool seriesPosterScaleSaving = false;
   double channelsTitleFontSize = 11;
   bool moviesTitleFontSaving = false;
   bool seriesTitleFontSaving = false;
@@ -445,10 +449,12 @@ class _AdminPageState extends State<AdminPage> {
           .select('setting_key,setting_value')
           .inFilter('setting_key', [
             'movies_grid_columns_sham_tv', 'series_grid_columns_sham_tv', 'channels_grid_columns_sham_tv', 'catalog_grid_columns_sham_tv', 'movies_title_font_size_sham_tv', 'series_title_font_size_sham_tv', 'channels_title_font_size_sham_tv',
+            'movies_poster_scale_sham_tv', 'series_poster_scale_sham_tv',
             'movies_grid_columns', 'series_grid_columns', 'channels_grid_columns', 'catalog_grid_columns', 'movies_title_font_size', 'series_title_font_size', 'channels_title_font_size',
           ]);
       final values = <String, int>{};
       final fontValues = <String, double>{};
+      final posterScaleValues = <String, double>{};
       for (final row in rows) {
         final key = row['setting_key']?.toString() ?? '';
         final raw = row['setting_value']?.toString() ?? '';
@@ -460,6 +466,9 @@ class _AdminPageState extends State<AdminPage> {
         if (font != null && key.endsWith('_title_font_size')) {
           fontValues[key] = font.clamp(9, 18).toDouble();
         }
+        if (font != null && key.endsWith('_poster_scale_sham_tv')) {
+          posterScaleValues[key] = font.clamp(0.75, 1.35).toDouble();
+        }
       }
       if (mounted) {
         setState(() {
@@ -470,6 +479,8 @@ class _AdminPageState extends State<AdminPage> {
           moviesTitleFontSize = fontValues['movies_title_font_size_sham_tv'] ?? fontValues['movies_title_font_size'] ?? 12;
           seriesTitleFontSize = fontValues['series_title_font_size_sham_tv'] ?? fontValues['series_title_font_size'] ?? 12;
           channelsTitleFontSize = fontValues['channels_title_font_size_sham_tv'] ?? fontValues['channels_title_font_size'] ?? 11;
+          moviesPosterScale = posterScaleValues['movies_poster_scale_sham_tv'] ?? 1.0;
+          seriesPosterScale = posterScaleValues['series_poster_scale_sham_tv'] ?? 1.0;
         });
       }
     } catch (e) {
@@ -655,6 +666,85 @@ class _AdminPageState extends State<AdminPage> {
               ],
             );
           },
+        );
+      },
+    );
+  }
+
+  Future<void> saveCatalogPosterScale(String section, double value) async {
+    if (!AuthService.isLoggedIn || !AuthService.isAdmin) return;
+    final normalized = value.clamp(0.75, 1.35).toDouble();
+    final key = section == 'movies'
+        ? 'movies_poster_scale_sham_tv'
+        : 'series_poster_scale_sham_tv';
+    setState(() {
+      if (section == 'movies') {
+        moviesPosterScaleSaving = true;
+      } else {
+        seriesPosterScaleSaving = true;
+      }
+    });
+    try {
+      await AuthService.client.from('app_settings').upsert({
+        'setting_key': key,
+        'setting_value': normalized,
+      }, onConflict: 'setting_key');
+      if (!mounted) return;
+      setState(() {
+        if (section == 'movies') {
+          moviesPosterScale = normalized;
+          moviesPosterScaleSaving = false;
+        } else {
+          seriesPosterScale = normalized;
+          seriesPosterScaleSaving = false;
+        }
+      });
+      appSettingsRefreshNotifier.value++;
+      showMessage('تم حفظ حجم بوسترات ${section == 'movies' ? 'الأفلام' : 'المسلسلات'}');
+    } catch (e) {
+      if (mounted) setState(() {
+        if (section == 'movies') {
+          moviesPosterScaleSaving = false;
+        } else {
+          seriesPosterScaleSaving = false;
+        }
+      });
+      showMessage('تعذر حفظ حجم البوستر: $e', isError: true);
+    }
+  }
+
+  Widget _posterScaleControl(String section, String title, double value, bool saving) {
+    return StatefulBuilder(
+      builder: (context, setPreviewState) {
+        var preview = value;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(children: [
+              Expanded(child: Text(title, style: TextStyle(color: adminText, fontWeight: FontWeight.bold))),
+              Text('${(preview * 100).round()}%', style: TextStyle(color: adminGold, fontWeight: FontWeight.bold)),
+            ]),
+            Slider(
+              value: preview.clamp(0.75, 1.35).toDouble(),
+              min: 0.75,
+              max: 1.35,
+              divisions: 12,
+              activeColor: adminGold,
+              onChanged: saving ? null : (next) => setPreviewState(() => preview = next),
+            ),
+            Text('الصورة كاملة دون قص • معاينة الحجم', style: TextStyle(color: adminSecondaryText, fontSize: 11)),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: FilledButton.icon(
+                onPressed: saving ? null : () => saveCatalogPosterScale(section, preview),
+                style: FilledButton.styleFrom(backgroundColor: adminGold, foregroundColor: adminText),
+                icon: saving
+                    ? const SizedBox(width: 15, height: 15, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.black))
+                    : const Icon(Icons.save, size: 18),
+                label: const Text('حفظ حجم البوستر'),
+              ),
+            ),
+          ],
         );
       },
     );
@@ -1350,6 +1440,14 @@ class _AdminPageState extends State<AdminPage> {
                     saving: channelsGridColumnsSaving,
                     onChanged: (value) => saveCatalogGridColumnsSetting('channels', value),
                   ),
+                  const Divider(height: 28),
+                  Text('حجم البوستر', style: TextStyle(color: adminGold, fontWeight: FontWeight.bold, fontSize: 15)),
+                  const SizedBox(height: 6),
+                  Text('تحكم مستقل بحجم صورة الأفلام والمسلسلات داخل البطاقة، مع الحفاظ على الصورة كاملة دون قص.', style: TextStyle(color: adminSecondaryText, fontSize: 12, height: 1.4)),
+                  const SizedBox(height: 10),
+                  _posterScaleControl('movies', 'حجم بوسترات الأفلام', moviesPosterScale, moviesPosterScaleSaving),
+                  const SizedBox(height: 16),
+                  _posterScaleControl('series', 'حجم بوسترات المسلسلات', seriesPosterScale, seriesPosterScaleSaving),
                   const Divider(height: 28),
                   Text('حجم خط أسماء البطاقات', style: TextStyle(color: adminGold, fontWeight: FontWeight.bold, fontSize: 15)),
                   const SizedBox(height: 6),
