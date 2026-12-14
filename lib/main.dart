@@ -659,6 +659,30 @@ class HomePage extends StatefulWidget {
 class _HomePageState extends State<HomePage> {
   int selectedTab = 0;
   int selectedCategory = 0;
+  DateTime? _lastBackPressedAt;
+
+  void _handleSystemBack(bool didPop) {
+    if (didPop || !mounted) return;
+    if (selectedTab != 0) {
+      setState(() => selectedTab = 0);
+      _lastBackPressedAt = null;
+      return;
+    }
+    final now = DateTime.now();
+    final last = _lastBackPressedAt;
+    if (last == null || now.difference(last) > const Duration(seconds: 2)) {
+      _lastBackPressedAt = now;
+      messengerKey.currentState?.showSnackBar(
+        SnackBar(
+          content: Text(appText('اضغط زر الرجوع مرة ثانية للخروج', 'Press back again to exit', 'Çıkmak için geri tuşuna tekrar basın')),
+          duration: const Duration(seconds: 2),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+      return;
+    }
+    SystemNavigator.pop();
+  }
 
   Color get bg => AppTheme.sectionColor('home', 'background');
   Color get gold => AppTheme.sectionColor('home', 'primary');
@@ -1337,7 +1361,7 @@ class _HomePageState extends State<HomePage> {
                                   ClipRRect(
                                     borderRadius: BorderRadius.circular(30),
                                     child: SizedBox(
-                                      width: 48, height: 48,
+                                      width: 62, height: 62,
                                       child: logo.isEmpty
                                           ? ColoredBox(color: bg, child: Icon(Icons.live_tv, color: gold))
                                           : Image.network(logo, fit: BoxFit.cover,
@@ -1626,13 +1650,13 @@ class _HomePageState extends State<HomePage> {
                               borderRadius: BorderRadius.circular(14),
                               border: Border.all(color: accent.withOpacity(0.28)),
                             ),
-                            child: Icon(icon, color: accent, size: 29),
+                            child: Icon(icon, color: accent, size: 36),
                           ),
                           const SizedBox(height: 5),
-                          Text(title, style: TextStyle(color: homeText, fontSize: 17, fontWeight: FontWeight.w700)),
+                          Text(title, style: TextStyle(color: homeText, fontSize: 20, fontWeight: FontWeight.w800)),
                           const SizedBox(height: 2),
                           Text(subtitle, textAlign: TextAlign.center,
-                            style: TextStyle(color: homeSecondaryText, fontSize: 9),
+                            style: TextStyle(color: homeSecondaryText, fontSize: 11),
                             maxLines: 1, overflow: TextOverflow.ellipsis),
                         ],
                       ),
@@ -1766,6 +1790,8 @@ class _HomePageState extends State<HomePage> {
       );
     }
 
+    final categoryCardsHeight = (MediaQuery.of(context).size.height * 0.46)
+        .clamp(160.0, 230.0).toDouble();
     return Container(
       color: const Color(0xFF080E13),
       child: SingleChildScrollView(
@@ -1814,7 +1840,7 @@ class _HomePageState extends State<HomePage> {
             ),
             const SizedBox(height: 7),
             SizedBox(
-              height: 116,
+              height: categoryCardsHeight,
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
@@ -1969,7 +1995,10 @@ class _HomePageState extends State<HomePage> {
       const SizedBox.shrink(),
     ];
 
-    return Directionality(
+    return PopScope(
+      canPop: false,
+      onPopInvoked: _handleSystemBack,
+      child: Directionality(
       textDirection: appLocaleNotifier.value.languageCode == 'ar' ? TextDirection.rtl : TextDirection.ltr,
       child: Scaffold(
         backgroundColor: bg,
@@ -1979,6 +2008,7 @@ class _HomePageState extends State<HomePage> {
             children: pages,
           ),
         ),
+      ),
       ),
     );
   }
