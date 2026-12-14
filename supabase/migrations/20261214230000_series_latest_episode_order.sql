@@ -17,7 +17,7 @@ where latest.series_id = s.id
 create or replace function public.bump_series_last_episode_at()
 returns trigger
 language plpgsql
-security definer
+security invoker
 set search_path = public
 as $$
 begin
