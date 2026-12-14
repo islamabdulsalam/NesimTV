@@ -4374,9 +4374,12 @@ class _DetailsPageState extends State<DetailsPage> {
     );
   }
 
-  Map<String, String> _playbackProbeHeaders(List<Map<String, dynamic>> servers) {
-    if (servers.isEmpty) return const <String, String>{};
-    final server = servers.first;
+  Map<String, String> _playbackProbeHeaders(
+    List<Map<String, dynamic>> servers, [int serverIndex = 0]) {
+    if (servers.isEmpty || serverIndex < 0 || serverIndex >= servers.length) {
+      return const <String, String>{};
+    }
+    final server = servers[serverIndex];
     final result = <String, String>{};
     final rawHeaders = server['request_headers'];
     if (rawHeaders is Map) {
@@ -4451,7 +4454,7 @@ class _DetailsPageState extends State<DetailsPage> {
     final detectedHlsUrl = _isDirectMediaUrl(url)
         ? null
         : await StreamSourceDetector.probeHlsPlaylistUrl(
-            url, headers: _playbackProbeHeaders(servers));
+            url, headers: _playbackProbeHeaders(servers, initialServerIndex));
     if (detectedHlsUrl != null) url = detectedHlsUrl;
     if (!_isDirectMediaUrl(url) && detectedHlsUrl == null) {
       if ((contentType == 'movie' || contentType == 'episode') &&
