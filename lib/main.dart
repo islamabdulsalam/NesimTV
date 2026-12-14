@@ -9652,7 +9652,7 @@ class _ShamTVServerResolverPageState extends State<ShamTVServerResolverPage> {
                       color: Colors.black.withOpacity(0.72),
                       borderRadius: BorderRadius.circular(20),
                     ),
-                    child: const Text(
+                    child: Text(
                       'اضغط تشغيل داخل صفحة $providerName إذا لم يبدأ تلقائياً',
                       style: TextStyle(color: Colors.white, fontSize: 11),
                     ),
