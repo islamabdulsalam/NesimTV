@@ -2561,16 +2561,6 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
                     fontWeight: FontWeight.bold,
                   ),
                 ),
-                IconButton(
-                  tooltip: appText('الرئيسية', 'Home', 'Ana Sayfa'),
-                  onPressed: widget.onHome ?? () => Navigator.of(context).popUntil((route) => route.isFirst),
-                  icon: Icon(Icons.home_rounded, color: sectionPrimary),
-                ),
-                IconButton(
-                  tooltip: appText('بحث', 'Search', 'Ara'),
-                  onPressed: () => _searchFocusNode.requestFocus(),
-                  icon: Icon(Icons.search, color: sectionPrimary),
-                ),
               ],
             ),
           ),
