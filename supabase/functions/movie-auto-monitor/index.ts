@@ -387,8 +387,10 @@ Deno.serve(async (req: Request) => {
         ? Math.min(...active.map(row => Number(row.check_interval_minutes) || 60)) : 60,
       last_checked_at: group.some(row => !row.last_checked_at) ? null :
         group.map(row => new Date(row.last_checked_at).getTime()).sort((a,b)=>a-b)[0],
+      has_recent_running: group.some(row => row.last_status === "running" && row.last_started_at &&
+        Date.now() - new Date(row.last_started_at).getTime() < 20 * 60 * 1000),
     };
-  });
+  }).filter(group => !group.has_recent_running);
   const summary = {checked:0,added:0,linked:0,skipped:0,failed:0,results:[] as unknown[]};
   const now = Date.now();
   const runStartedAt = Date.now();
@@ -534,7 +536,7 @@ Deno.serve(async (req: Request) => {
       last_checked_at:finishedAt,last_error:errorMessage,last_added_count:added,
       last_status:errorMessage ? ((added + linked) > 0 ? "partial" : "failed") : ((added + linked) > 0 ? "updated" : "no_new"),
       last_run_id:runId || monitor.last_run_id,last_finished_at:finishedAt,updated_at:finishedAt,
-    }).eq("id",monitor.id);
+    }).in("id",monitor.association_ids);
     summary.checked++;
     summary.results.push({monitor_id:monitor.id,added,linked,error:errorMessage});
   }
