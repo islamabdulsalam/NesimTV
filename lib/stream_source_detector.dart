@@ -5,6 +5,8 @@ import 'dart:io';
 /// أسماء مصادر المحتوى التي يتعرّف عليها ShamTV.
 /// التعرّف على المصدر لا يعني أن كل خوادمه أو محتواه متاح دائماً.
 class StreamSourceDetector {
+  static final Set<String> _verifiedHlsPlaylistUrls = <String>{};
+
   static const List<String> supportedSourceNames = [
     'm3u8', 'mp4', 'mkv', 'php',
     'Animixplay', 'Dropbox', 'DoodStream', 'Dailymotion', 'Embed',
@@ -89,9 +91,11 @@ class StreamSourceDetector {
       final body = utf8.decode(bytes, allowMalformed: true)
           .replaceFirst('\uFEFF', '').trimLeft();
       if (!body.startsWith('#EXTM3U')) return null;
-      return response.redirects.isNotEmpty
-          ? response.redirects.last.location.toString()
-          : uri.toString();
+      final finalUrl = response.request.uri.toString();
+      _verifiedHlsPlaylistUrls
+        ..add(rawUrl.trim())
+        ..add(finalUrl);
+      return finalUrl;
     } catch (_) {
       return null;
     } finally {
@@ -104,6 +108,8 @@ class StreamSourceDetector {
     if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https')) {
       return false;
     }
+    if (_verifiedHlsPlaylistUrls.contains(rawUrl.trim()) ||
+        _verifiedHlsPlaylistUrls.contains(uri.toString())) return true;
 
     // Some live providers serve HLS playlists through dynamic PHP endpoints.
     // Let the media engine inspect the response instead of relying on its suffix.
