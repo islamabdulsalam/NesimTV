@@ -2734,12 +2734,6 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
                   padding: const EdgeInsets.fromLTRB(10, 2, 14, 2),
                   child: Row(
                     children: [
-                      IconButton(
-                        tooltip: appText('رجوع', 'Back', 'Geri'),
-                        onPressed: widget.onHome ?? () => Navigator.of(context).popUntil((route) => route.isFirst),
-                        icon: const Icon(Icons.chevron_left_rounded, color: Color(0xFF28B889), size: 30),
-                      ),
-                      const SizedBox(width: 8),
                       Text(widget.title, style: TextStyle(
                         color: sectionText, fontSize: 20, fontWeight: FontWeight.w800)),
                       const Spacer(),
