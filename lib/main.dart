@@ -16,6 +16,7 @@ import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:webview_flutter/webview_flutter.dart';
+import 'package:webview_flutter_android/webview_flutter_android.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'supabase_service.dart';
@@ -9224,7 +9225,14 @@ class _ShamTVServerResolverPageState extends State<ShamTVServerResolverPage> {
     super.initState();
     currentUrl = widget.url;
     visitedUrls.add(widget.url);
-    controller = WebViewController()
+    controller = WebViewController();
+    // Allow HTML5 players (including providers that rely on MSE) to start
+    // playback after the user's tap without requiring a second native gesture.
+    final webPlatform = controller.platform;
+    if (webPlatform is AndroidWebViewController) {
+      unawaited(webPlatform.setMediaPlaybackRequiresUserGesture(false));
+    }
+    controller
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
       ..setBackgroundColor(Colors.black)
       ..setNavigationDelegate(NavigationDelegate(
@@ -9669,6 +9677,10 @@ class _ShamTVWebPageState extends State<ShamTVWebPage> {
           if (mounted) setState(() => pageError = null);
         },
         onPageFinished: (_) async {
+          // Keep HTML5 video inline and visible in the embedded player.
+          try {
+            await controller.runJavaScript("document.querySelectorAll('video').forEach(v => { v.playsInline = true; v.setAttribute('playsinline', ''); v.setAttribute('webkit-playsinline', ''); v.controls = true; v.style.maxWidth = '100vw'; v.style.maxHeight = '100vh'; v.style.objectFit = 'contain'; });");
+          } catch (_) {}
           if (widget.playerOnly) {
             try { await controller.runJavaScript(_playerOnlyScript); } catch (_) {}
           }
