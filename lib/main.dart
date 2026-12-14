@@ -36,6 +36,15 @@ final ValueNotifier<int> authRefreshNotifier = ValueNotifier<int>(0);
 final ValueNotifier<int> channelRefreshNotifier = ValueNotifier<int>(0);
 final ValueNotifier<Locale> appLocaleNotifier = ValueNotifier<Locale>(const Locale('ar'));
 
+DateTime _seriesDisplayDate(Map<String, dynamic> item) {
+  final createdAt = DateTime.tryParse(item['created_at']?.toString() ?? '');
+  final lastEpisodeAt =
+      DateTime.tryParse(item['last_episode_at']?.toString() ?? '');
+  if (createdAt == null) return lastEpisodeAt ?? DateTime.fromMillisecondsSinceEpoch(0);
+  if (lastEpisodeAt == null) return createdAt;
+  return lastEpisodeAt.isAfter(createdAt) ? lastEpisodeAt : createdAt;
+}
+
 Future<void> applyAppOrientationPolicy([bool? forceLandscape]) async {
   final prefs = await SharedPreferences.getInstance();
   final landscapeOnly = forceLandscape ?? (prefs.getBool('shamtv_force_landscape') ?? false);
