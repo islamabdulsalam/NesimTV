@@ -86,7 +86,10 @@ class ContentPageImportService {
         RegExp(r'(^|\.)akwam\.[a-z]{2,}$').hasMatch(value);
   }
 
-  static Future<Map<String, dynamic>> inspect(String rawUrl) async {
+  static Future<Map<String, dynamic>> inspect(
+    String rawUrl, {
+    Future<List<Map<String, dynamic>>> Function(String url)? dynamicServerResolver,
+  }) async {
     if (isRejectedContentPage(rawUrl)) {
       throw const ContentPageNotImportableException(
         'تم تجاهل صفحة تسجيل الدخول أو الصفحة الرئيسية؛ أدخل رابط صفحة الفيلم أو المسلسل نفسه.',
@@ -250,6 +253,72 @@ class ContentPageImportService {
           }
         } catch (_) {
           // A single provider page may be unavailable; keep processing other servers.
+        }
+      }
+
+      // JavaScript-aware generic fallback: inspect the content page and its
+      // discovered watch/player pages in the same WebView engine for every site.
+      if (dynamicServerResolver != null) {
+        final dynamicPages = <String>{uri.toString()};
+        dynamicPages.addAll(serverPages
+            .map((entry) => entry['url']?.toString() ?? '')
+            .where((value) => value.isNotEmpty));
+        for (final dynamicPage in dynamicPages.take(12)) {
+          List<Map<String, dynamic>> candidates = [];
+          try {
+            candidates = await dynamicServerResolver(dynamicPage);
+          } catch (_) {
+            // A dynamic failure must never discard static sources.
+          }
+          for (final candidate in candidates.take(40)) {
+            final candidateUrl = candidate['url']?.toString().trim() ?? '';
+            if (candidateUrl.isEmpty) continue;
+            final candidateKind = candidate['kind']?.toString() ?? 'player_page';
+            if (candidateKind == 'stream') {
+              sources.add({
+                'url': candidateUrl,
+                'name': candidate['name']?.toString().trim().isNotEmpty == true
+                    ? candidate['name'].toString().trim()
+                    : StreamSourceDetector.sourceName(candidateUrl),
+                'kind': 'stream',
+              });
+              continue;
+            }
+            try {
+              final candidateUri = _validatedUri(candidateUrl);
+              final candidateHtml = await _fetchPublicHtml(candidateUri)
+                  .timeout(const Duration(seconds: 15));
+              final candidateSources = _extractStreamSources(candidateHtml, candidateUri);
+              if (candidateSources.isEmpty) {
+                sources.add({
+                  'url': candidateUri.toString(),
+                  'name': candidate['name']?.toString().trim().isNotEmpty == true
+                      ? candidate['name'].toString().trim()
+                      : StreamSourceDetector.sourceName(candidateUri.toString()),
+                  'kind': 'player_page',
+                });
+              } else {
+                sources.addAll(candidateSources.map((source) => {
+                  ...source,
+                  'name': candidate['name']?.toString().trim().isNotEmpty == true
+                      ? '${candidate['name']} - ${source['name'] ?? candidateUri.host}'
+                      : source['name'],
+                }));
+              }
+            } catch (_) {
+              // Preserve the public player URL when the provider blocks static inspection.
+              try {
+                final candidateUri = _validatedUri(candidateUrl);
+                sources.add({
+                  'url': candidateUri.toString(),
+                  'name': candidate['name']?.toString().trim().isNotEmpty == true
+                      ? candidate['name'].toString().trim()
+                      : StreamSourceDetector.sourceName(candidateUri.toString()),
+                  'kind': 'player_page',
+                });
+              } catch (_) {}
+            }
+          }
         }
       }
 
