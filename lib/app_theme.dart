@@ -119,6 +119,9 @@ class AppTheme {
     'packageBorder': 'حواف أزرار الباقات',
   };
 
+  static const String settingsSuffix = 'sham_tv_plus';
+  static const String settingKey = 'app_theme_palette_sham_tv_plus';
+
   static final ValueNotifier<int> revision = ValueNotifier<int>(0);
   static Map<String, String> _colors = Map<String, String>.from(defaults);
 
@@ -162,7 +165,7 @@ class AppTheme {
       final row = await Supabase.instance.client
           .from('app_settings')
           .select('setting_value')
-          .eq('setting_key', 'app_theme_palette')
+          .eq('setting_key', settingKey)
           .maybeSingle();
       final value = row?['setting_value'];
       if (value is Map) {
@@ -177,7 +180,7 @@ class AppTheme {
   static Future<void> save(Map<String, String> values) async {
     final normalized = normalize(values);
     await Supabase.instance.client.from('app_settings').upsert({
-      'setting_key': 'app_theme_palette',
+      'setting_key': settingKey,
       'setting_value': normalized,
     }, onConflict: 'setting_key');
     _colors = normalized;
