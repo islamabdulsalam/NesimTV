@@ -334,17 +334,23 @@ Deno.serve(async (req: Request) => {
   const monitors: any[] = [];
   for (const ids of chunks(enabledSeriesIds, 100)) {
     let query = db.from("series_source_monitors")
-      .select("id,series_id,source_url,season_number,check_interval_minutes,last_checked_at,last_run_id")
+      .select("id,series_id,source_url,season_number,check_interval_minutes,last_checked_at,last_run_id,last_status,last_started_at")
       .eq("is_active",true).in("series_id",ids)
-      .order("last_checked_at",{ascending:true,nullsFirst:true}).limit(2);
+      .order("last_checked_at",{ascending:true,nullsFirst:true}).limit(500);
     if (runId) query = query.neq("last_run_id",runId);
     const {data,error} = await query;
     if (error) return json({error:error.message,stage:"series_monitors"},500);
     monitors.push(...(data || []));
   }
-  monitors.sort((a,b) => (a.last_checked_at ? Date.parse(a.last_checked_at) : 0) -
+  const runningLeaseMs = 20 * 60 * 1000;
+  const eligibleMonitors = monitors.filter((monitor:any) =>
+    monitor.last_status !== "running" || !monitor.last_started_at ||
+    Date.now() - Date.parse(monitor.last_started_at) >= runningLeaseMs
+  );
+  eligibleMonitors.sort((a,b) => (a.last_checked_at ? Date.parse(a.last_checked_at) : 0) -
     (b.last_checked_at ? Date.parse(b.last_checked_at) : 0));
-  monitors.splice(2);
+  eligibleMonitors.splice(2);
+  monitors.splice(0,monitors.length,...eligibleMonitors);
   const now = Date.now();
   const summary = {checked:0,added:0,skipped:0,failed:0,results:[] as unknown[]};
   let processedSeriesMonitors = 0;
@@ -456,7 +462,7 @@ Deno.serve(async (req: Request) => {
   }));
 
   let sectionQuery = db.from("series_section_monitors")
-    .select("id,package_id,source_url,category,check_interval_minutes,last_checked_at,last_run_id")
+    .select("id,package_id,source_url,category,check_interval_minutes,last_checked_at,last_run_id,last_status,last_started_at")
     .eq("is_active",true).order("last_checked_at",{ascending:true,nullsFirst:true}).limit(500);
   if (runId) sectionQuery = sectionQuery.neq("last_run_id",runId);
   const {data:sectionMonitors,error:sectionListError}=await sectionQuery;
@@ -474,7 +480,9 @@ Deno.serve(async (req: Request) => {
     check_interval_minutes: Math.min(...group.map(row => Number(row.check_interval_minutes) || 60)),
     last_checked_at: group.some(row => !row.last_checked_at) ? null :
       group.map(row => new Date(row.last_checked_at).getTime()).sort((a,b)=>a-b)[0],
-  }));
+    has_recent_running: group.some(row => row.last_status === "running" && row.last_started_at &&
+      Date.now() - new Date(row.last_started_at).getTime() < runningLeaseMs),
+  })).filter(group => !group.has_recent_running);
   let processedSectionMonitors = 0;
   for(const monitor of groupedSectionMonitors){
     if (processedSectionMonitors >= 1) break;
