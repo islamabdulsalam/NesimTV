@@ -164,10 +164,15 @@ class DynamicSiteScanner {
     });
   };
   collect();
-  const controls = Array.from(document.querySelectorAll('button,[role="button"],[data-server]'))
-    .filter(el => serverWords.test(clean(el.innerText || el.textContent) + ' ' +
-      (el.className || '') + ' ' + (el.id || '') + ' ' +
-      (el.getAttribute('data-server') || '')))
+  const controls = Array.from(document.querySelectorAll('a,button,[role="button"],[data-server]'))
+    .filter(el => {
+      const href = (el.getAttribute('href') || '').trim().toLowerCase();
+      const label = clean(el.innerText || el.textContent) + ' ' +
+        (el.className || '') + ' ' + (el.id || '') + ' ' +
+        (el.getAttribute('data-server') || '');
+      return serverWords.test(label) &&
+        (el.tagName !== 'A' || !href || href === '#' || href.startsWith('javascript:'));
+    })
     .slice(0, 20);
   (async () => {
     for (const el of controls) {
