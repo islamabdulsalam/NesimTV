@@ -475,7 +475,7 @@ class _AdminPageState extends State<AdminPage> {
           fontValues[key] = font.clamp(9, 18).toDouble();
         }
         if (font != null && key.endsWith('_poster_scale_sham_tv')) {
-          posterScaleValues[key] = font.clamp(0.75, 1.35).toDouble();
+          posterScaleValues[key] = font.clamp(0.35, 2.0).toDouble();
         }
       }
       if (mounted) {
@@ -681,7 +681,7 @@ class _AdminPageState extends State<AdminPage> {
 
   Future<void> saveCatalogPosterScale(String section, double value) async {
     if (!AuthService.isLoggedIn || !AuthService.isAdmin) return;
-    final normalized = value.clamp(0.75, 1.35).toDouble();
+    final normalized = value.clamp(0.35, 2.0).toDouble();
     final key = section == 'movies'
         ? 'movies_poster_scale_sham_tv'
         : 'series_poster_scale_sham_tv';
@@ -733,10 +733,10 @@ class _AdminPageState extends State<AdminPage> {
               Text('${(preview * 100).round()}%', style: TextStyle(color: adminGold, fontWeight: FontWeight.bold)),
             ]),
             Slider(
-              value: preview.clamp(0.75, 1.35).toDouble(),
-              min: 0.75,
-              max: 1.35,
-              divisions: 12,
+              value: preview.clamp(0.35, 2.0).toDouble(),
+              min: 0.35,
+              max: 2.0,
+              divisions: 33,
               activeColor: adminGold,
               onChanged: saving ? null : (next) => setPreviewState(() => preview = next),
             ),
