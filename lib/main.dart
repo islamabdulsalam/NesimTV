@@ -2577,11 +2577,11 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
                     physics: const AlwaysScrollableScrollPhysics(),
                     padding: const EdgeInsets.fromLTRB(10, 8, 10, 20),
                   gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                    // لكل قسم عدد أعمدة مستقل محفوظ في إعداداته.
+                    // Keep each poster and its title as one fixed-height card.
                     crossAxisCount: gridColumns,
-                    childAspectRatio: 0.54,
-                    crossAxisSpacing: 7,
-                    mainAxisSpacing: 12,
+                    childAspectRatio: 0.48,
+                    crossAxisSpacing: 6,
+                    mainAxisSpacing: 8,
                   ),
                   itemCount: contents.length,
                   itemBuilder: (context, index) {
@@ -2592,10 +2592,10 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
                           Expanded(child: _poster(item, width: double.infinity)),
-                          const SizedBox(height: 6),
                           Container(
-                            width: double.infinity,
-                            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 7),
+                            height: 42,
+                            alignment: Alignment.center,
+                            padding: const EdgeInsets.symmetric(horizontal: 4),
                             decoration: BoxDecoration(
                               color: AppTheme.color('mediaTitleBackground'),
                               borderRadius: const BorderRadius.vertical(bottom: Radius.circular(8)),
@@ -2609,9 +2609,7 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
                               style: TextStyle(
                                 color: AppTheme.color('mediaTitleText'),
                                 fontWeight: FontWeight.bold,
-                                fontSize: (titleFontSize *
-                                    (5 / gridColumns).clamp(0.78, 1.22).toDouble())
-                                    .clamp(9, 18).toDouble(),
+                                fontSize: titleFontSize.clamp(9, 18).toDouble(),
                                 height: 1.12,
                               ),
                             ),
