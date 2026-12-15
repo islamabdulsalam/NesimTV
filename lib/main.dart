@@ -481,22 +481,14 @@ Future<void> openWatchRecord(BuildContext context, Map<String, dynamic> record) 
         // watch attempt. The resolver removes it only after a healthy replacement
         // has been found and saved; otherwise this saved row remains as fallback.
         if (type == 'movie' || type == 'episode') {
-          final refreshFuture = refreshManagedPlaybackSource(
+          // Start refreshing Akwam-managed sources in the background. Never
+          // delay opening a server that is already saved and playable.
+          unawaited(refreshManagedPlaybackSource(
             contentType: type,
             contentId: id,
             failedServerId: servers.isNotEmpty ? valueOf(servers.first['id']).trim() : '',
             rotateOnly: true,
-          );
-          // Wait for the refreshed server result so the Watch action can use it.
-          // The 22-second cap prevents an unresponsive source site from blocking playback indefinitely.
-          final freshServers = await refreshFuture.timeout(
-            const Duration(seconds: 22),
-            onTimeout: () => <Map<String, dynamic>>[],
-          );
-          if (!context.mounted) return;
-          if (freshServers.isNotEmpty) {
-            servers = mergePlaybackServerLists(servers, freshServers);
-          }
+          ).then<void>((_) {}));
         }
       } catch (_) {
         // إذا تعذر جلب السيرفرات نجرّب رابط التشغيل المحفوظ مع المحتوى.
@@ -4371,22 +4363,14 @@ class _DetailsPageState extends State<DetailsPage> {
         contentId: contentId,
       );
       if (contentType == 'movie' || contentType == 'episode') {
-        final refreshFuture = refreshManagedPlaybackSource(
+        // Refresh in the background; the player receives the complete cached
+        // server list immediately and performs fresh resolution only on failure.
+        unawaited(refreshManagedPlaybackSource(
           contentType: contentType,
           contentId: contentId,
           failedServerId: servers.isNotEmpty ? valueOf(servers.first['id']).trim() : '',
           rotateOnly: true,
-        );
-        // Wait for the refreshed server result so the Watch action can use it.
-        // A timeout falls back to the previously saved server.
-        final freshServers = await refreshFuture.timeout(
-          const Duration(seconds: 22),
-          onTimeout: () => <Map<String, dynamic>>[],
-        );
-        if (!mounted) return;
-        if (freshServers.isNotEmpty) {
-            servers = mergePlaybackServerLists(servers, freshServers);
-          }
+        ).then<void>((_) {}));
       }
     } catch (e) {
       if (!mounted) return;
@@ -7366,18 +7350,16 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
     try {
       final savedServers = await SupabaseService.getPlaybackServers(contentType: 'episode', contentId: id);
       if (!mounted) return;
-      final refreshFuture = refreshManagedPlaybackSource(
+      // Keep the next episode ready immediately from its cached servers.
+      // Source refresh runs in the background and failover can request fresh
+      // candidates if every cached server fails.
+      unawaited(refreshManagedPlaybackSource(
         contentType: 'episode',
         contentId: id,
         failedServerId: savedServers.isNotEmpty ? valueOf(savedServers.first['id']).trim() : '',
         rotateOnly: true,
-      );
-      final freshServers = await refreshFuture.timeout(
-        const Duration(seconds: 22),
-        onTimeout: () => <Map<String, dynamic>>[],
-      );
-      if (!mounted) return;
-      final servers = mergePlaybackServerLists(savedServers, freshServers);
+      ).then<void>((_) {}));
+      final servers = savedServers;
       final directServers = servers.where((server) =>
         StreamSourceDetector.isDirectMediaUrl(valueOf(server['stream_url']).trim())).toList();
       final nonDirectServers = servers.where((server) =>
