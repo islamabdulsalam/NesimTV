@@ -481,9 +481,7 @@ class ShamTVBackgroundImportService {
         final sourceAlreadyExists = itemUrl.trim().isNotEmpty && known.any(
           (record) => record['source_page_url']?.toString().trim() == itemUrl.trim(),
         );
-        final detectedSeason = type == 'series'
-            ? _extractSeasonNumber('$title $itemUrl')
-            : null;
+        final detectedSeason = _extractSeasonNumber('$title $itemUrl');
         final baseTitle = _comparisonTitle(title);
         final exactTitleMatches = baseTitle.isEmpty
             ? <Map<String, dynamic>>[]
@@ -506,7 +504,7 @@ class ShamTVBackgroundImportService {
             }
           } else {
             sameVariantAlreadyImported = exactTitleMatches.any((record) =>
-              _extractSeasonNumber('${record['title'] ?? ''} ${record['source_page_url'] ?? ''}') == detectedSeason);
+              (_extractSeasonNumber('${record['title'] ?? ''} ${record['source_page_url'] ?? ''}') ?? 1) == detectedSeason);
           }
         }
         if (sourceAlreadyExists) {
