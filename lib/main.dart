@@ -2464,7 +2464,7 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
     final url = valueOf(item['poster_url']);
     final displayWidth = width.isFinite ? width * posterScale : width;
     return ClipRRect(
-      borderRadius: BorderRadius.circular(8),
+      borderRadius: const BorderRadius.vertical(top: Radius.circular(8)),
       child: SizedBox(
         width: displayWidth,
         child: AspectRatio(
