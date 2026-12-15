@@ -820,7 +820,19 @@ class ContentPageImportService {
       return true;
     }
 
-    void add(String? raw, {required String kind, required bool embed}) {
+    String qualityLabel(String value) {
+      final match = RegExp(r'(2160p|4k|1440p|1080p|720p|480p|360p|240p)',
+          caseSensitive: false).firstMatch(value);
+      if (match == null) return '';
+      final raw = match.group(1)!.toLowerCase();
+      return raw == '4k' ? '2160p' : raw;
+    }
+
+    void add(String? raw, {
+      required String kind,
+      required bool embed,
+      String qualityHint = '',
+    }) {
       if (raw == null || raw.trim().isEmpty) return;
       final cleaned = raw.trim().replaceAll('&amp;', '&').replaceAll(r'\/', '/');
       final resolved = Uri.tryParse(cleaned);
@@ -830,10 +842,13 @@ class ContentPageImportService {
           (embed ? !isPlayerEmbed(uri) : !isDirectMedia(uri))) return;
       try { _validatedUri(uri.toString()); } catch (_) { return; }
       final url = uri.toString();
+      final quality = qualityLabel('$qualityHint $url');
+      final providerName = StreamSourceDetector.sourceName(url);
       found[url] = {
         'url': url,
-        'name': StreamSourceDetector.sourceName(url),
+        'name': quality.isEmpty ? providerName : '$quality - $providerName',
         'kind': isDirectMedia(uri) ? 'media' : kind,
+        if (quality.isNotEmpty) 'quality': quality,
       };
     }
 
@@ -845,8 +860,12 @@ class ContentPageImportService {
     }
     for (final match in RegExp(r'<(?:video|source)\b[^>]*>', caseSensitive: false).allMatches(html)) {
       final attrs = _attributes(match.group(0)!);
+      final qualityHint = [
+        attrs['label'], attrs['title'], attrs['data-title'], attrs['data-quality'],
+        attrs['quality'], attrs['data-res'], attrs['res'], attrs['aria-label'],
+      ].whereType<String>().join(' ');
       for (final key in ['src','data-src','data-lazy-src','data-url','data-file']) {
-        add(attrs[key], kind: 'media', embed: false);
+        add(attrs[key], kind: 'media', embed: false, qualityHint: qualityHint);
       }
     }
     final normalized = html.replaceAll(r'\/', '/').replaceAll(r'\u0026', '&').replaceAll('&amp;', '&');
@@ -855,7 +874,10 @@ class ContentPageImportService {
       caseSensitive: false,
     );
     for (final match in directPattern.allMatches(normalized)) {
-      add(match.group(0), kind: 'media', embed: false);
+      final contextStart = (match.start - 140).clamp(0, normalized.length);
+      final contextEnd = (match.end + 140).clamp(0, normalized.length);
+      add(match.group(0), kind: 'media', embed: false,
+          qualityHint: normalized.substring(contextStart, contextEnd));
       if (found.length >= 80) break;
     }
     return found.values.take(80).toList();
