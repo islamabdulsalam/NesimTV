@@ -8903,11 +8903,18 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
               width: 36,
               height: 36,
               child: Center(
-                child: Text('S${index + 1}',
-                  style: TextStyle(
-                    color: active ? Colors.black : Colors.white,
-                    fontSize: 12,
-                    fontWeight: FontWeight.bold,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 2),
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(name.trim().isEmpty ? 'S${index + 1}' : name.trim().toUpperCase(),
+                      maxLines: 1,
+                      style: TextStyle(
+                        color: active ? Colors.black : Colors.white,
+                        fontSize: 12,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
                   ),
                 ),
               ),
