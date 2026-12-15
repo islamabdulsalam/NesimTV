@@ -8073,14 +8073,9 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
             : <Map<String, dynamic>>[];
 
         if (payload is Map && payload['success'] == true && newServers.isNotEmpty) {
-          // Put the newest discovered sources first, but keep every saved
-          // alternative available in the player after a refresh/failover.
-          final merged = <String, Map<String, dynamic>>{};
-          for (final server in [...newServers, ..._runtimeServers]) {
-            final key = valueOf(server['stream_url']).trim();
-            if (key.isNotEmpty) merged.putIfAbsent(key, () => server);
-          }
-          _runtimeServers = merged.values.toList();
+          // The source function returns the verified replacement set after
+          // stale Akwam-managed rows have been removed from the database.
+          _runtimeServers = newServers;
           currentServerIndex = 0;
           _failedServers.clear();
           final nextUrl = valueOf(_runtimeServers.first['stream_url']).trim();
