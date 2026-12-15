@@ -7876,70 +7876,71 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
       if (id.isEmpty) continue;
 
       try {
-        final servers = await SupabaseService.getPlaybackServers(
+        final loaded = await SupabaseService.getPlaybackServers(
           contentType: 'channel',
           contentId: id,
         );
-        final playable = servers.where((server) =>
-          StreamSourceDetector.isDirectMediaUrl(
-            valueOf(server['stream_url']).trim(),
-          )).toList();
-        final candidates = playable.isNotEmpty ? playable : servers;
-        final first = candidates.cast<Map<String, dynamic>?>().firstWhere(
-          (server) => server != null &&
-              valueOf(server['stream_url']).trim().isNotEmpty &&
-              StreamSourceDetector.isDirectMediaUrl(
-                valueOf(server['stream_url']).trim(),
-              ),
-          orElse: () => null,
-        );
-        final nextUrl = valueOf(first?['stream_url']).trim();
-        if (nextUrl.isEmpty) continue;
-
-        _runtimeServers = candidates
+        final candidates = loaded
             .map((server) => Map<String, dynamic>.from(server))
+            .where((server) => valueOf(server['stream_url']).trim().isNotEmpty)
             .toList();
-        _failedServers.clear();
-        currentServerIndex = _runtimeServers.indexWhere(
-          (server) => valueOf(server['stream_url']).trim() == nextUrl,
-        );
-        if (currentServerIndex < 0) currentServerIndex = 0;
-        _currentChannelIndex = nextIndex;
-        _currentChannelId = id;
-        _channelOverlayItems = [];
-        _currentChannelTitle = valueOf(
-          channel['name'],
-          appText('قناة', 'Channel', 'Kanal'),
-        );
-        _sourceRefreshAttempted = false;
-        _currentPlaybackUrl = nextUrl;
-        _qualityMasterUrl = nextUrl;
-        _qualityMasterServerIndex = currentServerIndex;
-        _selectedQualityVariant = null;
-        _qualityVariants = const [];
-        if (mounted) {
-          setState(() {
-            opening = true;
-            error = null;
-            controlsVisible = true;
+        if (candidates.isEmpty && valueOf(channel['stream_url']).trim().isNotEmpty) {
+          candidates.add({
+            'server_name': 'البث الأساسي',
+            'stream_url': valueOf(channel['stream_url']).trim(),
           });
         }
 
-        await player.open(
-          Media(nextUrl, httpHeaders: _headersForServer(currentServerIndex)),
-        ).timeout(const Duration(seconds: 20));
-        if (!mounted) return false;
-        await _savePreferredServer();
-        unawaited(_loadCurrentChannelOverlay());
-        setState(() {
-          opening = false;
-          error = null;
-        });
-        _showControls();
-        unawaited(_loadHlsQualityVariants());
-        return true;
+        for (var candidateIndex = 0; candidateIndex < candidates.length; candidateIndex++) {
+          final rawUrl = valueOf(candidates[candidateIndex]['stream_url']).trim();
+          final nextUrl = await _prepareChannelServerUrl(rawUrl, candidateIndex);
+          if (nextUrl == null || nextUrl.isEmpty) continue;
+
+          _runtimeServers = candidates;
+          currentServerIndex = candidateIndex;
+          _currentChannelIndex = nextIndex;
+          _currentChannelId = id;
+          _channelOverlayItems = [];
+          _currentChannelTitle = valueOf(
+            channel['name'],
+            appText('قناة', 'Channel', 'Kanal'),
+          );
+          _sourceRefreshAttempted = false;
+          _failedServers.clear();
+          _currentPlaybackUrl = nextUrl;
+          _qualityMasterUrl = nextUrl;
+          _qualityMasterServerIndex = candidateIndex;
+          _selectedQualityVariant = null;
+          _qualityVariants = const [];
+          if (mounted) {
+            setState(() {
+              opening = true;
+              error = null;
+              controlsVisible = true;
+            });
+          }
+
+          try {
+            await player.open(
+              Media(nextUrl, httpHeaders: _headersForServer(candidateIndex, nextUrl)),
+            ).timeout(const Duration(seconds: 20));
+            if (!mounted) return true;
+            await _savePreferredServer();
+            unawaited(_loadCurrentChannelOverlay());
+            setState(() {
+              opening = false;
+              error = null;
+              controlsVisible = true;
+            });
+            _showControls();
+            unawaited(_loadHlsQualityVariants());
+            return true;
+          } catch (_) {
+            continue;
+          }
+        }
       } catch (_) {
-        // Skip an unavailable channel and continue with the next one.
+        // Try the next channel if this channel has no working source.
       }
     }
 
@@ -7956,7 +7957,6 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
         ),
       );
     }
-    // Keep the player open even when every remaining channel is unavailable.
     return true;
   }
 
