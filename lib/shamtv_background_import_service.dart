@@ -294,7 +294,6 @@ class ShamTVBackgroundImportService {
         .from('playback_servers')
         .select('stream_url')
         .eq(parentColumn, parentId));
-    final knownUrls = existingRows
         .map((row) => row['stream_url']?.toString() ?? '')
         .where((url) => url.isNotEmpty)
         .toSet();
