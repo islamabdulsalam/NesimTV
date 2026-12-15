@@ -763,7 +763,7 @@ class _ContentImportPageState extends State<ContentImportPage> {
 
         final currentServers = await AuthService.client
             .from('playback_servers')
-            .select('id,stream_url,sort_order')
+            .select('id,stream_url,sort_order,source_page_url')
             .eq('episode_id', episodeId)
             .order('sort_order');
         if (servers.isNotEmpty) {
@@ -802,10 +802,15 @@ class _ContentImportPageState extends State<ContentImportPage> {
           if (!keepUrls.every(savedUrls.contains)) {
             throw Exception('تعذّر التأكد من حفظ السيرفرات الجديدة؛ احتُفظ بالروابط القديمة');
           }
-          for (final old in currentServers) {
-            if (!keepUrls.contains(old['stream_url']?.toString() ?? '')) {
-              await AuthService.client.from('playback_servers')
-                  .delete().eq('id', old['id']);
+          final sourcePageUrl = emptyNull(episode['source_page_url'])?.toString() ?? '';
+          if (sourcePageUrl.isNotEmpty) {
+            for (final old in currentServers) {
+              final oldSource = old['source_page_url']?.toString().trim() ?? '';
+              if (oldSource == sourcePageUrl &&
+                  !keepUrls.contains(old['stream_url']?.toString() ?? '')) {
+                await AuthService.client.from('playback_servers')
+                    .delete().eq('id', old['id']);
+              }
             }
           }
           savedServers += newRows.length;
