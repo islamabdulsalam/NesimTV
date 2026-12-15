@@ -591,6 +591,7 @@ class ShamTVBackgroundImportService {
                 for (var i = 0; i < sources.length; i++)
                   {
                     'movie_id': id,
+                    'source_page_url': _nullIfEmpty(item['page_url']),
                     'server_name': _nullIfEmpty(sources[i]['name']) ?? ('السيرفر ' + (i + 1).toString()),
                     'stream_url': sources[i]['url'].toString(),
                     'sort_order': i, 'is_active': true,
