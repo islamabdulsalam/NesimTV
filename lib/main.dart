@@ -2761,11 +2761,11 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
                           effectiveGridColumns;
                       // Fill each grid cell: previously the narrower centered
                       // card left large unused gaps between neighboring posters.
-                      final posterImageHeight = gridCellWidth / 0.68;
-                      final desiredRowHeight = posterImageHeight + 42;
-                      final rowHeight = desiredRowHeight
-                          .clamp(105.0, ((constraints.maxHeight - 20) / 2))
-                          .toDouble();
+                      final maxRowHeight = ((constraints.maxHeight - 20) / 2)
+                          .clamp(105.0, 360.0).toDouble();
+                      final posterImageHeight = (gridCellWidth / 0.68)
+                          .clamp(80.0, maxRowHeight - 42).toDouble();
+                      final rowHeight = posterImageHeight + 42;
                       final posterBaseWidth = gridCellWidth / posterScale;
                       return NotificationListener<ScrollNotification>(
                         onNotification: (notification) {
