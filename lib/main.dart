@@ -2780,39 +2780,35 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
                           final item = contents[index];
                           return GestureDetector(
                             onTap: () => widget.onSelect(item),
-                            child: Center(
-                              child: SizedBox(
-                                width: scaledPosterCardWidth,
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                                  children: [
-                                    _poster(item, width: posterCardWidth),
-                                    const SizedBox(height: 6),
-                                    Container(
-                                      width: double.infinity,
-                                  padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 7),
-                                  decoration: BoxDecoration(
-                                    color: AppTheme.color('mediaTitleBackground'),
-                                    borderRadius: const BorderRadius.vertical(bottom: Radius.circular(8)),
-                                  ),
-                                  child: Text(
-                                    valueOf(item['title'],
-                                        appText('بدون عنوان', 'Untitled', 'Başlıksız')),
-                                    maxLines: 2,
-                                    overflow: TextOverflow.ellipsis,
-                                    textAlign: TextAlign.center,
-                                    style: TextStyle(
-                                      color: AppTheme.color('mediaTitleText'),
-                                      fontWeight: FontWeight.bold,
-                                      fontSize: (titleFontSize *
-                                          (5 / gridColumns).clamp(0.78, 1.22).toDouble())
-                                          .clamp(9, 18).toDouble(),
-                                      height: 1.12,
+                            child: SizedBox(
+                              width: double.infinity,
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  Expanded(child: _poster(item, width: posterCardWidth)),
+                                  Container(
+                                    height: 42,
+                                    alignment: Alignment.center,
+                                    padding: const EdgeInsets.symmetric(horizontal: 4),
+                                    decoration: BoxDecoration(
+                                      color: AppTheme.color('mediaTitleBackground'),
+                                      borderRadius: const BorderRadius.vertical(bottom: Radius.circular(8)),
+                                    ),
+                                    child: Text(
+                                      valueOf(item['title'],
+                                          appText('بدون عنوان', 'Untitled', 'Başlıksız')),
+                                      maxLines: 2,
+                                      overflow: TextOverflow.ellipsis,
+                                      textAlign: TextAlign.center,
+                                      style: TextStyle(
+                                        color: AppTheme.color('mediaTitleText'),
+                                        fontWeight: FontWeight.bold,
+                                        fontSize: titleFontSize.clamp(9, 18).toDouble(),
+                                        height: 1.12,
+                                      ),
                                     ),
                                   ),
-                                    ),
-                                  ],
-                                ),
+                                ],
                               ),
                             ),
                           );
