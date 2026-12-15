@@ -2756,20 +2756,17 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
                       // Show two rows at a time. The admin setting controls
                       // how many posters appear across each row; remaining
                       // posters are reached by vertical scrolling.
-                      final rowHeight = ((constraints.maxHeight - 42) / 2).clamp(105.0, 260.0).toDouble();
-                      final gridCellWidth = ((constraints.maxWidth - 20 -
-                              (effectiveGridColumns - 1) * 6) /
-                          effectiveGridColumns);
-                      // Keep the poster's natural 0.68 portrait ratio. The
-                      // card width is derived from the available poster height,
-                      // so the image and title panel always have the same width.
-                      final naturalPosterWidth = (rowHeight - 42) * 0.68;
-                      final posterCardWidth = ((gridCellWidth < naturalPosterWidth
-                          ? gridCellWidth
-                          : naturalPosterWidth) * posterScale)
-                          .clamp(72.0, gridCellWidth).toDouble();
-                      final posterBaseWidth = posterCardWidth / posterScale;
-                      final posterImageHeight = posterCardWidth / 0.68;
+                      final gridCellWidth = (constraints.maxWidth - 12 -
+                              (effectiveGridColumns - 1) * 4) /
+                          effectiveGridColumns;
+                      // Fill each grid cell: previously the narrower centered
+                      // card left large unused gaps between neighboring posters.
+                      final posterImageHeight = gridCellWidth / 0.68;
+                      final desiredRowHeight = posterImageHeight + 42;
+                      final rowHeight = desiredRowHeight
+                          .clamp(105.0, ((constraints.maxHeight - 20) / 2))
+                          .toDouble();
+                      final posterBaseWidth = gridCellWidth / posterScale;
                       return NotificationListener<ScrollNotification>(
                         onNotification: (notification) {
                           if (notification.metrics.axis == Axis.vertical &&
@@ -2782,29 +2779,28 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
                         child: GridView.builder(
                         scrollDirection: Axis.vertical,
                         physics: const AlwaysScrollableScrollPhysics(),
-                        padding: const EdgeInsets.fromLTRB(10, 8, 10, 20),
+                        padding: const EdgeInsets.fromLTRB(6, 6, 6, 16),
                         gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
                           crossAxisCount: effectiveGridColumns,
                           mainAxisExtent: rowHeight,
-                          crossAxisSpacing: 7,
-                          mainAxisSpacing: 12,
+                          crossAxisSpacing: 4,
+                          mainAxisSpacing: 5,
                         ),
                         itemCount: contents.length,
                         itemBuilder: (context, index) {
                           final item = contents[index];
                           return GestureDetector(
                             onTap: () => widget.onSelect(item),
-                            child: Center(
-                              child: SizedBox(
-                                width: posterCardWidth,
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                                  children: [
-                                    SizedBox(
-                                      width: posterCardWidth,
-                                      height: posterImageHeight,
-                                      child: _poster(item, width: posterBaseWidth),
-                                    ),
+                            child: SizedBox(
+                              width: double.infinity,
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  SizedBox(
+                                    width: double.infinity,
+                                    height: posterImageHeight,
+                                    child: _poster(item, width: posterBaseWidth),
+                                  ),
                                     Container(
                                       height: 42,
                                       alignment: Alignment.center,
@@ -2827,8 +2823,7 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
                                         ),
                                       ),
                                     ),
-                                  ],
-                                ),
+                                ],
                               ),
                             ),
                           );
