@@ -2746,13 +2746,18 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
                       // how many posters appear across each row; remaining
                       // posters are reached by vertical scrolling.
                       final rowHeight = ((constraints.maxHeight - 42) / 2).clamp(105.0, 260.0).toDouble();
-                      // Keep Plus poster width close to the regular app's
-                      // regular app's default poster width instead of stretching across
-                      // the much wider landscape grid cells.
                       final gridCellWidth = ((constraints.maxWidth - 20 -
                               (effectiveGridColumns - 1) * 6) /
                           effectiveGridColumns);
-                      final posterCardWidth = gridCellWidth;
+                      // Keep the poster's natural 0.68 portrait ratio. The
+                      // card width is derived from the available poster height,
+                      // so the image and title panel always have the same width.
+                      final posterCardWidth = (math.min(
+                        gridCellWidth,
+                        (rowHeight - 42) * 0.68,
+                      ) * posterScale).clamp(72.0, gridCellWidth).toDouble();
+                      final posterBaseWidth = posterCardWidth / posterScale;
+                      final posterImageHeight = posterCardWidth / 0.68;
                       return NotificationListener<ScrollNotification>(
                         onNotification: (notification) {
                           if (notification.metrics.axis == Axis.vertical &&
@@ -2777,35 +2782,41 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
                           final item = contents[index];
                           return GestureDetector(
                             onTap: () => widget.onSelect(item),
-                            child: SizedBox(
-                              width: double.infinity,
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.stretch,
-                                children: [
-                                  Expanded(child: _poster(item, width: posterCardWidth)),
-                                  Container(
-                                    height: 42,
-                                    alignment: Alignment.center,
-                                    padding: const EdgeInsets.symmetric(horizontal: 4),
-                                    decoration: BoxDecoration(
-                                      color: AppTheme.color('mediaTitleBackground'),
-                                      borderRadius: const BorderRadius.vertical(bottom: Radius.circular(8)),
+                            child: Center(
+                              child: SizedBox(
+                                width: posterCardWidth,
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                                  children: [
+                                    SizedBox(
+                                      width: posterCardWidth,
+                                      height: posterImageHeight,
+                                      child: _poster(item, width: posterBaseWidth),
                                     ),
-                                    child: Text(
-                                      valueOf(item['title'],
-                                          appText('بدون عنوان', 'Untitled', 'Başlıksız')),
-                                      maxLines: 2,
-                                      overflow: TextOverflow.ellipsis,
-                                      textAlign: TextAlign.center,
-                                      style: TextStyle(
-                                        color: AppTheme.color('mediaTitleText'),
-                                        fontWeight: FontWeight.bold,
-                                        fontSize: titleFontSize.clamp(9, 18).toDouble(),
-                                        height: 1.12,
+                                    Container(
+                                      height: 42,
+                                      alignment: Alignment.center,
+                                      padding: const EdgeInsets.symmetric(horizontal: 4),
+                                      decoration: BoxDecoration(
+                                        color: AppTheme.color('mediaTitleBackground'),
+                                        borderRadius: const BorderRadius.vertical(bottom: Radius.circular(8)),
+                                      ),
+                                      child: Text(
+                                        valueOf(item['title'],
+                                            appText('بدون عنوان', 'Untitled', 'Başlıksız')),
+                                        maxLines: 2,
+                                        overflow: TextOverflow.ellipsis,
+                                        textAlign: TextAlign.center,
+                                        style: TextStyle(
+                                          color: AppTheme.color('mediaTitleText'),
+                                          fontWeight: FontWeight.bold,
+                                          fontSize: titleFontSize.clamp(9, 18).toDouble(),
+                                          height: 1.12,
+                                        ),
                                       ),
                                     ),
-                                  ),
-                                ],
+                                  ],
+                                ),
                               ),
                             ),
                           );
