@@ -949,50 +949,36 @@ class _ContentImportPageState extends State<ContentImportPage> {
           setState(() => duplicates++);
           continue;
         }
-        final similarMatches = existingRecords.map((record) {
-          final titleVariants = [record['title'], record['title_en'], record['original_title']]
-              .map((value) => value?.toString().trim() ?? '')
-              .where((value) => value.isNotEmpty).toList();
-          final score = titleVariants.isEmpty ? 0.0 : titleVariants
-              .map((value) => _titleSimilarity(title, value))
-              .reduce((a, b) => a > b ? a : b);
-          final oldYear = record['release_year']?.toString() ?? '';
-          final newYear = year?.toString() ?? '';
-          final yearsCompatible = oldYear.isEmpty || newYear.isEmpty || oldYear == newYear;
-          return {...record, '_match_score': score, '_years_compatible': yearsCompatible};
-        }).where((record) =>
-          (record['_match_score'] as double) >= 0.78 &&
-          record['_years_compatible'] == true
-        ).toList()
-          ..sort((a, b) => (b['_match_score'] as double).compareTo(a['_match_score'] as double));
-
-        if (similarMatches.isNotEmpty) {
-          if (type == 'movie' && similarMatches.length == 1) {
-            final movieId = similarMatches.single['id'].toString();
-            final sources = (item['stream_sources'] as List? ?? [])
-                .whereType<Map>().map((v) => Map<String, dynamic>.from(v))
-                .where((v) => (v['url']?.toString() ?? '').trim().isNotEmpty).toList();
-            final oldServers = await AuthService.client.from('playback_servers')
-                .select('stream_url').eq('movie_id', movieId);
-            final knownUrls = oldServers.map((v) => v['stream_url']?.toString() ?? '').toSet();
-            var nextOrder = oldServers.length;
-            for (var j = 0; j < sources.length; j++) {
-              final streamUrl = sources[j]['url'].toString().trim();
-              if (!knownUrls.add(streamUrl)) continue;
-              await AuthService.client.from('playback_servers').insert({
-                'movie_id': movieId,
-                'source_page_url': emptyNull(item['page_url']),
-                'server_name': (sources[j]['name']?.toString().trim().isNotEmpty == true)
-                    ? sources[j]['name'].toString().trim() : 'سيرفر ' + (nextOrder + 1).toString(),
-                'stream_url': streamUrl, 'sort_order': nextOrder++, 'is_active': true,
-              });
+        final detectedVariantNumber =
+            _extractSeasonNumber('$title $sourceUrl');
+        final normalizedBaseTitle = _comparisonTitle(title);
+        final exactTitleMatches = normalizedBaseTitle.isEmpty
+            ? <Map<String, dynamic>>[]
+            : existingRecords.where((record) =>
+                _comparisonTitle(record['title']?.toString() ?? '') ==
+                normalizedBaseTitle).toList();
+        var sameVariantAlreadyImported = false;
+        if (exactTitleMatches.isNotEmpty) {
+          if (detectedVariantNumber == null) {
+            sameVariantAlreadyImported = true;
+          } else if (type == 'series') {
+            for (final record in exactTitleMatches) {
+              final existingSeasons = await AuthService.client.from('seasons')
+                  .select('id').eq('series_id', record['id'].toString())
+                  .eq('season_number', detectedVariantNumber).limit(1);
+              if (existingSeasons.isNotEmpty) {
+                sameVariantAlreadyImported = true;
+                break;
+              }
             }
-            await _ensureContentInPackages('movie', movieId);
-            setState(() => imported++);
           } else {
-            manualDuplicates.add({'item': item, 'matches': similarMatches, 'reason': 'similar_title', 'resolved': false});
-            setState(() => duplicates++);
+            sameVariantAlreadyImported = exactTitleMatches.any((record) =>
+              _extractSeasonNumber('${record['title'] ?? ''} ${record['source_page_url'] ?? ''}') ==
+              detectedVariantNumber);
           }
+        }
+        if (sameVariantAlreadyImported) {
+          setState(() => duplicates++);
           continue;
         }
         try {
@@ -1024,6 +1010,7 @@ class _ContentImportPageState extends State<ContentImportPage> {
             try {
               final stats = await _saveAkwamSeriesEpisodes(
                 id, item['page_url'].toString(),
+                seasonNumber: detectedVariantNumber ?? 1,
               );
               episodeCount += stats['episodes'] ?? 0;
               episodeServerCount += stats['servers'] ?? 0;
@@ -1045,7 +1032,7 @@ class _ContentImportPageState extends State<ContentImportPage> {
                   'series_id': id,
                   'source_url': sourceUri.toString(),
                   'source_host': sourceUri.host,
-                  'season_number': 1,
+                  'season_number': detectedVariantNumber ?? 1,
                   'check_interval_minutes': monitorInterval,
                   'is_active': true,
                 }, onConflict: 'series_id,source_url');
