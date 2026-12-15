@@ -2,7 +2,8 @@
 import 'dart:convert';
 import 'package:http/http.dart' as http;
 
-// Shared catalogue grouping: similar items remain separate records but display as one selectable collection.\nclass SupabaseService {
+// Shared catalogue grouping: similar items remain separate records but display as one selectable collection.
+class SupabaseService {
   static const String projectUrl = String.fromEnvironment('SUPABASE_URL');
 
   static const String publishableKey = String.fromEnvironment('SUPABASE_PUBLISHABLE_KEY');
