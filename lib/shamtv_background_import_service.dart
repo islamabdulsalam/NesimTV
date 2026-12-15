@@ -485,34 +485,32 @@ class ShamTVBackgroundImportService {
             ? _extractSeasonNumber('$title $itemUrl')
             : null;
         final baseTitle = _comparisonTitle(title);
-        final exactSeasonMatches = detectedSeason == null || baseTitle.isEmpty
+        final exactTitleMatches = baseTitle.isEmpty
             ? <Map<String, dynamic>>[]
             : known.where((record) =>
                 _comparisonTitle(record['title']?.toString() ?? '') == baseTitle)
                 .toList();
-        var sameSeasonAlreadyImported = false;
-        if (type == 'series' && detectedSeason != null && exactSeasonMatches.isNotEmpty) {
-          for (final match in exactSeasonMatches) {
-            final existingSeasons = await AuthService.client.from('seasons')
-                .select('id').eq('series_id', match['id'].toString())
-                .eq('season_number', detectedSeason).limit(1);
-            if (existingSeasons.isNotEmpty) {
-              sameSeasonAlreadyImported = true;
-              break;
+        var sameVariantAlreadyImported = false;
+        if (exactTitleMatches.isNotEmpty) {
+          if (detectedSeason == null) {
+            sameVariantAlreadyImported = true;
+          } else if (type == 'series') {
+            for (final record in exactTitleMatches) {
+              final existingSeasons = await AuthService.client.from('seasons')
+                  .select('id').eq('series_id', record['id'].toString())
+                  .eq('season_number', detectedSeason).limit(1);
+              if (existingSeasons.isNotEmpty) {
+                sameVariantAlreadyImported = true;
+                break;
+              }
             }
+          } else {
+            sameVariantAlreadyImported = exactTitleMatches.any((record) =>
+              _extractSeasonNumber('${record['title'] ?? ''} ${record['source_page_url'] ?? ''}') == detectedSeason);
           }
         }
-        final allowSeparateSeasonRecord = type == 'series' &&
-            detectedSeason != null && exactSeasonMatches.isNotEmpty;
-        final similarMatches = known.map((record) {
-          final existingTitle = record['title']?.toString().trim() ?? '';
-          final score = existingTitle.isEmpty ? 0.0 : _titleSimilarity(title, existingTitle);
-          final oldYear = record['release_year']?.toString() ?? '';
-          final newYear = year?.toString() ?? '';
-          final yearsCompatible = oldYear.isEmpty || newYear.isEmpty || oldYear == newYear;
-          return {...record, '_score': score, '_years_compatible': yearsCompatible};
-        }).where((record) => (record['_score'] as double) >= 0.78 && record['_years_compatible'] == true).toList()
-          ..sort((a, b) => (b['_score'] as double).compareTo(a['_score'] as double));
+        final allowSeparateVariantRecord = exactTitleMatches.isNotEmpty &&
+            detectedSeason != null && !sameVariantAlreadyImported;
         if (sourceAlreadyExists) {
           final existing = known.firstWhere(
             (record) => record['source_page_url']?.toString().trim() == itemUrl.trim(),
@@ -551,13 +549,7 @@ class ShamTVBackgroundImportService {
             }
           }
           job['imported'] = (job['imported'] as int) + 1;
-        } else if (sameSeasonAlreadyImported) {
-          job['duplicates'] = (job['duplicates'] as int) + 1;
-        } else if (sourceAlreadyExists ||
-            (similarMatches.isNotEmpty && !allowSeparateSeasonRecord)) {
-          final pending = (job['pending_duplicates'] as List? ?? []).toList();
-          pending.add({'item': item, 'matches': similarMatches.map((m) => {'id': m['id'], 'title': m['title'], 'release_year': m['release_year']}).toList(), 'reason': sourceAlreadyExists ? 'source_url' : 'similar_title', 'resolved': false, 'detected_season_number': detectedSeason});
-          job['pending_duplicates'] = pending;
+        } else if (sameVariantAlreadyImported) {
           job['duplicates'] = (job['duplicates'] as int) + 1;
         } else {
           final data = <String, dynamic>{
