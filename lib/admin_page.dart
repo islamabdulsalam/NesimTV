@@ -33,8 +33,14 @@ class AdminPage extends StatefulWidget {
     ValueChanged<List<Map<String, dynamic>>> onSourcesDetected,
   )? openImportPage;
   final Future<void> Function(Map<String, dynamic> channel)? onPreviewChannel;
+  final Future<void> Function({required bool forSeries})? onRefreshAllPlaybackServers;
 
-  const AdminPage({super.key, this.openImportPage, this.onPreviewChannel});
+  const AdminPage({
+    super.key,
+    this.openImportPage,
+    this.onPreviewChannel,
+    this.onRefreshAllPlaybackServers,
+  });
 
   @override
   State<AdminPage> createState() => _AdminPageState();
@@ -133,6 +139,8 @@ class _AdminPageState extends State<AdminPage> {
       entry.key: TextEditingController(text: entry.value),
   };
   bool themeSaving = false;
+  double _catalogButtonX = 92;
+  double _catalogButtonY = 50;
 
   String currentSection = 'home';
   String userCategory = 'normal';
@@ -180,6 +188,7 @@ class _AdminPageState extends State<AdminPage> {
     loadCatalogGridColumnsSetting();
     loadAppLinksAndUpdateSettings();
     loadThemePaletteSetting();
+    _loadCatalogButtonPosition();
     _loadAdminSidebarSettings();
     _loadPlayerChannelListSettings();
     _loadPlayerChannelFitSettings();
@@ -1321,6 +1330,67 @@ class _AdminPageState extends State<AdminPage> {
     );
   }
 
+
+  Future<void> _loadCatalogButtonPosition() async {
+    final prefs = await SharedPreferences.getInstance();
+    if (!mounted) return;
+    setState(() {
+      _catalogButtonX = (prefs.getDouble('shamtv_catalog_button_x') ?? 92).clamp(0, 100).toDouble();
+      _catalogButtonY = (prefs.getDouble('shamtv_catalog_button_y') ?? 50).clamp(0, 100).toDouble();
+    });
+  }
+
+  Future<void> _saveCatalogButtonPosition(String key, double value) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setDouble(key, value);
+  }
+
+  Widget _catalogButtonPositionCard() {
+    return Card(
+      color: adminPanel,
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text('موضع زر قائمة الباقات', style: TextStyle(color: adminText, fontWeight: FontWeight.bold)),
+            const SizedBox(height: 5),
+            Text('حرّك الزر أفقياً وعمودياً. يتم حفظ الموضع مباشرةً لهذا التطبيق.', style: TextStyle(color: adminSecondaryText, fontSize: 12)),
+            const SizedBox(height: 10),
+            Row(children: [
+              Expanded(child: Text('يمين ↔ يسار', style: TextStyle(color: adminSecondaryText))),
+              Text('${_catalogButtonX.round()}%', style: TextStyle(color: adminGold, fontWeight: FontWeight.bold)),
+            ]),
+            Slider(
+              value: _catalogButtonX.clamp(0, 100),
+              min: 0,
+              max: 100,
+              activeColor: adminGold,
+              onChanged: (value) {
+                setState(() => _catalogButtonX = value);
+                _saveCatalogButtonPosition('shamtv_catalog_button_x', value);
+              },
+            ),
+            Row(children: [
+              Expanded(child: Text('أعلى ↕ أسفل', style: TextStyle(color: adminSecondaryText))),
+              Text('${_catalogButtonY.round()}%', style: TextStyle(color: adminGold, fontWeight: FontWeight.bold)),
+            ]),
+            Slider(
+              value: _catalogButtonY.clamp(0, 100),
+              min: 0,
+              max: 100,
+              activeColor: adminGold,
+              onChanged: (value) {
+                setState(() => _catalogButtonY = value);
+                _saveCatalogButtonPosition('shamtv_catalog_button_y', value);
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget settingsSection() {
     if (badgeSettingLoading) {
       return Center(child: CircularProgressIndicator(color: adminGold));
@@ -1346,7 +1416,7 @@ class _AdminPageState extends State<AdminPage> {
           title: 'إعدادات القائمة العائمة وقائمة الباقات',
           subtitle: 'التحكم بحجم زر القائمة العائمة وعرضها والخطوط والأيقونات',
           icon: Icons.menu_open,
-          children: [_sidebarSettingsCard()],
+          children: [_sidebarSettingsCard(), _catalogButtonPositionCard()],
         ),
         _settingsExpansion(
           title: 'قائمة القنوات داخل المشغّل',
@@ -6074,127 +6144,84 @@ class _AdminPageState extends State<AdminPage> {
   // الصفحة الرئيسية
   // =========================
 
+
   Widget homeSection() {
     return ListView(
       children: [
         _homeGroup(
           title: 'إدارة المحتوى والباقات',
-          subtitle: 'الأفلام والمسلسلات والقنوات ومصادر البث',
+          subtitle: 'الأفلام والمسلسلات والقنوات ومصادرها والمحتوى المرتبط بها',
           icon: Icons.video_library_outlined,
           children: [
-            _homeCard(
-              title: 'الأفلام',
-              subtitle: 'إضافة وتعديل وحذف وبحث عن الأفلام',
-              icon: Icons.movie_creation_outlined,
-              onTap: () => navigateTo('movies'),
-            ),
-            _homeCard(
-              title: 'المسلسلات',
-              subtitle: 'إضافة وتعديل وحذف ونشر المسلسلات',
-              icon: Icons.live_tv_outlined,
-              onTap: () => navigateTo('series'),
-            ),
-            _homeCard(
-              title: 'القنوات',
-              subtitle: 'إضافة وتعديل وحذف وإدارة البث المباشر',
-              icon: Icons.tv,
-              onTap: () => navigateTo('channels'),
-            ),
-            Card(
-              color: adminPanel,
-              margin: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-              child: ListTile(
-                leading: Icon(Icons.playlist_add_check_circle_outlined, color: adminGold, size: 30),
-                title: Text('مصادر قنوات IPTV', style: TextStyle(color: adminText, fontWeight: FontWeight.bold)),
-                subtitle: Text('إضافة وإدارة روابط قوائم M3U وM3U8 ودمج قنواتها تلقائياً', style: TextStyle(color: adminSecondaryText, fontSize: 12)),
-                trailing: Icon(Icons.chevron_left, color: adminGold),
-                onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const TvSourcesSettingsPage())),
-              ),
-            ),
+            _homeCard(title: 'الأفلام', subtitle: 'إضافة وتعديل وحذف وبحث عن الأفلام', icon: Icons.movie_creation_outlined, onTap: () => navigateTo('movies')),
+            _homeCard(title: 'المسلسلات', subtitle: 'إضافة وتعديل وحذف ونشر المسلسلات', icon: Icons.live_tv_outlined, onTap: () => navigateTo('series')),
+            _homeCard(title: 'القنوات', subtitle: 'إضافة وتعديل وحذف وإدارة البث المباشر', icon: Icons.tv, onTap: () => navigateTo('channels')),
+            _homeCard(title: 'مصادر القنوات', subtitle: 'إضافة وإدارة روابط قوائم M3U وM3U8 ودمج قنواتها تلقائياً', icon: Icons.playlist_add_check_circle_outlined,
+              onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const TvSourcesSettingsPage()))),
+            _homeCard(title: 'المحتوى المحظور', subtitle: 'إدارة العناوين التي يمنع استيرادها', icon: Icons.block, onTap: () => navigateTo('blocked')),
+            _homeCard(title: 'المحتوى المتشابه', subtitle: 'تجميع المحتويات يدوياً وترتيب المواسم والأجزاء وفك الدمج', icon: Icons.merge_type,
+              onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const SimilarContentManagementPage()))),
           ],
         ),
         _homeGroup(
-          title: 'الاستيراد والمراقبة',
-          subtitle: 'استيراد المحتوى ومراقبة التحديثات وحالات التشغيل',
+          title: 'الاستيراد والمحتوى',
+          subtitle: 'كل أدوات الاستيراد والمراقبة الحالية دون تغيير وظائفها',
           icon: Icons.cloud_sync_outlined,
           children: [
-            _homeCard(
-              title: 'استيراد المحتوى من المواقع',
-              subtitle: 'اكتشاف الأفلام والمسلسلات من رابط قسم وإضافتها إلى الباقة تلقائياً',
-              icon: Icons.travel_explore,
-              onTap: () => Navigator.push(context, MaterialPageRoute(
-                builder: (_) => const ContentImportPage(),
-              )),
-            ),
-            _homeCard(
-              title: 'المراقبة التلقائية وفحص السيرفرات',
-              subtitle: 'فحص القنوات والأفلام والمسلسلات فوراً بالخلفية ومتابعة حالة كل مصدر',
-              icon: Icons.radar,
-              onTap: () => Navigator.push(context, MaterialPageRoute(
-                builder: (_) => const AutomaticMonitoringPage(),
-              )),
-            ),
-            _homeCard(
-              title: 'مراقبة أقسام المسلسلات تلقائياً',
-              subtitle: 'اكتشاف المسلسلات الجديدة وإنشاء صفحاتها وإضافة الحلقات تلقائياً إلى الباقات',
-              icon: Icons.radar,
-              onTap: () => Navigator.push(context, MaterialPageRoute(
-                builder: (_) => const SeriesMonitorPage(),
-              )),
-            ),
-            _homeCard(
-              title: 'مراقبة الأفلام تلقائياً',
-              subtitle: 'إضافة الأفلام الجديدة من أقسام المواقع إلى الباقات تلقائياً',
-              icon: Icons.movie_filter_outlined,
-              onTap: () => Navigator.push(context, MaterialPageRoute(
-                builder: (_) => const MovieMonitorPage(),
-              )),
-            ),
-            _homeCard(
-              title: 'حالات الاستيراد',
-              subtitle: 'متابعة تقدم عمليات الاستيراد التي تعمل بالخلفية',
-              icon: Icons.downloading_outlined,
-              onTap: () => Navigator.push(context, MaterialPageRoute(
-                builder: (_) => const BackgroundImportStatusPage(),
-              )),
-            ),
+            _homeCard(title: 'استيراد المحتوى من المواقع', subtitle: 'اكتشاف الأفلام والمسلسلات من رابط قسم وإضافتها إلى الباقة تلقائياً', icon: Icons.travel_explore,
+              onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const ContentImportPage()))),
+            _homeCard(title: 'المراقبة التلقائية وفحص السيرفرات', subtitle: 'فحص القنوات والأفلام والمسلسلات ومتابعة حالة كل مصدر', icon: Icons.radar,
+              onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const AutomaticMonitoringPage()))),
+            _homeCard(title: 'مراقبة أقسام المسلسلات تلقائياً', subtitle: 'اكتشاف المسلسلات الجديدة وإضافة الحلقات تلقائياً', icon: Icons.radar,
+              onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const SeriesMonitorPage()))),
+            _homeCard(title: 'مراقبة الأفلام تلقائياً', subtitle: 'إضافة الأفلام الجديدة من أقسام المواقع إلى الباقات', icon: Icons.movie_filter_outlined,
+              onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const MovieMonitorPage()))),
+            _homeCard(title: 'حالات الاستيراد', subtitle: 'متابعة تقدم عمليات الاستيراد التي تعمل بالخلفية', icon: Icons.downloading_outlined,
+              onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const BackgroundImportStatusPage()))),
           ],
         ),
-        _homeCard(
-          title: 'المتصلون الآن',
-          subtitle: 'عرض الزوار والمستخدمين حتى دون حساب',
-          icon: Icons.wifi_tethering,
-          onTap: () => navigateTo('presence'),
+        _homeGroup(
+          title: 'تحديث سيرفرات المحتوى',
+          subtitle: 'تحديث روابط التشغيل المحفوظة للأفلام وحلقات المسلسلات',
+          icon: Icons.sync,
+          children: [
+            _homeCard(title: 'تحديث سيرفرات جميع الأفلام', subtitle: 'جلب أحدث السيرفرات للأفلام المنشورة مع الاحتفاظ بالبدائل', icon: Icons.movie_filter_outlined,
+              onTap: () {
+                final action = widget.onRefreshAllPlaybackServers;
+                if (action != null) { action(forSeries: false); }
+                else { ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تعذر تشغيل تحديث السيرفرات حالياً'))); }
+              }),
+            _homeCard(title: 'تحديث سيرفرات جميع المسلسلات', subtitle: 'تحديث سيرفرات جميع حلقات المسلسلات المنشورة', icon: Icons.video_library_outlined,
+              onTap: () {
+                final action = widget.onRefreshAllPlaybackServers;
+                if (action != null) { action(forSeries: true); }
+                else { ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تعذر تشغيل تحديث السيرفرات حالياً'))); }
+              }),
+          ],
         ),
-        _homeCard(
-          title: 'المحتوى المحظور',
-          subtitle: 'إدارة أسماء الأفلام والمسلسلات التي يمنع استيرادها',
-          icon: Icons.block,
-          onTap: () => navigateTo('blocked'),
-        ),
-        _homeCard(
+        _homeGroup(
           title: 'المستخدمون',
-          subtitle: 'إدارة المستخدمين والمدراء والمحظورين',
+          subtitle: 'إدارة الحسابات ومتابعة الحضور الحالي',
           icon: Icons.people_outline,
-          onTap: () => navigateTo('users'),
+          children: [
+            _homeCard(title: 'إدارة المستخدمين', subtitle: 'إدارة المستخدمين والمدراء والمحظورين', icon: Icons.people_outline, onTap: () => navigateTo('users')),
+            _homeCard(title: 'المتصلون الآن', subtitle: 'عرض الزوار والمستخدمين حتى دون حساب', icon: Icons.wifi_tethering, onTap: () => navigateTo('presence')),
+          ],
         ),
-        _homeCard(
+        _homeGroup(
           title: 'إعدادات التطبيق',
-          subtitle: 'التحكم بليبل التصنيف وعدد البوسترات في الصف',
+          subtitle: 'إعدادات المظهر والقوائم والبوسترات والتحديثات',
           icon: Icons.settings_outlined,
-          onTap: () => navigateTo('settings'),
+          children: [
+            _homeCard(title: 'إعدادات التطبيق', subtitle: 'التحكم بجميع إعدادات التطبيق الحالية', icon: Icons.settings_outlined, onTap: () => navigateTo('settings')),
+          ],
         ),
         if (AuthService.isOwner)
           _homeCard(
             title: 'مراقبة مساحة واستهلاك Supabase',
             subtitle: 'متابعة مساحة قاعدة البيانات وStorage وعدد السجلات',
             icon: Icons.query_stats_outlined,
-            onTap: () => Navigator.push(
-              context,
-              MaterialPageRoute(
-                builder: (_) => const SupabaseUsagePage(),
-              ),
-            ),
+            onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const SupabaseUsagePage())),
           ),
       ],
     );
