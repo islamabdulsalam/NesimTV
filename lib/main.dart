@@ -6594,11 +6594,37 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
     }
   }
 
+  Future<String?> _prepareChannelServerUrl(String rawUrl, int serverIndex) async {
+    final uri = Uri.tryParse(rawUrl.trim());
+    if (uri == null || !{'http', 'https'}.contains(uri.scheme.toLowerCase())) {
+      return null;
+    }
+
+    // First follow dynamic watch/redirect pages using the selected server's headers.
+    final resolved = await _resolveDynamicChannelUrl(rawUrl.trim());
+    final resolvedUri = Uri.tryParse(resolved);
+    if (resolvedUri == null || !{'http', 'https'}.contains(resolvedUri.scheme.toLowerCase())) {
+      return null;
+    }
+
+    final headers = _headersForServer(serverIndex, resolved);
+    // Some live providers return a real HLS manifest from extensionless/PHP URLs.
+    final playlist = await StreamSourceDetector.probeHlsPlaylistUrl(
+      resolved,
+      headers: headers,
+    );
+    if (playlist != null) return playlist;
+
+    if (StreamSourceDetector.isDirectMediaUrl(resolved)) return resolved;
+    return null;
+  }
+
   Future<void> _open([String? url]) async {
     try {
       _currentPlaybackUrl = url ?? widget.url;
       if (widget.contentType == 'channel') {
-        _currentPlaybackUrl = await _resolveDynamicChannelUrl(_currentPlaybackUrl!);
+        final prepared = await _prepareChannelServerUrl(_currentPlaybackUrl!, currentServerIndex);
+        _currentPlaybackUrl = prepared ?? await _resolveDynamicChannelUrl(_currentPlaybackUrl!);
       }
       _qualityMasterUrl = _currentPlaybackUrl;
       _qualityMasterServerIndex = currentServerIndex;
@@ -7400,28 +7426,50 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
       );
       final servers = loadedServers
           .map((server) => Map<String, dynamic>.from(server))
+          .where((server) => valueOf(server['stream_url']).trim().isNotEmpty)
           .toList();
-      var selectedIndex = servers.indexWhere((server) {
-        final candidate = valueOf(server['stream_url']).trim();
-        return candidate.isNotEmpty && StreamSourceDetector.isDirectMediaUrl(candidate);
-      });
-      var nextUrl = selectedIndex >= 0
-          ? valueOf(servers[selectedIndex]['stream_url']).trim()
-          : valueOf(channel['stream_url']).trim();
 
-      final parsed = Uri.tryParse(nextUrl);
-      if (nextUrl.isEmpty || parsed == null || !parsed.hasScheme ||
-          !StreamSourceDetector.isDirectMediaUrl(nextUrl)) {
-        throw StateError('رابط القناة غير متوفر أو غير قابل للتشغيل مباشرة');
+      // Keep every active server (including dynamic HLS/PHP endpoints); do not
+      // reject a server merely because its URL has no conventional media suffix.
+      if (servers.isEmpty && valueOf(channel['stream_url']).trim().isNotEmpty) {
+        servers.add({
+          'server_name': 'البث الأساسي',
+          'stream_url': valueOf(channel['stream_url']).trim(),
+        });
+      }
+      if (servers.isEmpty) {
+        throw StateError('لا توجد روابط تشغيل محفوظة لهذه القناة');
       }
 
       _runtimeServers = servers;
-      if (selectedIndex < 0) {
-        _runtimeServers = [
-          {'server_name': 'البث المباشر', 'stream_url': nextUrl},
-        ];
-        selectedIndex = 0;
+      var opened = false;
+      var nextUrl = '';
+      var selectedIndex = 0;
+      _failoverInProgress = true;
+
+      for (var candidateIndex = 0; candidateIndex < _runtimeServers.length; candidateIndex++) {
+        final rawUrl = valueOf(_runtimeServers[candidateIndex]['stream_url']).trim();
+        final candidateUrl = await _prepareChannelServerUrl(rawUrl, candidateIndex);
+        if (candidateUrl == null || candidateUrl.isEmpty) {
+          _failedServers.add(candidateIndex);
+          continue;
+        }
+        try {
+          currentServerIndex = candidateIndex;
+          await player.open(
+            Media(candidateUrl, httpHeaders: _headersForServer(candidateIndex, candidateUrl)),
+          ).timeout(const Duration(seconds: 25));
+          nextUrl = candidateUrl;
+          selectedIndex = candidateIndex;
+          opened = true;
+          break;
+        } catch (_) {
+          _failedServers.add(candidateIndex);
+        }
       }
+
+      _failoverInProgress = false;
+      if (!opened) throw StateError('تعذر تشغيل جميع سيرفرات القناة');
       currentServerIndex = selectedIndex;
       _currentChannelIndex = index;
       _currentChannelId = id;
@@ -7433,36 +7481,13 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
       _failedServers.clear();
       _sourceRefreshAttempted = false;
       _serverHealthCheckedKeys.clear();
+      _currentPlaybackUrl = nextUrl;
+      _qualityMasterUrl = nextUrl;
+      _qualityMasterServerIndex = selectedIndex;
       _selectedQualityVariant = null;
       _qualityVariants = const [];
       _dashQualityTracks = const [];
 
-      var opened = false;
-      _failoverInProgress = true;
-      for (var attempt = 0; attempt < _runtimeServers.length; attempt++) {
-        final candidateIndex = (selectedIndex + attempt) % _runtimeServers.length;
-        final candidateUrl = valueOf(_runtimeServers[candidateIndex]['stream_url']).trim();
-        if (candidateUrl.isEmpty || !StreamSourceDetector.isDirectMediaUrl(candidateUrl)) {
-          _failedServers.add(candidateIndex);
-          continue;
-        }
-        try {
-          currentServerIndex = candidateIndex;
-          await player.open(
-            Media(candidateUrl, httpHeaders: _headersForServer(candidateIndex)),
-          ).timeout(const Duration(seconds: 25));
-          nextUrl = candidateUrl;
-          opened = true;
-          break;
-        } catch (_) {
-          _failedServers.add(candidateIndex);
-        }
-      }
-      _failoverInProgress = false;
-      if (!opened) throw StateError('تعذر تشغيل جميع سيرفرات القناة');
-      _currentPlaybackUrl = nextUrl;
-      _qualityMasterUrl = nextUrl;
-      _qualityMasterServerIndex = currentServerIndex;
       if (!mounted) return;
       await _savePreferredServer();
       unawaited(_loadCurrentChannelOverlay());
@@ -8242,14 +8267,21 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
   Future<void> _switchServer(int index) async {
     if (index < 0 || index >= _runtimeServers.length ||
         index == currentServerIndex) return;
-    final url = valueOf(_runtimeServers[index]['stream_url']).trim();
-    if (url.isEmpty) {
+    final rawUrl = valueOf(_runtimeServers[index]['stream_url']).trim();
+    if (rawUrl.isEmpty) {
       _message('رابط هذا السيرفر غير متوفر');
       return;
     }
-    if (!StreamSourceDetector.isDirectMediaUrl(url)) {
-      // هذا السيرفر يفتح صفحة ويب فوق المشغل؛ لا تسمح لصفحة الويب
-      // بإعادة سياسة اتجاه التطبيق عند الرجوع إلى مشغل القناة.
+
+    var url = rawUrl;
+    if (widget.contentType == 'channel') {
+      final prepared = await _prepareChannelServerUrl(rawUrl, index);
+      if (prepared == null || prepared.isEmpty) {
+        _message('تعذر تجهيز رابط البث من هذا السيرفر');
+        return;
+      }
+      url = prepared;
+    } else if (!StreamSourceDetector.isDirectMediaUrl(url)) {
       await _setLandscape(true);
       await Navigator.push(context, MaterialPageRoute(
         builder: (_) => ShamTVWebPage(
@@ -8265,6 +8297,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
       }
       return;
     }
+
     controlsTimer?.cancel();
     _failedServers
       ..clear()
