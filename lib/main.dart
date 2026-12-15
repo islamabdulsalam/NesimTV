@@ -3148,8 +3148,6 @@ class _AccountPageState extends State<AccountPage> {
                   context,
                   MaterialPageRoute(
                     builder: (_) => AdminPage(
-                      onRefreshAllPlaybackServers: ({required bool forSeries}) =>
-                          _refreshAllPlaybackServers(forSeries: forSeries),
                       onPreviewChannel: (channel) async {
                         final channelId = valueOf(channel['id']).trim();
                         if (channelId.isEmpty) return;

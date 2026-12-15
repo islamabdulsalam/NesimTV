@@ -33,13 +33,11 @@ class AdminPage extends StatefulWidget {
     ValueChanged<List<Map<String, dynamic>>> onSourcesDetected,
   )? openImportPage;
   final Future<void> Function(Map<String, dynamic> channel)? onPreviewChannel;
-  final Future<void> Function({required bool forSeries})? onRefreshAllPlaybackServers;
 
   const AdminPage({
     super.key,
     this.openImportPage,
     this.onPreviewChannel,
-    this.onRefreshAllPlaybackServers,
   });
 
   @override
@@ -139,6 +137,7 @@ class _AdminPageState extends State<AdminPage> {
       entry.key: TextEditingController(text: entry.value),
   };
   bool themeSaving = false;
+  bool refreshingPlaybackServers = false;
   double _catalogButtonX = 92;
   double _catalogButtonY = 50;
 
@@ -6145,6 +6144,82 @@ class _AdminPageState extends State<AdminPage> {
   // =========================
 
 
+
+  Future<void> _refreshAllPlaybackServers({required bool forSeries}) async {
+    if (!AuthService.isAdmin || refreshingPlaybackServers || !mounted) return;
+    setState(() => refreshingPlaybackServers = true);
+    var succeeded = 0;
+    var failed = 0;
+    var skipped = 0;
+    var processed = 0;
+    try {
+      final table = forSeries ? 'episodes' : 'movies';
+      const pageSize = 300;
+      var offset = 0;
+      var hasMore = true;
+      while (hasMore) {
+        final rows = await AuthService.client
+            .from(table)
+            .select('id')
+            .eq('is_published', true)
+            .order('id')
+            .range(offset, offset + pageSize - 1);
+        final ids = rows.map((row) => row['id'].toString()).where((id) => id.isNotEmpty).toList();
+        if (ids.isEmpty) break;
+        for (var start = 0; start < ids.length; start += 3) {
+          final batch = ids.skip(start).take(3).toList();
+          final results = await Future.wait(batch.map((id) async {
+            try {
+              final response = await AuthService.client.functions.invoke(
+                'refresh-playback-link',
+                body: {
+                  'contentType': forSeries ? 'episode' : 'movie',
+                  'contentId': id,
+                  'mode': 'refresh_candidates',
+                  'rotateOnly': true,
+                },
+              ).timeout(const Duration(seconds: 45));
+              final data = response.data;
+              if (data is Map && data['success'] == true &&
+                  ((data['servers'] is List && (data['servers'] as List).isNotEmpty) ||
+                   (data['newServers'] is List && (data['newServers'] as List).isNotEmpty))) {
+                return 'success';
+              }
+              final reason = data is Map ? data['reason']?.toString() : null;
+              return reason == 'no_source_page' ? 'skipped' : 'failed';
+            } catch (_) {
+              return 'failed';
+            }
+          }));
+          for (final result in results) {
+            if (result == 'success') {
+              succeeded++;
+            } else if (result == 'skipped') {
+              skipped++;
+            } else {
+              failed++;
+            }
+            processed++;
+          }
+        }
+        offset += ids.length;
+        hasMore = ids.length == pageSize;
+      }
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          duration: const Duration(seconds: 8),
+          content: Text('اكتمل تحديث ${forSeries ? 'المسلسلات' : 'الأفلام'}: نجح $succeeded • فشل $failed • بلا رابط مصدر $skipped'),
+        ));
+      }
+    } catch (error) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('تعذر إكمال التحديث الشامل بعد معالجة $processed عنصر: $error')),
+      );
+    } finally {
+      if (mounted) setState(() => refreshingPlaybackServers = false);
+    }
+  }
+
   Widget homeSection() {
     return ListView(
       children: [
@@ -6187,15 +6262,11 @@ class _AdminPageState extends State<AdminPage> {
           children: [
             _homeCard(title: 'تحديث سيرفرات جميع الأفلام', subtitle: 'جلب أحدث السيرفرات للأفلام المنشورة مع الاحتفاظ بالبدائل', icon: Icons.movie_filter_outlined,
               onTap: () {
-                final action = widget.onRefreshAllPlaybackServers;
-                if (action != null) { action(forSeries: false); }
-                else { ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تعذر تشغيل تحديث السيرفرات حالياً'))); }
+                _refreshAllPlaybackServers(forSeries: false);
               }),
             _homeCard(title: 'تحديث سيرفرات جميع المسلسلات', subtitle: 'تحديث سيرفرات جميع حلقات المسلسلات المنشورة', icon: Icons.video_library_outlined,
               onTap: () {
-                final action = widget.onRefreshAllPlaybackServers;
-                if (action != null) { action(forSeries: true); }
-                else { ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تعذر تشغيل تحديث السيرفرات حالياً'))); }
+                _refreshAllPlaybackServers(forSeries: true);
               }),
           ],
         ),
