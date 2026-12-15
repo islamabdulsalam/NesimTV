@@ -186,13 +186,17 @@ class ContentPageImportService {
       // (Voe, MixDrop, LuluStream, etc.) one additional public hop.
       final serverPages = _extractPublicServerPageLinks(html, uri);
       final visitedPlayerPages = <String>{};
-      for (final candidate in serverPages.take(24)) {
+
+      // Keep the ordinary/static path fast: inspect a bounded number of pages
+      // concurrently, then use the JS-aware WebView only when static extraction
+      // did not produce a real media stream.
+      Future<void> inspectServerPage(Map<String, dynamic> candidate) async {
         final pageUrl = candidate['url']?.toString() ?? '';
-        if (pageUrl.isEmpty || !visitedPlayerPages.add(pageUrl)) continue;
+        if (pageUrl.isEmpty || !visitedPlayerPages.add(pageUrl)) return;
         try {
           final playerUri = _validatedUri(pageUrl);
           final playerHtml = await _fetchPublicHtml(playerUri)
-              .timeout(const Duration(seconds: 15));
+              .timeout(const Duration(seconds: 10));
           final extracted = _extractStreamSources(playerHtml, playerUri);
           sources.addAll(extracted.map((source) => {
             ...source,
@@ -201,45 +205,42 @@ class ContentPageImportService {
                 : source['name'],
           }));
 
-          // Follow visible server links on the watch/player page. This is
-          // the missing MySeed step: its detail page points to /watch/, while
-          // the actual Voe/MixDrop/LuluStream buttons are rendered there.
           final nestedPages = _extractPublicServerPageLinks(playerHtml, playerUri);
-          for (final nested in nestedPages.take(24)) {
-            final nestedUrl = nested['url']?.toString() ?? '';
-            if (nestedUrl.isEmpty || !visitedPlayerPages.add(nestedUrl)) continue;
-            try {
-              final providerUri = _validatedUri(nestedUrl);
-              final providerHtml = await _fetchPublicHtml(providerUri)
-                  .timeout(const Duration(seconds: 15));
-              final providerSources = _extractStreamSources(providerHtml, providerUri);
-              if (providerSources.isEmpty) {
-                // Keep a public external player page as a selectable fallback;
-                // the app's WebView resolver can inspect the provider page.
-                if (providerUri.host.toLowerCase() != playerUri.host.toLowerCase()) {
-                  sources.add({
-                    'url': providerUri.toString(),
+          final nestedBatch = nestedPages.take(8).toList();
+          for (var start = 0; start < nestedBatch.length; start += 4) {
+            final group = nestedBatch.skip(start).take(4);
+            await Future.wait(group.map((nested) async {
+              final nestedUrl = nested['url']?.toString() ?? '';
+              if (nestedUrl.isEmpty || !visitedPlayerPages.add(nestedUrl)) return;
+              try {
+                final providerUri = _validatedUri(nestedUrl);
+                final providerHtml = await _fetchPublicHtml(providerUri)
+                    .timeout(const Duration(seconds: 10));
+                final providerSources = _extractStreamSources(providerHtml, providerUri);
+                if (providerSources.isEmpty) {
+                  if (providerUri.host.toLowerCase() != playerUri.host.toLowerCase()) {
+                    sources.add({
+                      'url': providerUri.toString(),
+                      'name': nested['name']?.toString().trim().isNotEmpty == true
+                          ? nested['name'].toString().trim()
+                          : StreamSourceDetector.sourceName(providerUri.toString()),
+                      'kind': 'player_page',
+                    });
+                  }
+                } else {
+                  sources.addAll(providerSources.map((source) => {
+                    ...source,
                     'name': nested['name']?.toString().trim().isNotEmpty == true
-                        ? nested['name'].toString().trim()
-                        : StreamSourceDetector.sourceName(providerUri.toString()),
-                    'kind': 'player_page',
-                  });
+                        ? '${nested['name']} - ${source['name'] ?? providerUri.host}'
+                        : source['name'],
+                  }));
                 }
-              } else {
-                sources.addAll(providerSources.map((source) => {
-                  ...source,
-                  'name': nested['name']?.toString().trim().isNotEmpty == true
-                      ? '${nested['name']} - ${source['name'] ?? providerUri.host}'
-                      : source['name'],
-                }));
+              } catch (_) {
+                // An unavailable provider must not delay the other servers.
               }
-            } catch (_) {
-              // One unavailable provider must not cancel other servers.
-            }
+            }));
           }
 
-          // If the original button already points to a known external provider
-          // and its public page exposes no static iframe/media, retain that page.
           if (extracted.isEmpty &&
               nestedPages.isEmpty &&
               playerUri.host.toLowerCase() != uri.host.toLowerCase()) {
@@ -252,25 +253,37 @@ class ContentPageImportService {
             });
           }
         } catch (_) {
-          // A single provider page may be unavailable; keep processing other servers.
+          // Keep processing the remaining public server pages.
         }
       }
 
-      // JavaScript-aware generic fallback: inspect the content page and its
-      // discovered watch/player pages in the same WebView engine for every site.
-      if (dynamicServerResolver != null) {
-        final dynamicPages = <String>{uri.toString()};
-        dynamicPages.addAll(serverPages
-            .map((entry) => entry['url']?.toString() ?? '')
-            .where((value) => value.isNotEmpty));
-        for (final dynamicPage in dynamicPages.take(6)) {
+      final serverBatch = serverPages.take(12).toList();
+      for (var start = 0; start < serverBatch.length; start += 4) {
+        await Future.wait(
+          serverBatch.skip(start).take(4).map(inspectServerPage),
+        );
+      }
+
+      // Dynamic inspection is expensive. Run it only if static inspection
+      // found no direct stream, and prefer watch/player pages over the detail page.
+      final hasDirectStream = sources.any((source) =>
+          (source['kind']?.toString() ?? '') == 'stream');
+      if (dynamicServerResolver != null && !hasDirectStream) {
+        final dynamicPages = <String>{
+          if (serverPages.isNotEmpty)
+            ...serverPages.take(2).map((entry) => entry['url']?.toString() ?? '')
+                .where((value) => value.isNotEmpty)
+          else
+            uri.toString(),
+        };
+        for (final dynamicPage in dynamicPages) {
           List<Map<String, dynamic>> candidates = [];
           try {
             candidates = await dynamicServerResolver(dynamicPage);
           } catch (_) {
             // A dynamic failure must never discard static sources.
           }
-          for (final candidate in candidates.take(40)) {
+          for (final candidate in candidates.take(16)) {
             final candidateUrl = candidate['url']?.toString().trim() ?? '';
             if (candidateUrl.isEmpty) continue;
             final candidateKind = candidate['kind']?.toString() ?? 'player_page';
@@ -287,7 +300,7 @@ class ContentPageImportService {
             try {
               final candidateUri = _validatedUri(candidateUrl);
               final candidateHtml = await _fetchPublicHtml(candidateUri)
-                  .timeout(const Duration(seconds: 15));
+                  .timeout(const Duration(seconds: 10));
               final candidateSources = _extractStreamSources(candidateHtml, candidateUri);
               if (candidateSources.isEmpty) {
                 sources.add({
@@ -306,7 +319,6 @@ class ContentPageImportService {
                 }));
               }
             } catch (_) {
-              // Preserve the public player URL when the provider blocks static inspection.
               try {
                 final candidateUri = _validatedUri(candidateUrl);
                 sources.add({
