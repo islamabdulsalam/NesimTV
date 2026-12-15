@@ -763,32 +763,43 @@ class _ContentImportPageState extends State<ContentImportPage> {
 
         final currentServers = await AuthService.client
             .from('playback_servers')
-            .select('stream_url,sort_order')
+            .select('id,stream_url,sort_order')
             .eq('episode_id', episodeId)
             .order('sort_order');
-        final knownUrls = currentServers
-            .map((server) => server['stream_url']?.toString() ?? '')
-            .where((value) => value.isNotEmpty)
-            .toSet();
-        final newRows = <Map<String, dynamic>>[];
-        for (final server in servers) {
-          final serverUrl = server['url'].toString().trim();
-          if (!knownUrls.add(serverUrl)) continue;
-          newRows.add({
-            'episode_id': episodeId,
-            'source_page_url': emptyNull(episode['source_page_url']),
-            'server_name':
-                (server['name']?.toString().trim().isNotEmpty == true)
-                    ? server['name'].toString().trim()
-                    : 'سيرفر ${newRows.length + 1}',
-            'stream_url': serverUrl,
-            'sort_order': currentServers.length + newRows.length,
-            'is_active': true,
-          });
-        }
-        if (newRows.isNotEmpty) {
-          await AuthService.client.from('playback_servers').insert(newRows);
-          savedServers += newRows.length;
+        if (servers.isNotEmpty) {
+          final newRows = <Map<String, dynamic>>[];
+          for (final server in servers) {
+            final serverUrl = server['url'].toString().trim();
+            if (serverUrl.isEmpty) continue;
+            newRows.add({
+              'episode_id': episodeId,
+              'source_page_url': emptyNull(episode['source_page_url']),
+              'server_name':
+                  (server['name']?.toString().trim().isNotEmpty == true)
+                      ? server['name'].toString().trim()
+                      : 'سيرفر ${newRows.length + 1}',
+              'stream_url': serverUrl,
+              'sort_order': newRows.length,
+              'is_active': true,
+            });
+          }
+          if (newRows.isNotEmpty) {
+            await AuthService.client.from('playback_servers').insert(newRows);
+            final keepUrls = newRows.map((row) => row['stream_url'].toString()).toSet();
+            final savedRows = await AuthService.client.from('playback_servers')
+                .select('id,stream_url').eq('episode_id', episodeId);
+            final savedUrls = savedRows.map((row) => row['stream_url']?.toString() ?? '').toSet();
+            if (!keepUrls.every(savedUrls.contains)) {
+              throw Exception('تعذّر التأكد من حفظ السيرفرات الجديدة');
+            }
+            for (final old in currentServers) {
+              if (!keepUrls.contains(old['stream_url']?.toString() ?? '')) {
+                await AuthService.client.from('playback_servers')
+                    .delete().eq('id', old['id']);
+              }
+            }
+            savedServers += newRows.length;
+          }
         }
         if (servers.isEmpty && currentServers.isEmpty) {
           episodesWithoutServers++;
