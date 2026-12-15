@@ -30,7 +30,7 @@ class DynamicSiteScanner {
           _pageLoading = false;
           if (_pending != null) {
             _finishTimer?.cancel();
-            _finishTimer = Timer(const Duration(seconds: 9), () {
+            _finishTimer = Timer(const Duration(seconds: 2), () {
               if (_pending != null && !_pending!.isCompleted && !_pageLoading) {
                 _pending!.complete(_found.values.toList());
               }
@@ -73,7 +73,7 @@ class DynamicSiteScanner {
     try {
       await controller.loadRequest(uri);
       return await completer.future.timeout(
-        const Duration(seconds: 24),
+        const Duration(seconds: 14),
         onTimeout: () => _found.values.toList(),
       );
     } catch (_) {
@@ -179,7 +179,7 @@ class DynamicSiteScanner {
       return serverWords.test(label) &&
         (el.tagName !== 'A' || !href || href === '#' || href.startsWith('javascript:'));
     })
-    .slice(0, 12);
+    .slice(0, 8);
   (async () => {
     for (const el of controls) {
       try {
@@ -187,7 +187,7 @@ class DynamicSiteScanner {
           el.getAttribute('aria-label') || el.getAttribute('title'));
         const before = new Set(found.keys());
         el.click();
-        await new Promise(resolve => setTimeout(resolve, 450));
+        await new Promise(resolve => setTimeout(resolve, 300));
         collect();
         for (const [url, row] of found.entries()) {
           if (!before.has(url) && (!row.name || row.name === new URL(url).hostname)) {
