@@ -954,9 +954,13 @@ class _ContentImportPageState extends State<ContentImportPage> {
         final normalizedBaseTitle = _comparisonTitle(title);
         final exactTitleMatches = normalizedBaseTitle.isEmpty
             ? <Map<String, dynamic>>[]
-            : existingRecords.where((record) =>
-                _comparisonTitle(record['title']?.toString() ?? '') ==
-                normalizedBaseTitle).toList();
+            : existingRecords.where((record) {
+                final oldYear = record['release_year']?.toString() ?? '';
+                final newYear = year?.toString() ?? '';
+                final yearsCompatible = oldYear.isEmpty || newYear.isEmpty || oldYear == newYear;
+                return _comparisonTitle(record['title']?.toString() ?? '') ==
+                    normalizedBaseTitle && yearsCompatible;
+              }).toList();
         var sameVariantAlreadyImported = false;
         if (exactTitleMatches.isNotEmpty) {
           if (detectedVariantNumber == null) {
