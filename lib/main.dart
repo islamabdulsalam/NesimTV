@@ -4063,7 +4063,7 @@ class _DetailsPageState extends State<DetailsPage> {
   void initState() {
     super.initState();
     _loadFavoriteState();
-    if (widget.isSeries) _loadSeasons();
+    if (widget.isSeries && widget.item['_isSimilarGroup'] != true) _loadSeasons();
   }
 
   Future<void> _loadFavoriteState() async {
@@ -4789,14 +4789,20 @@ class _DetailsPageState extends State<DetailsPage> {
             Padding(
               padding: const EdgeInsets.fromLTRB(18, 18, 18, 28),
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                if (!isSeries) ...[
-                  _moviePlaySection(item, title, isChannel: isChannel),
+                if (item['_isSimilarGroup'] == true) ...[
+                  information,
                   const SizedBox(height: 20),
-                ],
-                information,
-                if (isSeries) ...[
-                  const SizedBox(height: 24),
-                  _seriesEpisodesSection(),
+                  _similarGroupMembersSection(),
+                ] else ...[
+                  if (!isSeries) ...[
+                    _moviePlaySection(item, title, isChannel: isChannel),
+                    const SizedBox(height: 20),
+                  ],
+                  information,
+                  if (isSeries) ...[
+                    const SizedBox(height: 24),
+                    _seriesEpisodesSection(),
+                  ],
                 ],
               ]),
             ),
@@ -4804,6 +4810,49 @@ class _DetailsPageState extends State<DetailsPage> {
         ),
       ),
     );
+  }
+
+  Widget _similarGroupMembersSection() {
+    final isSeriesGroup = widget.item['_similarGroupType']?.toString() == 'series';
+    final members = (widget.item['_similarGroupMembers'] as List? ?? const [])
+        .whereType<Map>()
+        .map((member) => Map<String, dynamic>.from(member))
+        .toList()
+      ..sort((a, b) => ((a['_groupOrder'] as num?)?.toInt() ?? 0)
+          .compareTo((b['_groupOrder'] as num?)?.toInt() ?? 0));
+    if (members.isEmpty) return const SizedBox.shrink();
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Text(isSeriesGroup ? 'المواسم' : 'الأجزاء',
+          style: TextStyle(color: gold, fontSize: 19, fontWeight: FontWeight.bold)),
+      const SizedBox(height: 10),
+      for (final member in members)
+        Card(
+          color: panel,
+          margin: const EdgeInsets.only(bottom: 10),
+          child: ListTile(
+            contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+            leading: ClipRRect(
+              borderRadius: BorderRadius.circular(7),
+              child: valueOf(member['poster_url']).isEmpty
+                  ? Container(width: 48, height: 66, color: bg,
+                      child: Icon(isSeriesGroup ? Icons.tv : Icons.movie, color: gold))
+                  : Image.network(valueOf(member['poster_url']), width: 48, height: 66,
+                      fit: BoxFit.cover,
+                      errorBuilder: (_, __, ___) => Container(width: 48, height: 66,
+                        color: bg, child: Icon(isSeriesGroup ? Icons.tv : Icons.movie, color: gold))),
+            ),
+            title: Text(valueOf(member['_groupLabel'], isSeriesGroup ? 'موسم' : 'جزء'),
+                style: TextStyle(color: gold, fontWeight: FontWeight.bold)),
+            subtitle: Text(valueOf(member['title']),
+                maxLines: 1, overflow: TextOverflow.ellipsis,
+                style: const TextStyle(color: Colors.white70)),
+            trailing: const Icon(Icons.play_circle_outline, color: Colors.white70),
+            onTap: () => Navigator.push(context, MaterialPageRoute(
+              builder: (_) => DetailsPage(item: member, isSeries: isSeriesGroup),
+            )),
+          ),
+        ),
+    ]);
   }
 
   Widget _detailTag(IconData icon, String text) {
