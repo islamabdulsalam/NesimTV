@@ -2752,10 +2752,11 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
                       // Keep the poster's natural 0.68 portrait ratio. The
                       // card width is derived from the available poster height,
                       // so the image and title panel always have the same width.
-                      final posterCardWidth = (math.min(
-                        gridCellWidth,
-                        (rowHeight - 42) * 0.68,
-                      ) * posterScale).clamp(72.0, gridCellWidth).toDouble();
+                      final naturalPosterWidth = (rowHeight - 42) * 0.68;
+                      final posterCardWidth = ((gridCellWidth < naturalPosterWidth
+                          ? gridCellWidth
+                          : naturalPosterWidth) * posterScale)
+                          .clamp(72.0, gridCellWidth).toDouble();
                       final posterBaseWidth = posterCardWidth / posterScale;
                       final posterImageHeight = posterCardWidth / 0.68;
                       return NotificationListener<ScrollNotification>(
