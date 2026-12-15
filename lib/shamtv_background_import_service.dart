@@ -335,6 +335,42 @@ class ShamTVBackgroundImportService {
     }
   }
 
+  // Replace an item's Akwam server list only after a complete, non-empty refresh
+  // has been fetched and the new rows have been saved successfully.
+  static Future<void> _replacePlaybackServerRows(
+    List<Map<String, dynamic>> rows, {
+    required String parentColumn,
+    required String parentId,
+  }) async {
+    final validRows = rows.where((row) =>
+      (row['stream_url']?.toString().trim() ?? '').isNotEmpty).toList();
+    if (validRows.isEmpty) return;
+    final oldRows = await _retryWrite(() => AuthService.client
+      .from('playback_servers')
+      .select('id,stream_url')
+      .eq(parentColumn, parentId));
+    await _insertPlaybackServerRows(validRows,
+      parentColumn: parentColumn, parentId: parentId);
+    final keepUrls = validRows.map((row) => row['stream_url'].toString().trim()).toSet();
+    final refreshedRows = await _retryWrite(() => AuthService.client
+      .from('playback_servers')
+      .select('id,stream_url')
+      .eq(parentColumn, parentId));
+    final confirmedUrls = refreshedRows
+      .map((row) => row['stream_url']?.toString().trim() ?? '')
+      .where((url) => url.isNotEmpty).toSet();
+    if (!keepUrls.every(confirmedUrls.contains)) {
+      throw Exception('تعذّر التأكد من حفظ جميع السيرفرات الجديدة؛ تم الاحتفاظ بالقديمة');
+    }
+    for (final old in oldRows) {
+      final oldUrl = old['stream_url']?.toString().trim() ?? '';
+      if (oldUrl.isNotEmpty && !keepUrls.contains(oldUrl)) {
+        await _retryWrite(() => AuthService.client.from('playback_servers')
+          .delete().eq('id', old['id']));
+      }
+    }
+  }
+
   static Future<T> _retryWrite<T>(Future<T> Function() operation) async {
     Object? lastError;
     for (var attempt = 0; attempt < 4; attempt++) {
@@ -458,9 +494,21 @@ class ShamTVBackgroundImportService {
         final isAkwamItem = itemUri != null &&
             (itemUri.host.toLowerCase() == 'akwam.ss' ||
              itemUri.host.toLowerCase().endsWith('.akwam.ss'));
-        final canMergeDetectedSeason = type == 'series' &&
-            detectedSeason != null && exactSeasonMatches.length == 1 &&
-            !sourceAlreadyExists && isAkwamItem;
+        final canMergeDetectedSeason = false;
+        var sameSeasonAlreadyImported = false;
+        if (type == 'series' && detectedSeason != null && exactSeasonMatches.isNotEmpty) {
+          for (final match in exactSeasonMatches) {
+            final existingSeasons = await AuthService.client.from('seasons')
+                .select('id').eq('series_id', match['id'].toString())
+                .eq('season_number', detectedSeason).limit(1);
+            if (existingSeasons.isNotEmpty) {
+              sameSeasonAlreadyImported = true;
+              break;
+            }
+          }
+        }
+        final allowSeparateSeasonRecord = type == 'series' &&
+            detectedSeason != null && exactSeasonMatches.isNotEmpty;
         final similarMatches = known.map((record) {
           final existingTitle = record['title']?.toString().trim() ?? '';
           final score = existingTitle.isEmpty ? 0.0 : _titleSimilarity(title, existingTitle);
@@ -481,7 +529,7 @@ class ShamTVBackgroundImportService {
                 .map((v) => Map<String, dynamic>.from(v))
                 .where((v) => (v['url']?.toString() ?? '').trim().isNotEmpty)
                 .toList();
-            await _insertPlaybackServerRows([
+            await _replacePlaybackServerRows([
               for (var i = 0; i < sources.length; i++)
                 {
                   'movie_id': existingId,
@@ -508,7 +556,7 @@ class ShamTVBackgroundImportService {
             }
           }
           job['imported'] = (job['imported'] as int) + 1;
-        } else if (type == 'movie' && similarMatches.length == 1) {
+        } else if (false) {
           final existingId = similarMatches.single['id'].toString();
           final sources = (item['stream_sources'] as List? ?? []).whereType<Map>()
               .map((v) => Map<String, dynamic>.from(v))
@@ -569,7 +617,10 @@ class ShamTVBackgroundImportService {
             }
           }
           job['imported'] = (job['imported'] as int) + 1;
-        } else if (sourceAlreadyExists || similarMatches.isNotEmpty) {
+        } else if (sameSeasonAlreadyImported) {
+          job['duplicates'] = (job['duplicates'] as int) + 1;
+        } else if (sourceAlreadyExists ||
+            (similarMatches.isNotEmpty && !allowSeparateSeasonRecord)) {
           final pending = (job['pending_duplicates'] as List? ?? []).toList();
           pending.add({'item': item, 'matches': similarMatches.map((m) => {'id': m['id'], 'title': m['title'], 'release_year': m['release_year']}).toList(), 'reason': sourceAlreadyExists ? 'source_url' : 'similar_title', 'resolved': false, 'detected_season_number': detectedSeason});
           job['pending_duplicates'] = pending;
@@ -644,13 +695,16 @@ class ShamTVBackgroundImportService {
               if (uri != null && (uri.scheme == 'http' || uri.scheme == 'https') && uri.host.isNotEmpty) {
                 await AuthService.client.from('series_source_monitors').upsert({
                   'series_id': id, 'source_url': uri.toString(), 'source_host': uri.host,
-                  'season_number': 1,
+                  'season_number': detectedSeason ?? 1,
                   'check_interval_minutes': job['series_monitor_interval'] ?? 60,
                   'is_active': true,
                 }, onConflict: 'series_id,source_url');
               }
             }
-            await _saveAkwamEpisodes(id, item['page_url']?.toString() ?? '', job['publish'] == true);
+            await _saveAkwamEpisodes(
+              id, item['page_url']?.toString() ?? '', job['publish'] == true,
+              seasonNumber: detectedSeason ?? 1,
+            );
           }
           known.add({
             'id': id, 'title': title, 'release_year': year,
@@ -822,20 +876,16 @@ class ShamTVBackgroundImportService {
           await AuthService.client.from('episodes').update(episodeData).eq('id', episodeId);
         }
       }
-      final oldServers = await AuthService.client.from('playback_servers')
-          .select('stream_url').eq('episode_id', episodeId);
-      final knownUrls = oldServers.map((v) => v['stream_url']?.toString() ?? '').toSet();
-      for (var i = 0; i < servers.length; i++) {
-        final url = servers[i]['url'].toString();
-        if (!knownUrls.add(url)) continue;
-        await _insertPlaybackServerRows([
+      await _replacePlaybackServerRows([
+        for (var i = 0; i < servers.length; i++)
           {
             'episode_id': episodeId,
+            'source_page_url': _nullIfEmpty(episode['source_page_url']),
             'server_name': _nullIfEmpty(servers[i]['name']) ?? ('سيرفر ' + (i + 1).toString()),
-            'stream_url': url, 'sort_order': knownUrls.length - 1, 'is_active': true,
+            'stream_url': servers[i]['url'].toString().trim(),
+            'sort_order': i, 'is_active': true,
           }
-        ], parentColumn: 'episode_id', parentId: episodeId);
-      }
+      ], parentColumn: 'episode_id', parentId: episodeId);
     }
   }
 }
