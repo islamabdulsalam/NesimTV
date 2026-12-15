@@ -2169,7 +2169,7 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
         setState(() {
           if (columns != null) gridColumns = columns!.clamp(2, 6).toInt();
           if (fontSize != null) titleFontSize = fontSize!.clamp(9, 18).toDouble();
-          if (savedPosterScale != null) posterScale = savedPosterScale!.clamp(0.75, 1.35).toDouble();
+          if (savedPosterScale != null) posterScale = savedPosterScale!.clamp(0.35, 2.0).toDouble();
         });
       }
     } catch (_) {}
