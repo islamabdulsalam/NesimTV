@@ -3414,28 +3414,6 @@ class AppSettingsPage extends StatefulWidget {
 
 class _AppSettingsPageState extends State<AppSettingsPage> {
   bool loading = true, wifiOnly = false, busy = false;
-  StreamSubscription<AuthState>? _settingsAuthSubscription;
-
-  @override
-  void initState() {
-    super.initState();
-    authRefreshNotifier.addListener(_refreshSettingsAuth);
-    _settingsAuthSubscription = AuthService.client.auth.onAuthStateChange.listen((_) {
-      _refreshSettingsAuth();
-    });
-  }
-
-  void _refreshSettingsAuth() {
-    if (mounted) setState(() {});
-  }
-
-  @override
-  void dispose() {
-    authRefreshNotifier.removeListener(_refreshSettingsAuth);
-    _settingsAuthSubscription?.cancel();
-    super.dispose();
-  }
-
   Color get bg => AppTheme.sectionColor('settings', 'background');
   Color get gold => AppTheme.sectionColor('settings', 'primary');
   Color get panel => AppTheme.sectionColor('settings', 'panel');
@@ -3461,8 +3439,16 @@ class _AppSettingsPageState extends State<AppSettingsPage> {
     unawaited(SystemChrome.setPreferredOrientations(
       const [DeviceOrientation.portraitUp, DeviceOrientation.portraitDown],
     ));
+    authRefreshNotifier.addListener(_refreshSettingsAuth);
+    _settingsAuthSubscription = AuthService.client.auth.onAuthStateChange.listen((_) {
+      _refreshSettingsAuth();
+    });
     AppTheme.revision.addListener(_onThemeChanged);
     _load();
+  }
+
+  void _refreshSettingsAuth() {
+    if (mounted) setState(() {});
   }
 
   void _onThemeChanged() {
@@ -3471,6 +3457,8 @@ class _AppSettingsPageState extends State<AppSettingsPage> {
 
   @override
   void dispose() {
+    authRefreshNotifier.removeListener(_refreshSettingsAuth);
+    _settingsAuthSubscription?.cancel();
     AppTheme.revision.removeListener(_onThemeChanged);
     unawaited(applyAppOrientationPolicy(true));
     super.dispose();
