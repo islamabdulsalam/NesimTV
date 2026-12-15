@@ -277,29 +277,6 @@ class ShamTVBackgroundImportService {
     return ordinals[raw];
   }
 
-  static double _titleSimilarity(String first, String second) {
-    final a = _comparisonTitle(first);
-    final b = _comparisonTitle(second);
-    if (a.isEmpty || b.isEmpty || a.length > 100 || b.length > 100) return 0;
-    if (a == b) return 1;
-    var previous = List<int>.generate(b.length + 1, (i) => i);
-    for (var i = 1; i <= a.length; i++) {
-      final current = List<int>.filled(b.length + 1, 0);
-      current[0] = i;
-      for (var j = 1; j <= b.length; j++) {
-        final cost = a.codeUnitAt(i - 1) == b.codeUnitAt(j - 1) ? 0 : 1;
-        current[j] = [
-          current[j - 1] + 1,
-          previous[j] + 1,
-          previous[j - 1] + cost,
-        ].reduce((x, y) => x < y ? x : y);
-      }
-      previous = current;
-    }
-    final distance = previous[b.length];
-    return 1 - distance / (a.length > b.length ? a.length : b.length);
-  }
-
   static dynamic _nullIfEmpty(dynamic value) {
     final s = value?.toString().trim() ?? '';
     return s.isEmpty ? null : s;
