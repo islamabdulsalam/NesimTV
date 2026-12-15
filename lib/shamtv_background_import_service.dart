@@ -304,6 +304,50 @@ class ShamTVBackgroundImportService {
     return s.isEmpty ? null : s;
   }
 
+  // Persist playback servers in small idempotent batches. If Android stops the
+  // worker mid-write, the next run checks existing URLs and safely continues.
+  static Future<void> _insertPlaybackServerRows(
+    List<Map<String, dynamic>> rows, {
+    required String parentColumn,
+    required String parentId,
+  }) async {
+    if (rows.isEmpty) return;
+    final existingRows = await _retryWrite(() => AuthService.client
+        .from('playback_servers')
+        .select('stream_url')
+        .eq(parentColumn, parentId));
+    final knownUrls = existingRows
+        .map((row) => row['stream_url']?.toString() ?? '')
+        .where((url) => url.isNotEmpty)
+        .toSet();
+    final pending = <Map<String, dynamic>>[];
+    for (final row in rows) {
+      final url = row['stream_url']?.toString().trim() ?? '';
+      if (url.isEmpty || !knownUrls.add(url)) continue;
+      pending.add(row);
+    }
+    for (var offset = 0; offset < pending.length; offset += 10) {
+      final batch = pending.skip(offset).take(10).toList();
+      await _retryWrite(() => AuthService.client
+          .from('playback_servers')
+          .insert(batch));
+    }
+  }
+
+  static Future<T> _retryWrite<T>(Future<T> Function() operation) async {
+    Object? lastError;
+    for (var attempt = 0; attempt < 4; attempt++) {
+      try {
+        return await operation().timeout(const Duration(seconds: 25));
+      } catch (error) {
+        lastError = error;
+        if (attempt == 3) break;
+        await Future.delayed(Duration(seconds: 1 << attempt));
+      }
+    }
+    throw Exception('تعذّر حفظ البيانات بعد عدة محاولات: $lastError');
+  }
+
   static Future<void> _run(String? expectedJobId) async {
     final job = expectedJobId == null ? null : await ShamTVBackgroundImportService.job(expectedJobId);
     if (job == null) throw Exception('بيانات مهمة الاستيراد غير موجودة');
@@ -434,16 +478,16 @@ class ShamTVBackgroundImportService {
               .select('stream_url').eq('movie_id', existingId);
           final knownUrls = oldRows.map((v) => v['stream_url']?.toString() ?? '').toSet();
           var nextOrder = oldRows.length;
-          for (var i = 0; i < sources.length; i++) {
-            final streamUrl = sources[i]['url'].toString().trim();
-            if (!knownUrls.add(streamUrl)) continue;
-            await AuthService.client.from('playback_servers').insert({
-              'movie_id': existingId,
-              'source_page_url': _nullIfEmpty(item['page_url']),
-              'server_name': _nullIfEmpty(sources[i]['name']) ?? ('سيرفر ' + (nextOrder + 1).toString()),
-              'stream_url': streamUrl, 'sort_order': nextOrder++, 'is_active': true,
-            });
-          }
+          await _insertPlaybackServerRows([
+            for (var i = 0; i < sources.length; i++)
+              {
+                'movie_id': existingId,
+                'source_page_url': _nullIfEmpty(item['page_url']),
+                'server_name': _nullIfEmpty(sources[i]['name']) ?? ('سيرفر ' + (nextOrder + i + 1).toString()),
+                'stream_url': sources[i]['url'].toString().trim(),
+                'sort_order': nextOrder + i, 'is_active': true,
+              }
+          ], parentColumn: 'movie_id', parentId: existingId);
           for (final packageId in packages) {
             final found = await AuthService.client.from('content_package_items')
                 .select('id').eq('package_id', packageId)
@@ -531,14 +575,15 @@ class ShamTVBackgroundImportService {
                 .map((v) => Map<String, dynamic>.from(v))
                 .where((v) => (v['url']?.toString() ?? '').trim().isNotEmpty).toList();
             if (sources.isNotEmpty) {
-              await AuthService.client.from('playback_servers').insert([
-                for (var i = 0; i < sources.length; i++) {
-                  'movie_id': id,
-                  'server_name': _nullIfEmpty(sources[i]['name']) ?? ('السيرفر ' + (i + 1).toString()),
-                  'stream_url': sources[i]['url'].toString(),
-                  'sort_order': i, 'is_active': true,
-                }
-              ]);
+              await _insertPlaybackServerRows([
+                for (var i = 0; i < sources.length; i++)
+                  {
+                    'movie_id': id,
+                    'server_name': _nullIfEmpty(sources[i]['name']) ?? ('السيرفر ' + (i + 1).toString()),
+                    'stream_url': sources[i]['url'].toString(),
+                    'sort_order': i, 'is_active': true,
+                  }
+              ], parentColumn: 'movie_id', parentId: id);
             }
             if (job['monitor_movies'] == true) {
               final uri = Uri.tryParse(job['category_url']?.toString() ?? '');
@@ -647,7 +692,7 @@ class ShamTVBackgroundImportService {
       final newId = saved['id'].toString();
       for (final packageId in packages) { await AuthService.client.from('content_package_items').insert({'package_id': packageId, 'content_type': type, 'content_id': newId}); }
       if (type == 'series') { await _saveAkwamEpisodes(newId, item['page_url']?.toString() ?? '', job['publish'] == true, seasonNumber: 1); }
-      else { final sources = (item['stream_sources'] as List? ?? []).whereType<Map>().map((v) => Map<String, dynamic>.from(v)).where((v) => (v['url']?.toString() ?? '').trim().isNotEmpty).toList(); if (sources.isNotEmpty) await AuthService.client.from('playback_servers').insert([for (var i = 0; i < sources.length; i++) {'movie_id': newId, 'server_name': _nullIfEmpty(sources[i]['name']) ?? ('السيرفر ' + (i + 1).toString()), 'stream_url': sources[i]['url'].toString(), 'sort_order': i, 'is_active': true}]); }
+      else { final sources = (item['stream_sources'] as List? ?? []).whereType<Map>().map((v) => Map<String, dynamic>.from(v)).where((v) => (v['url']?.toString() ?? '').trim().isNotEmpty).toList(); if (sources.isNotEmpty) await _insertPlaybackServerRows([for (var i = 0; i < sources.length; i++) {'movie_id': newId, 'server_name': _nullIfEmpty(sources[i]['name']) ?? ('السيرفر ' + (i + 1).toString()), 'stream_url': sources[i]['url'].toString(), 'sort_order': i, 'is_active': true}], parentColumn: 'movie_id', parentId: newId); }
       job['imported'] = ((job['imported'] as num?)?.toInt() ?? 0) + 1;
     } else if (action == 'merge') {
       if (existingSeriesId == null || existingSeriesId.isEmpty) throw Exception('لم يتم تحديد المحتوى الموجود للدمج معه');
@@ -662,16 +707,16 @@ class ShamTVBackgroundImportService {
             .select('stream_url').eq('movie_id', existingSeriesId);
         final knownUrls = oldRows.map((v) => v['stream_url']?.toString() ?? '').toSet();
         var nextOrder = oldRows.length;
-        for (var i = 0; i < sources.length; i++) {
-          final streamUrl = sources[i]['url'].toString().trim();
-          if (!knownUrls.add(streamUrl)) continue;
-          await AuthService.client.from('playback_servers').insert({
-            'movie_id': existingSeriesId,
-            'source_page_url': _nullIfEmpty(item['page_url']),
-            'server_name': _nullIfEmpty(sources[i]['name']) ?? ('سيرفر ' + (nextOrder + 1).toString()),
-            'stream_url': streamUrl, 'sort_order': nextOrder++, 'is_active': true,
-          });
-        }
+        await _insertPlaybackServerRows([
+          for (var i = 0; i < sources.length; i++)
+            {
+              'movie_id': existingSeriesId,
+              'source_page_url': _nullIfEmpty(item['page_url']),
+              'server_name': _nullIfEmpty(sources[i]['name']) ?? ('سيرفر ' + (nextOrder + i + 1).toString()),
+              'stream_url': sources[i]['url'].toString().trim(),
+              'sort_order': nextOrder + i, 'is_active': true,
+            }
+        ], parentColumn: 'movie_id', parentId: existingSeriesId);
       }
       for (final packageId in packages) {
         final found = await AuthService.client.from('content_package_items').select('id')
@@ -744,11 +789,13 @@ class ShamTVBackgroundImportService {
       for (var i = 0; i < servers.length; i++) {
         final url = servers[i]['url'].toString();
         if (!knownUrls.add(url)) continue;
-        await AuthService.client.from('playback_servers').insert({
-          'episode_id': episodeId,
-          'server_name': _nullIfEmpty(servers[i]['name']) ?? ('سيرفر ' + (i + 1).toString()),
-          'stream_url': url, 'sort_order': knownUrls.length - 1, 'is_active': true,
-        });
+        await _insertPlaybackServerRows([
+          {
+            'episode_id': episodeId,
+            'server_name': _nullIfEmpty(servers[i]['name']) ?? ('سيرفر ' + (i + 1).toString()),
+            'stream_url': url, 'sort_order': knownUrls.length - 1, 'is_active': true,
+          }
+        ], parentColumn: 'episode_id', parentId: episodeId);
       }
     }
   }
