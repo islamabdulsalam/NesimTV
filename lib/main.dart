@@ -3413,6 +3413,7 @@ class AppSettingsPage extends StatefulWidget {
 }
 
 class _AppSettingsPageState extends State<AppSettingsPage> {
+  StreamSubscription<AuthState>? _settingsAuthSubscription;
   bool loading = true, wifiOnly = false, busy = false;
   Color get bg => AppTheme.sectionColor('settings', 'background');
   Color get gold => AppTheme.sectionColor('settings', 'primary');
