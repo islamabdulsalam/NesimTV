@@ -509,8 +509,6 @@ class ShamTVBackgroundImportService {
               _extractSeasonNumber('${record['title'] ?? ''} ${record['source_page_url'] ?? ''}') == detectedSeason);
           }
         }
-        final allowSeparateVariantRecord = exactTitleMatches.isNotEmpty &&
-            detectedSeason != null && !sameVariantAlreadyImported;
         if (sourceAlreadyExists) {
           final existing = known.firstWhere(
             (record) => record['source_page_url']?.toString().trim() == itemUrl.trim(),
