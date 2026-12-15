@@ -8061,6 +8061,11 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
             'contentId': widget.contentId,
             'mode': 'refresh_candidates',
             'failedServerId': failedServerId,
+            'failedServerIds': [
+              for (final index in _failedServers)
+                if (index >= 0 && index < _runtimeServers.length)
+                  valueOf(_runtimeServers[index]['id']).trim(),
+            ],
           },
         );
         final payload = response.data;
