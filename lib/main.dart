@@ -7608,6 +7608,23 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
   Future<void> _handlePlaybackError(String message) async {
     if (!mounted || _failoverInProgress) return;
 
+    // Some HLS/live origins emit a transient demuxer/network error even
+    // after the first video/audio packets have started playing. Give the
+    // player a short grace period and trust its actual playback state before
+    // marking the server as failed or showing the error overlay.
+    await Future.delayed(const Duration(seconds: 2));
+    if (!mounted || _failoverInProgress) return;
+    if (player.state.playing || player.state.position > Duration.zero) {
+      if (mounted) {
+        setState(() {
+          error = null;
+          opening = false;
+          loadingMessage = null;
+        });
+      }
+      return;
+    }
+
     final isMovieOrEpisode =
         widget.contentType == 'movie' || widget.contentType == 'episode';
 
