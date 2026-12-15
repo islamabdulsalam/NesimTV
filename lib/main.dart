@@ -7912,7 +7912,6 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
                 PopupMenuItem(value: 'edit', child: Text('تعديل الرابط والاسم')),
                 PopupMenuItem(value: 'delete', child: Text('حذف')),
               ]),
-                }),
               ]),
             )),
             ListTile(leading: const Icon(Icons.add_circle_outline, color: Colors.amber),
