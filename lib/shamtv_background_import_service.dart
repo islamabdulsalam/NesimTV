@@ -32,8 +32,9 @@ void shamtvImportCallbackDispatcher() {
       return true;
     } catch (e) {
       await ShamTVBackgroundImportService._status('failed', error: e.toString(), expectedJobId: inputData?['job_id']?.toString());
-      // A failed URL must not poison the appended queue behind it.
-      return true;
+      // Ask WorkManager to retry transient failures. The job checkpoint is
+      // persisted after each completed item, and writes are idempotent.
+      return false;
     }
   });
 }
@@ -469,7 +470,45 @@ class ShamTVBackgroundImportService {
           return {...record, '_score': score, '_years_compatible': yearsCompatible};
         }).where((record) => (record['_score'] as double) >= 0.78 && record['_years_compatible'] == true).toList()
           ..sort((a, b) => (b['_score'] as double).compareTo(a['_score'] as double));
-        if (type == 'movie' && !sourceAlreadyExists && similarMatches.length == 1) {
+        if (sourceAlreadyExists) {
+          final existing = known.firstWhere(
+            (record) => record['source_page_url']?.toString().trim() == itemUrl.trim(),
+          );
+          final existingId = existing['id'].toString();
+          if (type == 'movie') {
+            final sources = (item['stream_sources'] as List? ?? [])
+                .whereType<Map>()
+                .map((v) => Map<String, dynamic>.from(v))
+                .where((v) => (v['url']?.toString() ?? '').trim().isNotEmpty)
+                .toList();
+            await _insertPlaybackServerRows([
+              for (var i = 0; i < sources.length; i++)
+                {
+                  'movie_id': existingId,
+                  'source_page_url': _nullIfEmpty(itemUrl),
+                  'server_name': _nullIfEmpty(sources[i]['name']) ?? ('السيرفر ' + (i + 1).toString()),
+                  'stream_url': sources[i]['url'].toString().trim(),
+                  'sort_order': i, 'is_active': true,
+                }
+            ], parentColumn: 'movie_id', parentId: existingId);
+          } else {
+            await _saveAkwamEpisodes(
+              existingId, itemUrl, job['publish'] == true,
+              seasonNumber: detectedSeason ?? 1,
+            );
+          }
+          for (final packageId in packages) {
+            final found = await AuthService.client.from('content_package_items')
+                .select('id').eq('package_id', packageId)
+                .eq('content_type', type).eq('content_id', existingId).limit(1);
+            if (found.isEmpty) {
+              await AuthService.client.from('content_package_items').insert({
+                'package_id': packageId, 'content_type': type, 'content_id': existingId,
+              });
+            }
+          }
+          job['imported'] = (job['imported'] as int) + 1;
+        } else if (type == 'movie' && similarMatches.length == 1) {
           final existingId = similarMatches.single['id'].toString();
           final sources = (item['stream_sources'] as List? ?? []).whereType<Map>()
               .map((v) => Map<String, dynamic>.from(v))
