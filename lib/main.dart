@@ -2299,7 +2299,7 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
     final url = valueOf(item['poster_url']);
     final displayWidth = width.isFinite ? width * posterScale : width;
     return ClipRRect(
-      borderRadius: BorderRadius.circular(8),
+      borderRadius: const BorderRadius.vertical(top: Radius.circular(8)),
       child: SizedBox(
         width: displayWidth,
         child: AspectRatio(
@@ -2392,16 +2392,27 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           _poster(item, width: cardWidth),
-                          const SizedBox(height: 4),
-                          Text(
-                            valueOf(item['title'],
-                                appText('بدون عنوان', 'Untitled', 'Başlıksız')),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              color: sectionText,
-                              fontSize: 10,
-                              fontWeight: FontWeight.w600,
+                          Container(
+                            height: 42,
+                            width: double.infinity,
+                            alignment: Alignment.center,
+                            padding: const EdgeInsets.symmetric(horizontal: 4),
+                            decoration: BoxDecoration(
+                              color: AppTheme.color('mediaTitleBackground'),
+                              borderRadius: const BorderRadius.vertical(bottom: Radius.circular(8)),
+                            ),
+                            child: Text(
+                              valueOf(item['title'],
+                                  appText('بدون عنوان', 'Untitled', 'Başlıksız')),
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                color: AppTheme.color('mediaTitleText'),
+                                fontSize: titleFontSize.clamp(9, 18).toDouble(),
+                                fontWeight: FontWeight.bold,
+                                height: 1.12,
+                              ),
                             ),
                           ),
                         ],
