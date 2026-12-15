@@ -380,11 +380,19 @@ Deno.serve(async (req: Request) => {
       }
       const knownByUrl = new Map((allContentServers || []).map((row: any) => [String(row.stream_url || ""), row]));
       const failedServerId = String(body.failedServerId || "").trim();
-      const failedRow = (allContentServers || []).find((row: any) => row.id === failedServerId);
+      const failedIds = new Set<string>([
+        ...((Array.isArray(body.failedServerIds) ? body.failedServerIds : []) as unknown[])
+          .map(value => String(value || "").trim()).filter(Boolean),
+        failedServerId,
+      ]);
+      const failedUrls = new Set((allContentServers || [])
+        .filter((row: any) => failedIds.has(String(row.id)))
+        .map((row: any) => String(row.stream_url || "").trim())
+        .filter(Boolean));
 
       const inspected = await inspectSourcePage(sourcePageUrl);
       const candidates = inspected.sources
-        .filter(source => source.url !== String(failedRow?.stream_url || ""))
+        .filter(source => !failedUrls.has(source.url))
         .slice(0, 40);
       // Probe every discovered candidate, not just the first healthy one.
       // Akwam pages commonly expose several external player buttons; returning
