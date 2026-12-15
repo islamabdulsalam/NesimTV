@@ -385,7 +385,7 @@ Deno.serve(async (req: Request) => {
       const inspected = await inspectSourcePage(sourcePageUrl);
       const candidates = inspected.sources
         .filter(source => source.url !== String(failedRow?.stream_url || ""))
-        .slice(0, 12);
+        .slice(0, 40);
       // Probe every discovered candidate, not just the first healthy one.
       // Akwam pages commonly expose several external player buttons; returning
       // the complete healthy set lets the app try another provider if one fails.
@@ -461,30 +461,30 @@ Deno.serve(async (req: Request) => {
       }
       if (!savedRows.length) throw new Error("لم يتم حفظ أي سيرفر بديل صالح");
 
+      const savedIds = savedRows.map(row => row.id).filter(Boolean);
       let removedOldServers = 0;
-      if (!rotateOnly && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(failedServerId)) {
-        const { data: failedRecord, error: failedReadError } = await db.from("playback_servers")
-          .select("id,drm_key,license_url")
-          .eq("id", failedServerId)
-          .eq(foreignKey, contentId)
-          .maybeSingle();
-        if (failedReadError) throw failedReadError;
-
-        // DRM/license rows are intentionally protected from automatic deletion.
-        if (failedRecord && !String(failedRecord.drm_key || "").trim() &&
-            !String(failedRecord.license_url || "").trim()) {
+      if (!rotateOnly) {
+        // Once every saved server has failed, keep the newly verified Akwam
+        // candidates and remove only stale rows owned by this same source page.
+        // Manual links and DRM/license-protected rows are never touched.
+        const savedIdSet = new Set(savedIds);
+        const staleManagedIds = (allContentServers || [])
+          .filter((row: any) =>
+            String(row.source_page_url || "").trim() === sourcePageUrl &&
+            !savedIdSet.has(row.id) &&
+            !String(row.drm_key || "").trim() &&
+            !String(row.license_url || "").trim())
+          .map((row: any) => row.id);
+        if (staleManagedIds.length) {
           const { data: deleted, error: deleteError } = await db.from("playback_servers")
-            .delete()
-            .eq("id", failedServerId)
-            .eq(foreignKey, contentId)
-            .select("id");
+            .delete().in("id", staleManagedIds).eq(foreignKey, contentId).select("id");
           if (deleteError) throw deleteError;
-          if (!deleted || deleted.length !== 1) throw new Error("تعذر حذف السيرفر المتعطل القديم");
-          removedOldServers = 1;
+          if ((deleted || []).length !== staleManagedIds.length) {
+            throw new Error("تعذر التحقق من استبدال روابط المصدر القديمة");
+          }
+          removedOldServers = deleted.length;
         }
       }
-
-      const savedIds = savedRows.map(row => row.id).filter(Boolean);
       const { data: verified, error: verifyError } = await db.from("playback_servers")
         .select("id,server_name,stream_url,sort_order,user_agent,referer,origin,cookie,source_page_url")
         .in("id", savedIds)
