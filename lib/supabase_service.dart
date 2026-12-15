@@ -152,12 +152,116 @@ class SupabaseService {
     });
   }
 
+  static Future<List<Map<String, dynamic>>> _getSimilarContentGroups() async {
+    try {
+      final rows = await _getRows('app_settings', {
+        'setting_key': 'eq.similar_content_groups',
+      });
+      if (rows.isEmpty) return [];
+      final raw = rows.first['setting_value'];
+      final value = raw is Map
+          ? Map<String, dynamic>.from(raw)
+          : raw is String && raw.trim().isNotEmpty
+              ? Map<String, dynamic>.from(jsonDecode(raw) as Map)
+              : <String, dynamic>{};
+      return (value['groups'] as List? ?? const [])
+          .whereType<Map>()
+          .map((group) => Map<String, dynamic>.from(group))
+          .toList();
+    } catch (_) {
+      return [];
+    }
+  }
+
+  static Future<List<Map<String, dynamic>>> _getGroupedContent(
+    String table,
+    String contentType, {
+    int? limit,
+  }) async {
+    final records = await _getData(table, limit: limit);
+    final groups = (await _getSimilarContentGroups())
+        .where((group) => group['content_type']?.toString() == contentType)
+        .toList();
+    if (groups.isEmpty) return records;
+    final byId = <String, Map<String, dynamic>>{
+      for (final record in records)
+        if (record['id'] != null) record['id'].toString(): record,
+    };
+    final groupedIds = <String>{};
+    final groupCards = <Map<String, dynamic>>[];
+    for (final group in groups) {
+      final members = (group['members'] as List? ?? const [])
+          .whereType<Map>()
+          .map((member) => Map<String, dynamic>.from(member))
+          .toList()
+        ..sort((a, b) => ((a['order'] as num?)?.toInt() ?? 0)
+            .compareTo((b['order'] as num?)?.toInt() ?? 0));
+      final ids = members.map((member) => member['id']?.toString() ?? '')
+          .where((id) => id.isNotEmpty).toList();
+      if (ids.length < 2) continue;
+      final missing = ids.where((id) => !byId.containsKey(id)).toList();
+      if (missing.isNotEmpty) {
+        try {
+          final fetched = await _getRows(table, {
+            'id': 'in.(${missing.join(',')})',
+            'is_published': 'eq.true',
+          });
+          for (final row in fetched) {
+            final id = row['id']?.toString() ?? '';
+            if (id.isNotEmpty) byId[id] = row;
+          }
+        } catch (_) {}
+      }
+      final resolvedMembers = <Map<String, dynamic>>[];
+      for (final member in members) {
+        final id = member['id']?.toString() ?? '';
+        final record = byId[id];
+        if (record == null) continue;
+        resolvedMembers.add({
+          ...record,
+          '_groupLabel': member['label']?.toString() ?? '',
+          '_groupOrder': member['order'] ?? resolvedMembers.length + 1,
+        });
+      }
+      if (resolvedMembers.length < 2) continue;
+      final primaryId = group['primary_id']?.toString() ?? ids.first;
+      final primary = byId[primaryId] ?? resolvedMembers.first;
+      final newestDate = resolvedMembers
+          .map((member) => member['created_at']?.toString() ?? '')
+          .fold<String>('', (a, b) => b.compareTo(a) > 0 ? b : a);
+      for (final member in resolvedMembers) {
+        groupedIds.add(member['id'].toString());
+      }
+      groupCards.add({
+        ...primary,
+        'id': 'similar-group:${group['id']}',
+        'title': group['title']?.toString() ?? primary['title'],
+        'poster_url': group['poster_url']?.toString().trim().isNotEmpty == true
+            ? group['poster_url'] : primary['poster_url'],
+        'created_at': newestDate.isEmpty ? primary['created_at'] : newestDate,
+        '_isSimilarGroup': true,
+        '_similarGroupType': contentType,
+        '_similarGroupMembers': resolvedMembers,
+      });
+    }
+    final result = <Map<String, dynamic>>[
+      ...records.where((record) => !groupedIds.contains(record['id']?.toString())),
+      ...groupCards,
+    ];
+    result.sort((a, b) {
+      final dateA = DateTime.tryParse(a['created_at']?.toString() ?? '') ?? DateTime(1970);
+      final dateB = DateTime.tryParse(b['created_at']?.toString() ?? '') ?? DateTime(1970);
+      return dateB.compareTo(dateA);
+    });
+    return limit == null ? result : result.take(limit).toList();
+  }
+
   static Future<List<Map<String, dynamic>>> getMovies({int? limit}) {
-    return _getData('movies', limit: limit);
+    return _getGroupedContent('movies', 'movie', limit: limit);
   }
 
   static Future<List<Map<String, dynamic>>> getSeries({int? limit}) {
-    return _getData('series', limit: limit);
+    return _getGroupedContent('series', 'series', limit: limit);
   }
 
   static Future<List<Map<String, dynamic>>> getChannels({int? limit}) {
