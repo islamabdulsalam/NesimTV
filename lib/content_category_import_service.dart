@@ -10,7 +10,7 @@ class ContentCategoryImportService {
   static const int maxPages = 100;
   static const int maxItems = 3000;
   static const int detailBatchSize = 50;
-  static const int detailConcurrency = 3;
+  static const int detailConcurrency = 4;
   static const int maxHtmlBytes = 2 * 1024 * 1024;
 
   static Future<List<Map<String, dynamic>>> scan(
