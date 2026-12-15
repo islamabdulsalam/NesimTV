@@ -534,6 +534,7 @@ class _ShamTVAppState extends State<ShamTVApp> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    WidgetsBinding.instance.addObserver(this);
     unawaited(ShamTVPresenceService.start());
 
     if (AuthService.isInitialized) {
@@ -658,7 +659,9 @@ class HomePage extends StatefulWidget {
   State<HomePage> createState() => _HomePageState();
 }
 
-class _HomePageState extends State<HomePage> {
+class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
+  DateTime? _lastAutomaticUpdateCheckAt;
+  bool _automaticUpdateCheckInProgress = false;
   int selectedTab = 0;
   int selectedCategory = 0;
   DateTime? _lastBackPressedAt;
@@ -742,10 +745,16 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> _checkMandatoryUpdateOnLaunch() async {
-    if (!AuthService.isInitialized || !mounted) return;
+    if (!AuthService.isInitialized || !mounted ||
+        _automaticUpdateCheckInProgress) return;
+    final lastCheck = _lastAutomaticUpdateCheckAt;
+    if (lastCheck != null &&
+        DateTime.now().difference(lastCheck) < const Duration(hours: 6)) return;
+    _automaticUpdateCheckInProgress = true;
     try {
       final row = await AuthService.client.from('app_settings')
           .select('setting_value').eq('setting_key', 'app_update_plus').maybeSingle();
+      _lastAutomaticUpdateCheckAt = DateTime.now();
       final value = row?['setting_value'];
       final releaseTag = value is Map
           ? value['release_tag']?.toString().trim() ?? ''
@@ -824,6 +833,8 @@ class _HomePageState extends State<HomePage> {
           SnackBar(content: Text('تعذر التحقق من التحديث الإجباري: $e')),
         );
       }
+    } finally {
+      _automaticUpdateCheckInProgress = false;
     }
   }
 
@@ -938,7 +949,15 @@ class _HomePageState extends State<HomePage> {
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && mounted) {
+      unawaited(_checkMandatoryUpdateOnLaunch());
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     AppTheme.revision.removeListener(_onThemeChanged);
     authRefreshNotifier.removeListener(onAuthChanged);
     appSettingsRefreshNotifier.removeListener(onHomeSettingsChanged);
