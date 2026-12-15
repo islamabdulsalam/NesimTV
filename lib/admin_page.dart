@@ -1378,7 +1378,7 @@ class _AdminPageState extends State<AdminPage> {
               Text('${_catalogButtonX.round()}%', style: TextStyle(color: adminGold, fontWeight: FontWeight.bold)),
             ]),
             Slider(
-              value: _catalogButtonX.clamp(0, 100),
+              value: _catalogButtonX.clamp(0, 100).toDouble(),
               min: 0,
               max: 100,
               activeColor: adminGold,
@@ -1392,7 +1392,7 @@ class _AdminPageState extends State<AdminPage> {
               Text('${_catalogButtonY.round()}%', style: TextStyle(color: adminGold, fontWeight: FontWeight.bold)),
             ]),
             Slider(
-              value: _catalogButtonY.clamp(0, 100),
+              value: _catalogButtonY.clamp(0, 100).toDouble(),
               min: 0,
               max: 100,
               activeColor: adminGold,
