@@ -2377,7 +2377,7 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
             )
           else
             SizedBox(
-              height: cardWidth * 1.58 + 25,
+              height: cardWidth / 0.68 + 42,
               child: ListView.separated(
                 scrollDirection: Axis.horizontal,
                 itemCount: contents.length,
