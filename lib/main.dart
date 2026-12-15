@@ -3391,6 +3391,27 @@ class AppSettingsPage extends StatefulWidget {
 
 class _AppSettingsPageState extends State<AppSettingsPage> {
   bool loading = true, wifiOnly = false, busy = false;
+  StreamSubscription<AuthState>? _settingsAuthSubscription;
+
+  @override
+  void initState() {
+    super.initState();
+    authRefreshNotifier.addListener(_refreshSettingsAuth);
+    _settingsAuthSubscription = AuthService.client.auth.onAuthStateChange.listen((_) {
+      _refreshSettingsAuth();
+    });
+  }
+
+  void _refreshSettingsAuth() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void dispose() {
+    authRefreshNotifier.removeListener(_refreshSettingsAuth);
+    _settingsAuthSubscription?.cancel();
+    super.dispose();
+  }
 
   Color get bg => AppTheme.sectionColor('settings', 'background');
   Color get gold => AppTheme.sectionColor('settings', 'primary');
@@ -3881,6 +3902,13 @@ class _AppSettingsPageState extends State<AppSettingsPage> {
           title: Text(appText('إعدادات التطبيق', 'App Settings', 'Uygulama Ayarları'), style: TextStyle(color: settingsText)),
         ),
         body: ListView(padding: const EdgeInsets.all(16), children: [
+          if (AuthService.isAdmin)
+            _tile(
+              Icons.admin_panel_settings_outlined,
+              appText('إعدادات إدارة شام تي في', 'SHAM TV Administration', 'SHAM TV Yönetim Ayarları'),
+              appText('إدارة المحتوى والباقات والاستيراد والمستخدمين وإعدادات الإدارة', 'Manage content, packages, imports, users and administration settings', 'İçerik, paketler, içe aktarma, kullanıcılar ve yönetim ayarları'),
+              () => Navigator.push(context, MaterialPageRoute(builder: (_) => const AdminPage())),
+            ),
           _tile(
             Icons.account_circle_outlined,
             appText('الحساب وتسجيل الدخول', 'Account & Sign in', 'Hesap ve Giriş'),
