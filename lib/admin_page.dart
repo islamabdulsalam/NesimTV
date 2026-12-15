@@ -17,6 +17,7 @@ import 'series_monitor_page.dart';
 import 'movie_monitor_page.dart';
 import 'automatic_monitoring_page.dart';
 import 'tv_sources_settings_page.dart';
+import 'similar_content_management_page.dart';
 import 'supabase_usage_page.dart';
 
 Color get adminBg => AppTheme.background;
@@ -1687,6 +1688,25 @@ class _AdminPageState extends State<AdminPage> {
             padding: EdgeInsets.all(12),
             child: Center(child: CircularProgressIndicator(color: adminGold)),
           )],
+        ),
+        _settingsExpansion(
+          title: 'المحتوى المتشابه',
+          subtitle: 'تجميع الأفلام والأجزاء والمسلسلات والمواسم يدوياً مع ترتيبها وفك الدمج عند الحاجة',
+          icon: Icons.merge_type,
+          children: [
+            Card(
+              color: adminPanel,
+              child: ListTile(
+                leading: Icon(Icons.call_merge, color: adminGold, size: 28),
+                title: Text('إدارة المحتوى المتشابه', style: TextStyle(color: adminText, fontWeight: FontWeight.bold)),
+                subtitle: Text('اختيار المحتويات وتحديد الاسم والبوستر وترتيب المواسم أو الأجزاء', style: TextStyle(color: adminSecondaryText, fontSize: 12)),
+                trailing: Icon(Icons.chevron_left, color: adminGold),
+                onTap: () => Navigator.push(context, MaterialPageRoute(
+                  builder: (_) => const SimilarContentManagementPage(),
+                )),
+              ),
+            ),
+          ],
         ),
       ],
     );
