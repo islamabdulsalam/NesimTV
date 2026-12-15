@@ -98,7 +98,7 @@ class _SimilarContentManagementPageState extends State<SimilarContentManagementP
     }
   }
 
-  List<Map<String, dynamic>> get _suggestedGroups {
+  List<List<Map<String, dynamic>>> get _suggestedGroups {
     final grouped = <String, List<Map<String, dynamic>>>{};
     final groupedIds = _groups.expand((g) => (g['members'] as List? ?? const [])
         .whereType<Map>().map((m) => m['id']?.toString() ?? '')).toSet();
