@@ -2761,10 +2761,10 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
                           effectiveGridColumns;
                       // Fill each grid cell: previously the narrower centered
                       // card left large unused gaps between neighboring posters.
-                      final maxRowHeight = ((constraints.maxHeight - 20) / 2)
-                          .clamp(105.0, 360.0).toDouble();
-                      final posterImageHeight = (gridCellWidth / 0.68)
-                          .clamp(80.0, maxRowHeight - 42).toDouble();
+                      // Match the regular app's portrait poster ratio exactly.
+                      // Do not clamp image height: that was stretching posters into
+                      // wide rectangles on landscape screens.
+                      final posterImageHeight = gridCellWidth / 0.68;
                       final rowHeight = posterImageHeight + 42;
                       final posterBaseWidth = gridCellWidth / posterScale;
                       return NotificationListener<ScrollNotification>(
@@ -7825,10 +7825,18 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
       );
       name.dispose();
       if (selected == null || selected.trim().isEmpty) return;
-      await AuthService.client.from('playback_servers')
+      final saved = await AuthService.client.from('playback_servers')
           .update({'server_name': selected.trim()})
           .eq('id', server['id'])
-          .eq('channel_id', channelId);
+          .eq('channel_id', channelId)
+          .select('id,server_name')
+          .maybeSingle();
+      if (saved == null) {
+        _message('لم يتم حفظ الاسم: تحقق من صلاحيات تعديل السيرفرات');
+        return;
+      }
+      server['server_name'] = saved['server_name'];
+      _message('تم تغيير اسم السيرفر إلى ${saved['server_name']}');
     }
     Future<void> editServer([Map<String, dynamic>? server]) async {
       final name = TextEditingController(text: valueOf(server?['server_name'], 'السيرفر'));
@@ -7877,8 +7885,15 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
               leading: Icon(Icons.dns_rounded, color: server['is_active'] == false ? Colors.white38 : Colors.amber),
               title: Text(valueOf(server['server_name']), style: const TextStyle(color: Colors.white)),
               subtitle: Text(valueOf(server['stream_url']), maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white54)),
-              trailing: PopupMenuButton<String>(color: const Color(0xFF252525), onSelected: (v) async {
-                if (v == 'rename') { await renameServerDisplayName(server); }
+              trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                TextButton(
+                  onPressed: () async {
+                    await renameServerDisplayName(server);
+                    if (mounted) setState(() {});
+                  },
+                  child: const Text('تغيير الاسم', style: TextStyle(color: Colors.amber, fontSize: 12)),
+                ),
+                PopupMenuButton<String>(color: const Color(0xFF252525), onSelected: (v) async {
                 if (v == 'edit') { await editServer(server); }
                 if (v == 'delete') {
                   final ok = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
@@ -7896,6 +7911,8 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
                 PopupMenuItem(value: 'rename', child: Text('تغيير الاسم الظاهر')),
                 PopupMenuItem(value: 'edit', child: Text('تعديل الرابط والاسم')),
                 PopupMenuItem(value: 'delete', child: Text('حذف')),
+              ]),
+                }),
               ]),
             )),
             ListTile(leading: const Icon(Icons.add_circle_outline, color: Colors.amber),
