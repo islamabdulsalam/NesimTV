@@ -294,6 +294,7 @@ class ShamTVBackgroundImportService {
         .from('playback_servers')
         .select('stream_url')
         .eq(parentColumn, parentId));
+    final knownUrls = existingRows
         .map((row) => row['stream_url']?.toString() ?? '')
         .where((url) => url.isNotEmpty)
         .toSet();
@@ -701,7 +702,6 @@ class ShamTVBackgroundImportService {
             .where((v) => (v['url']?.toString() ?? '').trim().isNotEmpty).toList();
         final oldRows = await AuthService.client.from('playback_servers')
             .select('stream_url').eq('movie_id', existingSeriesId);
-        final knownUrls = oldRows.map((v) => v['stream_url']?.toString() ?? '').toSet();
         var nextOrder = oldRows.length;
         await _insertPlaybackServerRows([
           for (var i = 0; i < sources.length; i++)
