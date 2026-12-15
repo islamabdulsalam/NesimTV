@@ -100,13 +100,21 @@ function isPlayerEmbedUrl(raw: string, page: URL): boolean {
 
 function extractSources(html: string, page: URL) {
   const found = new Map<string,Source>();
-  const add = (raw: string | undefined, name: string, tag: "embed" | "media") => {
+  const qualityLabel = (value: string): string => {
+    const match = /(2160p|4k|1440p|1080p|720p|480p|360p|240p)/i.exec(value);
+    if (!match) return "";
+    const quality = match[1].toLowerCase();
+    return quality === "4k" ? "2160p" : quality;
+  };
+  const add = (raw: string | undefined, name: string, tag: "embed" | "media", qualityHint = "") => {
     if (!raw) return;
     try {
       const value = raw.replace(/&amp;/g,"&").replace(/\\\//g,"/").replace(/\\u0026/g,"&").trim();
       const url = validateUrl(new URL(value,page).toString());
       if (tag === "media" ? !isDirectMediaUrl(url) : !isPlayerEmbedUrl(url.toString(),page)) return;
-      found.set(url.toString(),{url:url.toString(),name,referer:page.toString()});
+      const quality = qualityLabel(qualityHint + " " + url.toString());
+      const displayName = quality ? quality + " - " + name : name;
+      found.set(url.toString(),{url:url.toString(),name:displayName,referer:page.toString()});
     } catch {}
   };
   for (const match of html.matchAll(/<(?:iframe|frame|embed)\b[^>]*>/gi)) {
@@ -117,11 +125,19 @@ function extractSources(html: string, page: URL) {
   }
   for (const match of html.matchAll(/<(?:video|source)\b[^>]*>/gi)) {
     const a = attrs(match[0]);
-    for (const key of ["src","data-src","data-lazy-src","data-url","data-file"]) add(a[key],"رابط فيديو مباشر","media");
+    const qualityHint = ["label","title","data-title","data-quality","quality","data-res","res","aria-label"]
+      .map(key => a[key] || "").join(" ");
+    for (const key of ["src","data-src","data-lazy-src","data-url","data-file"]) {
+      add(a[key],"رابط فيديو مباشر","media",qualityHint);
+    }
   }
   const normalized = html.replace(/\\\//g,"/").replace(/\\u0026/g,"&").replace(/&amp;/g,"&");
   const directMedia = /https?:\/\/[^\s"'<>\\]+?\.(?:m3u8|mp4|mkv|m4v|mov|webm|avi|wmv|flv|mpg|mpeg|3gp|ts|mpd)(?:\?[^\s"'<>]*)?/gi;
-  for (const match of normalized.matchAll(directMedia)) add(match[0],"رابط تشغيل مباشر","media");
+  for (const match of normalized.matchAll(directMedia)) {
+    const start = Math.max(0, (match.index ?? 0) - 140);
+    const end = Math.min(normalized.length, (match.index ?? 0) + match[0].length + 140);
+    add(match[0],"رابط تشغيل مباشر","media",normalized.slice(start,end));
+  }
   return [...found.values()].slice(0,60);
 }
 
