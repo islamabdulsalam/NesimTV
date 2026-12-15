@@ -2476,7 +2476,7 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
                 )
               : Image.network(
                   url,
-                  fit: BoxFit.contain,
+                  fit: BoxFit.cover,
                   errorBuilder: (_, __, ___) => Container(
                     color: sectionPanel,
                     child: Icon(Icons.movie, color: sectionPrimary, size: 28),
@@ -7791,6 +7791,45 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
           .eq('channel_id', channelId).order('sort_order');
       return rows.map((row) => Map<String, dynamic>.from(row)).toList();
     }
+    Future<void> renameServerDisplayName(Map<String, dynamic> server) async {
+      final name = TextEditingController(text: valueOf(server['server_name'], 'S1'));
+      final selected = await showDialog<String>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          backgroundColor: const Color(0xFF191919),
+          title: const Text('تغيير الاسم الظاهر للسيرفر', style: TextStyle(color: Colors.white)),
+          content: Column(mainAxisSize: MainAxisSize.min, children: [
+            TextField(
+              controller: name,
+              autofocus: true,
+              style: const TextStyle(color: Colors.white),
+              decoration: const InputDecoration(labelText: 'الاسم الذي سيظهر للمستخدم'),
+            ),
+            const SizedBox(height: 12),
+            Wrap(spacing: 8, runSpacing: 8, children: [
+              for (final preset in const ['4K', 'FHD', 'HD', 'SD', 'S1'])
+                ActionChip(label: Text(preset), onPressed: () => Navigator.pop(ctx, preset)),
+            ]),
+          ]),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إلغاء')),
+            FilledButton(
+              onPressed: () {
+                final value = name.text.trim();
+                if (value.isNotEmpty) Navigator.pop(ctx, value);
+              },
+              child: const Text('حفظ الاسم'),
+            ),
+          ],
+        ),
+      );
+      name.dispose();
+      if (selected == null || selected.trim().isEmpty) return;
+      await AuthService.client.from('playback_servers')
+          .update({'server_name': selected.trim()})
+          .eq('id', server['id'])
+          .eq('channel_id', channelId);
+    }
     Future<void> editServer([Map<String, dynamic>? server]) async {
       final name = TextEditingController(text: valueOf(server?['server_name'], 'السيرفر'));
       final url = TextEditingController(text: valueOf(server?['stream_url']));
@@ -7839,6 +7878,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
               title: Text(valueOf(server['server_name']), style: const TextStyle(color: Colors.white)),
               subtitle: Text(valueOf(server['stream_url']), maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white54)),
               trailing: PopupMenuButton<String>(color: const Color(0xFF252525), onSelected: (v) async {
+                if (v == 'rename') { await renameServerDisplayName(server); }
                 if (v == 'edit') { await editServer(server); }
                 if (v == 'delete') {
                   final ok = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
@@ -7853,7 +7893,8 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
                 }
                 if (mounted) setState(() {});
               }, itemBuilder: (_) => const [
-                PopupMenuItem(value: 'edit', child: Text('تعديل')),
+                PopupMenuItem(value: 'rename', child: Text('تغيير الاسم الظاهر')),
+                PopupMenuItem(value: 'edit', child: Text('تعديل الرابط والاسم')),
                 PopupMenuItem(value: 'delete', child: Text('حذف')),
               ]),
             )),
