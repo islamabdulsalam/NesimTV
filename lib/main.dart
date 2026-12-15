@@ -2750,12 +2750,9 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
                       // regular app's default poster width instead of stretching across
                       // the much wider landscape grid cells.
                       final gridCellWidth = ((constraints.maxWidth - 20 -
-                              (effectiveGridColumns - 1) * 7) /
+                              (effectiveGridColumns - 1) * 6) /
                           effectiveGridColumns);
-                      final posterCardWidth =
-                          gridCellWidth.clamp(48.0, 66.0).toDouble();
-                      final scaledPosterCardWidth =
-                          (posterCardWidth * posterScale).clamp(36.0, 110.0).toDouble();
+                      final posterCardWidth = gridCellWidth;
                       return NotificationListener<ScrollNotification>(
                         onNotification: (notification) {
                           if (notification.metrics.axis == Axis.vertical &&
