@@ -324,11 +324,14 @@ class ShamTVBackgroundImportService {
     if (validRows.isEmpty) return;
     final oldRows = await _retryWrite(() => AuthService.client
       .from('playback_servers')
-      .select('id,stream_url')
+      .select('id,stream_url,source_page_url')
       .eq(parentColumn, parentId));
     await _insertPlaybackServerRows(validRows,
       parentColumn: parentColumn, parentId: parentId);
     final keepUrls = validRows.map((row) => row['stream_url'].toString().trim()).toSet();
+    final sourcePageUrl = validRows
+      .map((row) => row['source_page_url']?.toString().trim() ?? '')
+      .firstWhere((value) => value.isNotEmpty, orElse: () => '');
     final refreshedRows = await _retryWrite(() => AuthService.client
       .from('playback_servers')
       .select('id,stream_url')
@@ -339,11 +342,14 @@ class ShamTVBackgroundImportService {
     if (!keepUrls.every(confirmedUrls.contains)) {
       throw Exception('تعذّر التأكد من حفظ جميع السيرفرات الجديدة؛ تم الاحتفاظ بالقديمة');
     }
-    for (final old in oldRows) {
-      final oldUrl = old['stream_url']?.toString().trim() ?? '';
-      if (oldUrl.isNotEmpty && !keepUrls.contains(oldUrl)) {
-        await _retryWrite(() => AuthService.client.from('playback_servers')
-          .delete().eq('id', old['id']));
+    if (sourcePageUrl.isNotEmpty) {
+      for (final old in oldRows) {
+        final oldUrl = old['stream_url']?.toString().trim() ?? '';
+        final oldSource = old['source_page_url']?.toString().trim() ?? '';
+        if (oldSource == sourcePageUrl && oldUrl.isNotEmpty && !keepUrls.contains(oldUrl)) {
+          await _retryWrite(() => AuthService.client.from('playback_servers')
+            .delete().eq('id', old['id']));
+        }
       }
     }
   }
