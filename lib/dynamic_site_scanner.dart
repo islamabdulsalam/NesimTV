@@ -30,7 +30,7 @@ class DynamicSiteScanner {
           _pageLoading = false;
           if (_pending != null) {
             _finishTimer?.cancel();
-            _finishTimer = Timer(const Duration(seconds: 2), () {
+            _finishTimer = Timer(const Duration(seconds: 4), () {
               if (_pending != null && !_pending!.isCompleted && !_pageLoading) {
                 _pending!.complete(_found.values.toList());
               }
