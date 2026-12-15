@@ -3286,6 +3286,8 @@ class _AccountPageState extends State<AccountPage> {
                   context,
                   MaterialPageRoute(
                     builder: (_) => AdminPage(
+                      onRefreshAllPlaybackServers: ({required bool forSeries}) =>
+                          _refreshAllPlaybackServers(forSeries: forSeries),
                       onPreviewChannel: (channel) async {
                         final channelId = valueOf(channel['id']).trim();
                         if (channelId.isEmpty) return;
@@ -3896,9 +3898,6 @@ class _AppSettingsPageState extends State<AppSettingsPage> {
                 : appText('التسجيل اختياري؛ يمكنك المشاهدة كضيف', 'Sign-in is optional; watch as a guest', 'Giriş isteğe bağlıdır; misafir olarak izleyin'),
             () => Navigator.push(context, MaterialPageRoute(builder: (_) => const AccountPage())),
           ),
-          _tile(Icons.tune, appText('إعدادات ضبط المشغل', 'Player Settings', 'Oynatıcı Ayarları'), 'اختيار المشغل الداخلي أو VLC أو MX Player', () {
-            Navigator.push(context, MaterialPageRoute(builder: (_) => const ShamTVPlayerSettingsPage()));
-          }),
           Card(
             color: panel,
             child: Padding(
@@ -3933,53 +3932,6 @@ class _AppSettingsPageState extends State<AppSettingsPage> {
           ),
           Card(
             color: panel,
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(children: [
-                    Icon(Icons.open_with, color: gold),
-                    const SizedBox(width: 10),
-                    Expanded(child: Text(
-                      appText('موضع زر قائمة الباقات', 'Package Menu Button Position', 'Paket Menüsü Düğme Konumu'),
-                      style: TextStyle(color: settingsText, fontWeight: FontWeight.w600),
-                    )),
-                  ]),
-                  const SizedBox(height: 4),
-                  Text(
-                    appText('حرّك الزر أفقياً وعمودياً، وسيُطبّق الموضع على الأفلام والمسلسلات والقنوات.', 'Move the button horizontally and vertically. The position applies to Movies, Series and Live TV.', 'Düğmeyi yatay ve dikey hareket ettirin. Konum Film, Dizi ve Canlı TV için geçerlidir.'),
-                    style: TextStyle(color: settingsSecondaryText, fontSize: 12),
-                  ),
-                  const SizedBox(height: 8),
-                  _sidebarSlider(
-                    title: appText('يمين ↔ يسار', 'Left ↔ Right', 'Sol ↔ Sağ'),
-                    value: sidebarButtonX,
-                    min: 0,
-                    max: 100,
-                    unit: '%',
-                    onChanged: (value) {
-                      setState(() => sidebarButtonX = value);
-                      _saveSidebarSetting('shamtv_catalog_button_x', value);
-                    },
-                  ),
-                  _sidebarSlider(
-                    title: appText('أعلى ↕ أسفل', 'Top ↕ Bottom', 'Yukarı ↕ Aşağı'),
-                    value: sidebarButtonY,
-                    min: 0,
-                    max: 100,
-                    unit: '%',
-                    onChanged: (value) {
-                      setState(() => sidebarButtonY = value);
-                      _saveSidebarSetting('shamtv_catalog_button_y', value);
-                    },
-                  ),
-                ],
-              ),
-            ),
-          ),
-          Card(
-            color: panel,
             child: SwitchListTile(
               value: wifiOnly, activeColor: gold, secondary: Icon(Icons.wifi, color: gold),
               title: Text(appText('التشغيل عبر Wi-Fi فقط', 'Wi-Fi Only Playback', 'Yalnızca Wi-Fi ile oynat'), style: TextStyle(color: settingsText)),
@@ -3989,10 +3941,6 @@ class _AppSettingsPageState extends State<AppSettingsPage> {
           ),
           _tile(Icons.cleaning_services_outlined, appText('مسح التخزين المؤقت', 'Clear Cache', 'Önbelleği Temizle'), appText('مسح الملفات المؤقتة وذاكرة الصور فقط', 'Clear temporary files and image cache only', 'Yalnızca geçici dosyaları ve görsel önbelleğini temizle'), _clearStorage),
           _tile(Icons.history, appText('مسح السجل بالكامل', 'Clear Watch History', 'İzleme Geçmişini Temizle'), appText('حذف سجل المشاهدة من الجهاز والحساب', 'Delete watch history from this device and account', 'İzleme geçmişini cihazdan ve hesaptan sil'), _clearHistory),
-          if (AuthService.isAdmin) ...[
-            _tile(Icons.movie_filter_outlined, 'تحديث سيرفرات جميع الأفلام', 'جلب أحدث السيرفرات لكل الأفلام المنشورة مع الاحتفاظ بالبدائل', () => _refreshAllPlaybackServers(forSeries: false)),
-            _tile(Icons.video_library_outlined, 'تحديث سيرفرات جميع المسلسلات', 'تحديث سيرفرات جميع حلقات المسلسلات المنشورة', () => _refreshAllPlaybackServers(forSeries: true)),
-          ],
           _tile(Icons.refresh, appText('تحديث قائمة القنوات', 'Refresh Channel List', 'Kanal Listesini Yenile'), appText('جلب أحدث القنوات المنشورة', 'Fetch the latest published channels', 'En yeni yayınlanan kanalları getir'), _refreshChannels),
           _tile(Icons.system_update_alt, appText('البحث عن تحديث للتطبيق', 'Check for App Updates', 'Uygulama Güncellemelerini Kontrol Et'), appText('التحقق من وجود إصدار جديد', 'Check whether a new version is available', 'Yeni sürüm olup olmadığını kontrol et'), _checkForUpdate),
           if (busy) Padding(padding: EdgeInsets.all(16), child: Center(child: CircularProgressIndicator(color: gold))),
@@ -4428,8 +4376,7 @@ class _DetailsPageState extends State<DetailsPage> {
       return;
     }
 
-    final prefs = await SharedPreferences.getInstance();
-    final selectedPlayer = prefs.getString(_playerPreferenceKey) ?? 'internal';
+    const selectedPlayer = 'internal';
     if (selectedPlayer == 'internal') {
       await _startPlayback(
         servers.first['stream_url'].toString(),
@@ -4627,8 +4574,7 @@ class _DetailsPageState extends State<DetailsPage> {
       }
       return;
     }
-    final prefs = await SharedPreferences.getInstance();
-    final selectedPlayer = prefs.getString(_playerPreferenceKey) ?? 'internal';
+    const selectedPlayer = 'internal';
     if (!mounted) return;
     if (selectedPlayer == 'internal') {
       Navigator.push(context, MaterialPageRoute(
