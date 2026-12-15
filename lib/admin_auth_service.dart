@@ -4,7 +4,7 @@ import 'dart:async';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 class AuthService {
-  static const String ownerUserId = String.fromEnvironment('SUPABASE_OWNER_USER_ID');
+  static const String ownerUserId = '56d685c2-6b5a-47a3-a806-2e01d7070674';
 
   static const String _projectUrl = String.fromEnvironment('SUPABASE_URL');
 
