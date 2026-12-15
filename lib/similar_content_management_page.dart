@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'admin_auth_service.dart';
 
@@ -61,11 +62,12 @@ class _SimilarContentManagementPageState extends State<SimilarContentManagementP
       final settings = await AuthService.client.from('app_settings')
           .select('setting_value').eq('setting_key', _settingKey).maybeSingle();
       final raw = settings?['setting_value'];
-      final decoded = raw is Map ? Map<String, dynamic>.from(raw) :
-          raw is String ? Map<String, dynamic>.from((raw.isEmpty ? <String,dynamic>{} : Map<String,dynamic>.from(
-            (Uri.decodeComponent(raw).startsWith('{') ? <String,dynamic>{} : <String,dynamic>{})
-          ))) : <String, dynamic>{};
-      final groupRows = raw is Map ? (raw['groups'] as List? ?? const []) : const [];
+      final settingValue = raw is Map
+          ? Map<String, dynamic>.from(raw)
+          : raw is String && raw.trim().isNotEmpty
+              ? Map<String, dynamic>.from(jsonDecode(raw) as Map)
+              : <String, dynamic>{};
+      final groupRows = settingValue['groups'] as List? ?? const [];
       final groups = groupRows.whereType<Map>().map((e) => Map<String, dynamic>.from(e))
           .where((e) => e['content_type']?.toString() == _type).toList();
       final seasons = _type == 'series'
@@ -228,11 +230,13 @@ class _SimilarContentManagementPageState extends State<SimilarContentManagementP
     final row = await AuthService.client.from('app_settings').select('setting_value')
         .eq('setting_key', _settingKey).maybeSingle();
     final raw = row?['setting_value'];
-    if (raw is Map) {
-      return (raw['groups'] as List? ?? const []).whereType<Map>()
-          .map((e) => Map<String, dynamic>.from(e)).toList();
-    }
-    return [];
+    final value = raw is Map
+        ? Map<String, dynamic>.from(raw)
+        : raw is String && raw.trim().isNotEmpty
+            ? Map<String, dynamic>.from(jsonDecode(raw) as Map)
+            : <String, dynamic>{};
+    return (value['groups'] as List? ?? const []).whereType<Map>()
+        .map((e) => Map<String, dynamic>.from(e)).toList();
   }
 
   Future<void> _unmerge(Map<String, dynamic> group) async {
