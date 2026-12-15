@@ -2586,13 +2586,13 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
                   onRefresh: _loadPackages,
                   child: GridView.builder(
                     physics: const AlwaysScrollableScrollPhysics(),
-                    padding: const EdgeInsets.fromLTRB(10, 8, 10, 20),
+                    padding: const EdgeInsets.fromLTRB(6, 6, 6, 16),
                   gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                    // Keep each poster and its title as one fixed-height card.
+                    // Compact, consistent gaps like the approved reference.
                     crossAxisCount: gridColumns,
                     childAspectRatio: 0.48,
-                    crossAxisSpacing: 6,
-                    mainAxisSpacing: 8,
+                    crossAxisSpacing: 4,
+                    mainAxisSpacing: 5,
                   ),
                   itemCount: contents.length,
                   itemBuilder: (context, index) {
