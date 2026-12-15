@@ -874,8 +874,8 @@ class ContentPageImportService {
       caseSensitive: false,
     );
     for (final match in directPattern.allMatches(normalized)) {
-      final contextStart = (match.start - 140).clamp(0, normalized.length);
-      final contextEnd = (match.end + 140).clamp(0, normalized.length);
+      final contextStart = (match.start - 140).clamp(0, normalized.length).toInt();
+      final contextEnd = (match.end + 140).clamp(0, normalized.length).toInt();
       add(match.group(0), kind: 'media', embed: false,
           qualityHint: normalized.substring(contextStart, contextEnd));
       if (found.length >= 80) break;
