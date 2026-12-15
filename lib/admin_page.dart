@@ -6172,6 +6172,7 @@ class _AdminPageState extends State<AdminPage> {
             _homeCard(title: 'الأفلام', subtitle: 'إضافة وتعديل وحذف وبحث عن الأفلام', icon: Icons.movie_creation_outlined, onTap: () => navigateTo('movies')),
             _homeCard(title: 'المسلسلات', subtitle: 'إضافة وتعديل وحذف ونشر المسلسلات', icon: Icons.live_tv_outlined, onTap: () => navigateTo('series')),
             _homeCard(title: 'القنوات', subtitle: 'إضافة وتعديل وحذف وإدارة البث المباشر', icon: Icons.tv, onTap: () => navigateTo('channels')),
+            _homeCard(title: 'إدارة سيرفرات القنوات', subtitle: 'اختيار قناة وإضافة أو تعديل أو تعطيل أو حذف سيرفراتها بشكل مستقل', icon: Icons.dns_rounded, onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const ShamTVChannelServersPage()))),
             _homeCard(title: 'مصادر القنوات', subtitle: 'إضافة وإدارة روابط قوائم M3U وM3U8 ودمج قنواتها تلقائياً', icon: Icons.playlist_add_check_circle_outlined,
               onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const TvSourcesSettingsPage()))),
             _homeCard(title: 'المحتوى المحظور', subtitle: 'إدارة العناوين التي يمنع استيرادها', icon: Icons.block, onTap: () => navigateTo('blocked')),
