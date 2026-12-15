@@ -774,10 +774,11 @@ class _ContentImportPageState extends State<ContentImportPage> {
           final currentUrls = currentServers
               .map((server) => server['stream_url']?.toString() ?? '')
               .toSet();
+          final seenUrls = <String>{...currentUrls};
           final newRows = <Map<String, dynamic>>[];
           for (final server in servers) {
             final serverUrl = server['url'].toString().trim();
-            if (serverUrl.isEmpty || currentUrls.contains(serverUrl)) continue;
+            if (serverUrl.isEmpty || !seenUrls.add(serverUrl)) continue;
             newRows.add({
               'episode_id': episodeId,
               'source_page_url': emptyNull(episode['source_page_url']),
