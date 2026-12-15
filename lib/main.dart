@@ -3818,12 +3818,173 @@ class _AppSettingsPageState extends State<AppSettingsPage> {
           _tile(Icons.cleaning_services_outlined, appText('مسح التخزين المؤقت', 'Clear Cache', 'Önbelleği Temizle'), appText('مسح الملفات المؤقتة وذاكرة الصور فقط', 'Clear temporary files and image cache only', 'Yalnızca geçici dosyaları ve görsel önbelleğini temizle'), _clearStorage),
           _tile(Icons.history, appText('مسح السجل بالكامل', 'Clear Watch History', 'İzleme Geçmişini Temizle'), appText('حذف سجل المشاهدة من الجهاز والحساب', 'Delete watch history from this device and account', 'İzleme geçmişini cihazdan ve hesaptan sil'), _clearHistory),
           _tile(Icons.refresh, appText('تحديث قائمة القنوات', 'Refresh Channel List', 'Kanal Listesini Yenile'), appText('جلب أحدث القنوات المنشورة', 'Fetch the latest published channels', 'En yeni yayınlanan kanalları getir'), _refreshChannels),
+          _tile(Icons.dns_rounded, 'إدارة سيرفرات القنوات', 'اختيار قناة وإضافة أو تعديل أو تعطيل أو حذف سيرفراتها بشكل مستقل', () => Navigator.push(context, MaterialPageRoute(builder: (_) => const ShamTVChannelServersPage()))),
           _tile(Icons.system_update_alt, appText('البحث عن تحديث للتطبيق', 'Check for App Updates', 'Uygulama Güncellemelerini Kontrol Et'), appText('التحقق من وجود إصدار جديد', 'Check whether a new version is available', 'Yeni sürüm olup olmadığını kontrol et'), _checkForUpdate),
           if (busy) Padding(padding: EdgeInsets.all(16), child: Center(child: CircularProgressIndicator(color: gold))),
         ]),
       ),
     );
   }
+}
+
+
+class ShamTVChannelServersPage extends StatefulWidget {
+  final String initialChannelId;
+  const ShamTVChannelServersPage({super.key, this.initialChannelId = ''});
+  @override
+  State<ShamTVChannelServersPage> createState() => _ShamTVChannelServersPageState();
+}
+class _ShamTVChannelServersPageState extends State<ShamTVChannelServersPage> {
+  List<Map<String, dynamic>> channels = [];
+  List<Map<String, dynamic>> servers = [];
+  String selectedChannelId = '';
+  bool loading = true, saving = false;
+  @override
+  void initState() { super.initState(); selectedChannelId = widget.initialChannelId; _loadChannels(); }
+  Future<void> _loadChannels() async {
+    try {
+      final rows = await AuthService.client.from('channels').select('id,name,stream_url').order('name');
+      channels = rows.map((row) => Map<String, dynamic>.from(row)).toList();
+      if (selectedChannelId.isEmpty || !channels.any((item) => valueOf(item['id']) == selectedChannelId)) {
+        selectedChannelId = channels.isEmpty ? '' : valueOf(channels.first['id']);
+      }
+      await _loadServers();
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('تعذر تحميل القنوات: $e')));
+    } finally { if (mounted) setState(() => loading = false); }
+  }
+  Future<void> _loadServers() async {
+    if (selectedChannelId.isEmpty) { servers = []; return; }
+    final rows = await AuthService.client.from('playback_servers')
+        .select('id,channel_id,server_name,stream_url,is_active,sort_order')
+        .eq('channel_id', selectedChannelId).order('sort_order');
+    servers = rows.map((row) => Map<String, dynamic>.from(row)).toList();
+    if (mounted) setState(() {});
+  }
+  Future<void> _editServer([Map<String, dynamic>? server]) async {
+    final name = TextEditingController(text: valueOf(server?['server_name'], 'سيرفر'));
+    final url = TextEditingController(text: valueOf(server?['stream_url']));
+    final result = await showDialog<Map<String, String>>(context: context, builder: (ctx) => AlertDialog(
+      backgroundColor: panel,
+      title: Text(server == null ? 'إضافة سيرفر للقناة' : 'تعديل سيرفر القناة', style: TextStyle(color: gold)),
+      content: Column(mainAxisSize: MainAxisSize.min, children: [
+        TextField(controller: name, style: const TextStyle(color: Colors.white), decoration: const InputDecoration(labelText: 'اسم السيرفر')),
+        TextField(controller: url, style: const TextStyle(color: Colors.white), keyboardType: TextInputType.url, decoration: const InputDecoration(labelText: 'رابط البث')),
+      ]),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إلغاء')),
+        FilledButton(onPressed: () {
+          final n = name.text.trim(), u = url.text.trim(), uri = Uri.tryParse(u);
+          if (n.isEmpty || uri == null || !{'http','https'}.contains(uri.scheme.toLowerCase())) return;
+          Navigator.pop(ctx, {'name': n, 'url': u});
+        }, child: const Text('حفظ')),
+      ],
+    ));
+    name.dispose(); url.dispose();
+    if (result == null || selectedChannelId.isEmpty) return;
+    setState(() => saving = true);
+    try {
+      if (server == null) {
+        await AuthService.client.from('playback_servers').insert({
+          'channel_id': selectedChannelId, 'server_name': result['name'], 'stream_url': result['url'],
+          'sort_order': servers.length, 'is_active': true, 'request_headers': <String, dynamic>{},
+        });
+      } else {
+        await AuthService.client.from('playback_servers').update({
+          'server_name': result['name'], 'stream_url': result['url'],
+        }).eq('id', server['id']).eq('channel_id', selectedChannelId);
+      }
+      await _loadServers();
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('تعذر حفظ السيرفر: $e')));
+    } finally { if (mounted) setState(() => saving = false); }
+  }
+  Future<void> _deleteServer(Map<String, dynamic> server) async {
+    final confirm = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
+      backgroundColor: panel,
+      title: const Text('حذف السيرفر؟', style: TextStyle(color: Colors.white)),
+      content: const Text('سيُحذف هذا السيرفر من القناة المحددة فقط.', style: TextStyle(color: Colors.white70)),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')),
+        FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('حذف')),
+      ],
+    ));
+    if (confirm != true) return;
+    setState(() => saving = true);
+    try {
+      await AuthService.client.from('playback_servers').delete().eq('id', server['id']).eq('channel_id', selectedChannelId);
+      await _loadServers();
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('تعذر حذف السيرفر: $e')));
+    } finally { if (mounted) setState(() => saving = false); }
+  }
+  Future<void> _toggleServer(Map<String, dynamic> server) async {
+    try {
+      await AuthService.client.from('playback_servers').update({'is_active': server['is_active'] == false})
+          .eq('id', server['id']).eq('channel_id', selectedChannelId);
+      await _loadServers();
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('تعذر تحديث حالة السيرفر: $e')));
+    }
+  }
+  @override
+  Widget build(BuildContext context) => Directionality(
+    textDirection: appLocaleNotifier.value.languageCode == 'ar' ? TextDirection.rtl : TextDirection.ltr,
+    child: Scaffold(
+      backgroundColor: bg,
+      appBar: AppBar(backgroundColor: bg, title: const Text('إدارة سيرفرات القنوات'),
+        actions: [IconButton(tooltip: 'تحديث', onPressed: loading ? null : _loadServers, icon: Icon(Icons.refresh, color: gold))]),
+      body: loading ? Center(child: CircularProgressIndicator(color: gold))
+        : channels.isEmpty ? const Center(child: Text('لا توجد قنوات متاحة', style: TextStyle(color: Colors.white70)))
+        : Column(children: [
+          Padding(padding: const EdgeInsets.all(12), child: DropdownButtonFormField<String>(
+            value: selectedChannelId, dropdownColor: panel,
+            decoration: const InputDecoration(labelText: 'اختر القناة', border: OutlineInputBorder()),
+            items: channels.map((channel) => DropdownMenuItem(
+              value: valueOf(channel['id']),
+              child: Text(valueOf(channel['name'], 'قناة'), maxLines: 1, overflow: TextOverflow.ellipsis),
+            )).toList(),
+            onChanged: saving ? null : (value) async {
+              if (value == null) return;
+              setState(() { selectedChannelId = value; loading = true; });
+              try { await _loadServers(); } finally { if (mounted) setState(() => loading = false); }
+            },
+          )),
+          Padding(padding: const EdgeInsets.symmetric(horizontal: 12), child: Row(children: [
+            Expanded(child: Text('سيرفرات القناة المحددة فقط (' + servers.length.toString() + ')',
+              style: TextStyle(color: gold, fontWeight: FontWeight.bold))),
+            FilledButton.icon(onPressed: saving ? null : () => _editServer(), icon: const Icon(Icons.add), label: const Text('إضافة')),
+          ])),
+          if (saving) const LinearProgressIndicator(),
+          Expanded(child: servers.isEmpty
+            ? const Center(child: Text('ما في سيرفرات مضافة لهالقناة', style: TextStyle(color: Colors.white70)))
+            : ListView.separated(
+              padding: const EdgeInsets.all(12), itemCount: servers.length,
+              separatorBuilder: (_, __) => const Divider(color: Colors.white12),
+              itemBuilder: (context, index) {
+                final server = servers[index], active = server['is_active'] != false;
+                return ListTile(
+                  leading: Icon(Icons.dns_rounded, color: active ? gold : Colors.white38),
+                  title: Text(valueOf(server['server_name'], 'سيرفر'), style: const TextStyle(color: Colors.white)),
+                  subtitle: Text(valueOf(server['stream_url']), maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white54)),
+                  trailing: PopupMenuButton<String>(
+                    onSelected: (action) {
+                      if (action == 'edit') _editServer(server);
+                      if (action == 'delete') _deleteServer(server);
+                      if (action == 'toggle') _toggleServer(server);
+                    },
+                    itemBuilder: (_) => [
+                      const PopupMenuItem(value: 'edit', child: Text('تعديل')),
+                      PopupMenuItem(value: 'toggle', child: Text(active ? 'تعطيل' : 'تفعيل')),
+                      const PopupMenuItem(value: 'delete', child: Text('حذف')),
+                    ],
+                  ),
+                );
+              },
+            )),
+        ]),
+    ),
+  );
 }
 
 class PrivacyPage extends StatelessWidget {
@@ -8353,6 +8514,24 @@ void _toggleControlsLock() {
     if (!controlsLocked) _showControls();
   }
 
+  Future<void> _openCurrentChannelServerManagement() async {
+    if (!AuthService.isAdmin || _currentChannelId.isEmpty) return;
+    await Navigator.push(context, MaterialPageRoute(
+      builder: (_) => ShamTVChannelServersPage(initialChannelId: _currentChannelId),
+    ));
+    if (!mounted) return;
+    try {
+      final rows = await SupabaseService.getPlaybackServers(contentType: 'channel', contentId: _currentChannelId);
+      if (!mounted) return;
+      setState(() {
+        _runtimeServers = rows.map((row) => Map<String, dynamic>.from(row))
+            .where((row) => valueOf(row['stream_url']).trim().isNotEmpty).toList();
+        currentServerIndex = _runtimeServers.isEmpty ? 0 : currentServerIndex.clamp(0, _runtimeServers.length - 1).toInt();
+      });
+    } catch (_) {}
+    _showControls();
+  }
+
   Widget _toolButton({
     required IconData icon,
     required String label,
@@ -8789,7 +8968,13 @@ void _toggleControlsLock() {
                                                                   : appText('تلقائي', 'Auto', 'Otomatik')),
                                                           onTap: _pickQuality,
                                                         ),
-                                                      _toolButton(
+                                                                             if (AuthService.isAdmin && widget.contentType == 'channel')
+                                                        _toolButton(
+                                                          icon: Icons.dns_rounded,
+                                                          label: 'سيرفرات القناة',
+                                                          onTap: _openCurrentChannelServerManagement,
+                                                        ),
+                               _toolButton(
                                                         icon: Icons.audiotrack_rounded,
                                                         label: appText('الصوت', 'Audio', 'Ses'),
                                                         onTap: _pickAudioTrack,
