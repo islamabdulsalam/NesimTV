@@ -23,9 +23,16 @@ void shamtvImportCallbackDispatcher() {
     if (task != _taskName) return true;
     final jobId = inputData?['job_id']?.toString();
     try {
+      final previousJob = jobId == null
+          ? null
+          : await ShamTVBackgroundImportService.job(jobId);
+      final recoveringConnection = previousJob?['error'] != null;
       await ShamTVBackgroundImportService._status(
         'running',
-        message: 'تم تشغيل عامل الاستيراد بالخلفية، جارٍ التحقق من جلسة الإدارة',
+        message: recoveringConnection
+            ? 'عاد الاتصال؛ جارٍ استئناف الاستيراد من آخر نقطة محفوظة'
+            : 'تم تشغيل عامل الاستيراد بالخلفية، جارٍ التحقق من جلسة الإدارة',
+        clearError: recoveringConnection,
         expectedJobId: jobId,
       );
       final ok = await AuthService.initialize();
@@ -278,11 +285,12 @@ class ShamTVBackgroundImportService {
     return true;
   }
 
-  static Future<void> _status(String value, {String? error, String? message, String? expectedJobId}) async {
+  static Future<void> _status(String value, {String? error, String? message, String? expectedJobId, bool clearError = false}) async {
     final job = expectedJobId == null ? await currentJob() : await ShamTVBackgroundImportService.job(expectedJobId);
     if (job == null || (expectedJobId != null && job['id']?.toString() != expectedJobId) || (job['status'] == 'cancelled' && value != 'cancelled')) return;
     job['status'] = value;
     if (error != null) job['error'] = error;
+    if (clearError) job.remove('error');
     if (message != null) job['message'] = message;
     job['updated_at'] = DateTime.now().toIso8601String();
     await _save(job);
@@ -373,6 +381,23 @@ class ShamTVBackgroundImportService {
     await _insertPlaybackServerRows(validRows,
       parentColumn: parentColumn, parentId: parentId);
     final keepUrls = validRows.map((row) => row['stream_url'].toString().trim()).toSet();
+    final sourcePageUrl = validRows
+      .map((row) => row['source_page_url']?.toString().trim() ?? '')
+      .firstWhere((value) => value.isNotEmpty, orElse: () => '');
+    // Refresh names/order for already saved Akwam rows as well as newly inserted rows.
+    for (var i = 0; i < validRows.length; i++) {
+      final url = validRows[i]['stream_url']?.toString().trim() ?? '';
+      final existing = oldRows.where((old) =>
+        (old['stream_url']?.toString().trim() ?? '') == url &&
+        (old['source_page_url']?.toString().trim() ?? '') == sourcePageUrl);
+      if (existing.isNotEmpty) {
+        await _retryWrite(() => AuthService.client.from('playback_servers').update({
+          'server_name': 'S' + (i + 1).toString(),
+          'sort_order': i,
+          'is_active': true,
+        }).eq('id', existing.first['id']));
+      }
+    }
     final sourcePageUrl = validRows
       .map((row) => row['source_page_url']?.toString().trim() ?? '')
       .firstWhere((value) => value.isNotEmpty, orElse: () => '');
