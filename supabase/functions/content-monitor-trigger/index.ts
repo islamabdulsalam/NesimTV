@@ -109,7 +109,7 @@ Deno.serve(async (req: Request) => {
   }
 
   const { data: run, error: insertError } = await db.from("content_monitor_runs")
-    .insert({ triggered_by: user.id, status: "running" })
+    .insert({ triggered_by: user.id, status: "running", channels_done: true })
     .select("id")
     .single();
   if (insertError?.code === "23505") {
@@ -160,7 +160,6 @@ Deno.serve(async (req: Request) => {
     await Promise.all([
       startEndpoint("movie-auto-monitor", { force: true, run_id: runId }, "movies"),
       startEndpoint("series-auto-monitor", { force: true, run_id: runId }, "series"),
-      startEndpoint("tv-channels-auto-sync", { mode: "sync-background", run_id: runId }, "channels"),
     ]);
   })());
 
