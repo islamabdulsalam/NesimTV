@@ -490,12 +490,22 @@ Deno.serve(async (req: Request) => {
       if (!savedRows.length) throw new Error("لم يتم حفظ أي سيرفر بديل صالح");
 
       const savedIds = savedRows.map(row => row.id).filter(Boolean);
+      const { data: verified, error: verifyError } = await db.from("playback_servers")
+        .select("id,server_name,stream_url,sort_order,user_agent,referer,origin,cookie,source_page_url")
+        .in("id", savedIds)
+        .eq(foreignKey, contentId)
+        .eq("is_active", true);
+      if (verifyError) throw verifyError;
+      const verifiedIds = new Set((verified || []).map((row: any) => row.id));
+      const finalRows = savedRows.filter(row => verifiedIds.has(row.id));
+      if (!finalRows.length) throw new Error("لم يتم التحقق من بقاء أي سيرفر بديل");
+
       let removedOldServers = 0;
       if (!rotateOnly) {
         // Once every saved server has failed, keep the newly verified Akwam
         // candidates and remove only stale rows owned by this same source page.
         // Manual links and DRM/license-protected rows are never touched.
-        const savedIdSet = new Set(savedIds);
+        const savedIdSet = new Set(finalRows.map(row => row.id));
         const staleManagedIds = (allContentServers || [])
           .filter((row: any) => {
             const rowSource = String(row.source_page_url || "").trim();
@@ -518,15 +528,7 @@ Deno.serve(async (req: Request) => {
           removedOldServers = deleted.length;
         }
       }
-      const { data: verified, error: verifyError } = await db.from("playback_servers")
-        .select("id,server_name,stream_url,sort_order,user_agent,referer,origin,cookie,source_page_url")
-        .in("id", savedIds)
-        .eq(foreignKey, contentId)
-        .eq("is_active", true);
-      if (verifyError) throw verifyError;
-      const verifiedIds = new Set((verified || []).map((row: any) => row.id));
-      const finalRows = savedRows.filter(row => verifiedIds.has(row.id));
-      if (!finalRows.length) throw new Error("لم يتم التحقق من بقاء أي سيرفر بديل");
+
 
       return json({
         success: true,
