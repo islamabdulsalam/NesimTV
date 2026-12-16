@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 
-import 'admin_auth_service.dart';
+import 'admin_auth_service.dart' show AuthService;
 import 'app_theme.dart';
 
 Color get packageBg => AppTheme.background;
