@@ -36,11 +36,33 @@ void shamtvImportCallbackDispatcher() {
         expectedJobId: jobId,
       );
       final ok = await AuthService.initialize();
-      if (!ok || !AuthService.isAdmin) {
-        await ShamTVBackgroundImportService._status('failed', expectedJobId: inputData?['job_id']?.toString(),
+      if (!ok) {
+        final initializationError = AuthService.initializationError ?? '';
+        final transientConnectionFailure = RegExp(
+          r'(SocketException|Failed host lookup|ClientException|TimeoutException|HandshakeException|Connection reset|Network is unreachable|connection timed out|No address associated with hostname)',
+          caseSensitive: false,
+        ).hasMatch(initializationError);
+        if (transientConnectionFailure) {
+          await ShamTVBackgroundImportService._status(
+            'failed',
+            error: 'انقطع الاتصال بالخادم مؤقتاً؛ ستُعاد محاولة الاستيراد تلقائياً عند عودة الاتصال.',
+            message: 'بانتظار عودة الاتصال لاستئناف الاستيراد من آخر نقطة محفوظة.',
+            expectedJobId: jobId,
+          );
+          return false;
+        }
+        await ShamTVBackgroundImportService._status(
+          'failed',
+          expectedJobId: jobId,
+          error: 'تعذرت تهيئة جلسة المدير. افتح التطبيق وسجّل الدخول ثم أعد المحاولة.',
+        );
+        return true;
+      }
+      if (!AuthService.isAdmin) {
+        await ShamTVBackgroundImportService._status('failed',
+          expectedJobId: jobId,
           error: 'انتهت جلسة المدير أو لم تعد صالحة. افتح التطبيق وسجّل الدخول ثم أعد المحاولة.');
-        // Mark this job failed but complete the WorkManager chain so later
-        // queued category URLs are still allowed to run.
+        // Do not retry authorization failures; later queued jobs can proceed.
         return true;
       }
       await ShamTVBackgroundImportService._run(inputData?['job_id']?.toString());
