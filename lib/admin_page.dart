@@ -6178,7 +6178,7 @@ class _AdminPageState extends State<AdminPage> {
                   'contentType': forSeries ? 'episode' : 'movie',
                   'contentId': id,
                   'mode': 'refresh_candidates',
-                  'rotateOnly': true,
+                  'rotateOnly': false,
                 },
               ).timeout(const Duration(seconds: 45));
               final data = response.data;
@@ -9313,7 +9313,7 @@ class _AdminPageState extends State<AdminPage> {
                   'contentType': forSeries ? 'episode' : 'movie',
                   'contentId': id,
                   'mode': 'refresh_candidates',
-                  'rotateOnly': true,
+                  'rotateOnly': false,
                 },
               ).timeout(const Duration(seconds: 45));
               final data = response.data;
@@ -12450,7 +12450,7 @@ class _AdminPageState extends State<AdminPage> {
                   'contentType': forSeries ? 'episode' : 'movie',
                   'contentId': id,
                   'mode': 'refresh_candidates',
-                  'rotateOnly': true,
+                  'rotateOnly': false,
                 },
               ).timeout(const Duration(seconds: 45));
               final data = response.data;
