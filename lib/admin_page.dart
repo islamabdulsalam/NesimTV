@@ -3183,8 +3183,6 @@ class _AdminPageState extends State<AdminPage> {
                           onPressed: widget.onPreviewChannel == null ? null : () => widget.onPreviewChannel!(item),
                           icon: const Icon(Icons.play_circle_fill_rounded, color: Colors.greenAccent),
                         ),
-                          icon: const Icon(Icons.dns_outlined, color: Colors.lightBlueAccent),
-                        ),
                       ],
                       IconButton(tooltip: 'تعديل', onPressed: () => openCatalogForm(section, existing: item), icon: Icon(Icons.edit, color: adminGold)),
                       IconButton(tooltip: published ? 'إلغاء النشر' : 'نشر', onPressed: () => toggleCatalogPublish(section, item), icon: Icon(published ? Icons.visibility_off : Icons.visibility, color: Colors.lightBlueAccent)),
