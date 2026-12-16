@@ -1,7 +1,9 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'admin_auth_service.dart';
@@ -22,6 +24,7 @@ class _AutomaticMonitoringPageState extends State<AutomaticMonitoringPage> {
   Map<String, dynamic>? _latestRun;
   bool _loading = true;
   bool _starting = false;
+  bool _refreshPaused = false;
   String? _error;
   Timer? _pollTimer;
   int _refreshTotal = 0;
@@ -195,6 +198,22 @@ class _AutomaticMonitoringPageState extends State<AutomaticMonitoringPage> {
     if (mounted) setState(() {});
   }
 
+  Future<void> _waitForNetwork() async {
+    while (mounted) {
+      try {
+        final connections = await Connectivity().checkConnectivity();
+        if (connections.any((connection) => connection != ConnectivityResult.none)) {
+          if (_refreshPaused && mounted) setState(() => _refreshPaused = false);
+          return;
+        }
+      } catch (_) {
+        // Treat an unavailable connectivity service as a temporary outage.
+      }
+      if (!_refreshPaused && mounted) setState(() => _refreshPaused = true);
+      await Future.delayed(const Duration(seconds: 3));
+    }
+  }
+
   Future<void> _runRefreshItems(List<Map<String, String>> items, String label) async {
     final startedAt = DateTime.now().toIso8601String();
     _failedRefreshItems = [];
@@ -204,12 +223,13 @@ class _AutomaticMonitoringPageState extends State<AutomaticMonitoringPage> {
       _refreshSucceeded = 0;
       _refreshFailed = 0;
       _refreshSkipped = 0;
+      _refreshPaused = false;
     });
 
-    Future<String> process(Map<String, String> item) async {
+    Future<Map<String, String>> process(Map<String, String> item) async {
       final id = item['id'] ?? '';
       final type = item['contentType'] ?? 'movie';
-      if (id.isEmpty) return 'skipped';
+      if (id.isEmpty) return {'status': 'skipped'};
       try {
         final response = await AuthService.client.functions.invoke(
           'refresh-playback-link',
@@ -224,29 +244,68 @@ class _AutomaticMonitoringPageState extends State<AutomaticMonitoringPage> {
         if (data is Map && data['success'] == true &&
             ((data['servers'] is List && (data['servers'] as List).isNotEmpty) ||
              (data['newServers'] is List && (data['newServers'] as List).isNotEmpty))) {
-          return 'success';
+          return {'status': 'success'};
         }
-        if (data is Map && data['reason'] == 'no_source_page') return 'skipped';
-      } catch (_) {}
-      return 'failed';
+        if (data is Map && data['reason'] == 'no_source_page') return {'status': 'skipped'};
+        return {
+          'status': 'failed',
+          'reason': data is Map
+              ? (data['error'] ?? data['reason'] ?? 'لم يتم العثور على سيرفر صالح').toString()
+              : 'استجابة غير متوقعة من الخادم',
+        };
+      } on SocketException catch (e) {
+        return {'status': 'network', 'reason': e.message};
+      } on HandshakeException catch (e) {
+        return {'status': 'network', 'reason': e.message};
+      } on TimeoutException catch (e) {
+        return {'status': 'network', 'reason': e.message ?? 'انتهت مهلة الاتصال'};
+      } catch (e) {
+        final message = e.toString();
+        if (message.contains('SocketException') ||
+            message.contains('Failed host lookup') ||
+            message.contains('Failed to fetch')) {
+          return {'status': 'network', 'reason': message};
+        }
+        return {'status': 'failed', 'reason': message};
+      }
     }
 
     for (var start = 0; start < items.length; start += 3) {
-      final batch = items.skip(start).take(3).toList();
-      final results = await Future.wait(batch.map(process));
-      for (var index = 0; index < results.length; index++) {
-        final result = results[index];
-        if (result == 'success') {
-          _refreshSucceeded++;
-        } else if (result == 'skipped') {
-          _refreshSkipped++;
-        } else {
-          _refreshFailed++;
-          _failedRefreshItems.add(Map<String, String>.from(batch[index]));
+      var pending = items.skip(start).take(3).toList();
+      while (pending.isNotEmpty && mounted) {
+        await _waitForNetwork();
+        if (!mounted) return;
+        final results = await Future.wait(pending.map(process));
+        final retry = <Map<String, String>>[];
+        for (var index = 0; index < results.length; index++) {
+          final result = results[index];
+          final status = result['status'];
+          if (status == 'network') {
+            retry.add(pending[index]);
+          } else {
+            if (status == 'success') {
+              _refreshSucceeded++;
+            } else if (status == 'skipped') {
+              _refreshSkipped++;
+            } else {
+              _refreshFailed++;
+              _failedRefreshItems.add({
+                ...pending[index],
+                'reason': result['reason'] ?? 'فشل التحديث',
+              });
+            }
+            _refreshProcessed++;
+          }
         }
-        _refreshProcessed++;
+        if (retry.isNotEmpty) {
+          if (mounted) setState(() => _refreshPaused = true);
+          await Future.delayed(const Duration(seconds: 4));
+          pending = retry;
+        } else {
+          pending = [];
+        }
+        if (mounted) setState(() {});
       }
-      if (mounted) setState(() {});
     }
 
     final log = <String, dynamic>{
@@ -261,6 +320,7 @@ class _AutomaticMonitoringPageState extends State<AutomaticMonitoringPage> {
       'failed_items': _failedRefreshItems,
     };
     await _saveRefreshLog(log);
+    if (mounted) setState(() => _refreshPaused = false);
     _message('انتهى $label: فُحص $_refreshProcessed • نجح $_refreshSucceeded • فشل $_refreshFailed • بلا مصدر $_refreshSkipped');
   }
 
@@ -520,7 +580,7 @@ class _AutomaticMonitoringPageState extends State<AutomaticMonitoringPage> {
                               value: _refreshTotal == 0 ? null : _refreshProcessed / _refreshTotal,
                             ),
                             const SizedBox(height: 5),
-                            Text('تم فحص $_refreshProcessed من $_refreshTotal • نجح $_refreshSucceeded • فشل $_refreshFailed • بلا مصدر $_refreshSkipped',
+                            Text(_refreshPaused ? 'انقطع الاتصال مؤقتاً؛ ستُستأنف العملية تلقائياً عند عودته. تم فحص $_refreshProcessed من $_refreshTotal.' : 'تم فحص $_refreshProcessed من $_refreshTotal • نجح $_refreshSucceeded • فشل $_refreshFailed • بلا مصدر $_refreshSkipped',
                               style: TextStyle(color: AppTheme.secondaryText, fontSize: 11)),
                           ],
                           const SizedBox(height: 8),
@@ -596,6 +656,8 @@ class _AutomaticMonitoringPageState extends State<AutomaticMonitoringPage> {
                           Text('الانتهاء: ${_date(_lastRefreshLog!['finished_at'])}',
                             style: TextStyle(color: AppTheme.secondaryText, fontSize: 11)),
                           Text('فُحص ${_lastRefreshLog!['processed'] ?? 0} • نجح ${_lastRefreshLog!['succeeded'] ?? 0} • فشل ${_lastRefreshLog!['failed'] ?? 0} • بلا مصدر ${_lastRefreshLog!['skipped'] ?? 0}',
+                          for (final failedItem in _failedRefreshItems.take(10))
+                            Text('${failedItem['id']}: ${failedItem['reason'] ?? 'فشل التحديث'}', style: const TextStyle(color: Colors.orangeAccent, fontSize: 10), maxLines: 2, overflow: TextOverflow.ellipsis),
                             style: TextStyle(color: AppTheme.text, fontSize: 12)),
                           if (_failedRefreshItems.isNotEmpty)
                             FilledButton.icon(
