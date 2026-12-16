@@ -9274,12 +9274,6 @@ void _toggleControlsLock() {
                                                                   : appText('تلقائي', 'Auto', 'Otomatik')),
                                                           onTap: _pickQuality,
                                                         ),
-                                                                             if (AuthService.isAdmin && widget.contentType == 'channel')
-                                                        _toolButton(
-                                                          icon: Icons.dns_rounded,
-                                                          label: 'سيرفرات القناة',
-                                                          onTap: _openCurrentChannelServerManagement,
-                                                        ),
                                _toolButton(
                                                         icon: Icons.audiotrack_rounded,
                                                         label: appText('الصوت', 'Audio', 'Ses'),
