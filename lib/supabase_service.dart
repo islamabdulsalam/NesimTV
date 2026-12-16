@@ -133,6 +133,14 @@ class SupabaseService {
       foreignKey: 'eq.$contentId',
       'is_active': 'eq.true',
       'order': 'sort_order.asc,created_at.asc',
+    }).then((rows) {
+      // Movie and episode servers always use sequential S labels.
+      // Live-channel labels remain quality-specific and untouched.
+      if (contentType != 'movie' && contentType != 'episode') return rows;
+      return [
+        for (var i = 0; i < rows.length; i++)
+          {...rows[i], 'server_name': 'S' + (i + 1).toString()},
+      ];
     });
   }
 
