@@ -817,7 +817,8 @@ class _ContentImportPageState extends State<ContentImportPage> {
           }
           if (newRows.isNotEmpty) {
             await AuthService.client.from('playback_servers').insert(newRows);
-          }          final savedRows = await AuthService.client.from('playback_servers')
+          }
+          final savedRows = await AuthService.client.from('playback_servers')
               .select('id,stream_url').eq('episode_id', episodeId);
           final savedUrls = savedRows
               .map((row) => row['stream_url']?.toString() ?? '')
