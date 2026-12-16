@@ -9,7 +9,8 @@ import 'series_monitor_page.dart';
 import 'tv_sources_settings_page.dart';
 
 class AutomaticMonitoringPage extends StatefulWidget {
-  const AutomaticMonitoringPage({super.key});
+  final Future<void> Function({required bool forSeries})? onRefreshAllPlaybackServers;
+  const AutomaticMonitoringPage({super.key, this.onRefreshAllPlaybackServers});
 
   @override
   State<AutomaticMonitoringPage> createState() => _AutomaticMonitoringPageState();
@@ -204,6 +205,35 @@ class _AutomaticMonitoringPageState extends State<AutomaticMonitoringPage> {
                               foregroundColor: Colors.black,
                               padding: const EdgeInsets.symmetric(vertical: 13),
                             ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Card(
+                    color: AppTheme.panel,
+                    child: Padding(
+                      padding: const EdgeInsets.all(14),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Text('تحديث سيرفرات الأفلام والمسلسلات', style: TextStyle(
+                            color: AppTheme.primary, fontSize: 16, fontWeight: FontWeight.bold)),
+                          const SizedBox(height: 6),
+                          Text('يجلب السيرفرات الجديدة، ولا يستبدل القديمة إلا بعد نجاح حفظ البدائل والتحقق منها.',
+                            style: TextStyle(color: AppTheme.secondaryText, fontSize: 12)),
+                          const SizedBox(height: 12),
+                          FilledButton.icon(
+                            onPressed: _starting || widget.onRefreshAllPlaybackServers == null ? null : () => widget.onRefreshAllPlaybackServers!(forSeries: false),
+                            icon: const Icon(Icons.movie_filter_outlined),
+                            label: const Text('تحديث سيرفرات جميع الأفلام'),
+                          ),
+                          const SizedBox(height: 8),
+                          FilledButton.icon(
+                            onPressed: _starting || widget.onRefreshAllPlaybackServers == null ? null : () => widget.onRefreshAllPlaybackServers!(forSeries: true),
+                            icon: const Icon(Icons.video_library_outlined),
+                            label: const Text('تحديث سيرفرات جميع المسلسلات'),
                           ),
                         ],
                       ),
