@@ -125,7 +125,15 @@ class _ContentImportPageState extends State<ContentImportPage> {
   }
 
   Future<void> _refreshBackgroundJob() async {
-    final allJobs = await ShamTVBackgroundImportService.jobs();
+    var allJobs = await ShamTVBackgroundImportService.jobs();
+    // Reconcile local job cards with the authoritative Android WorkManager state.
+    for (final job in allJobs.where((entry) => ['queued', 'running'].contains(entry['status']))) {
+      final id = job['id']?.toString();
+      if (id != null && id.isNotEmpty) {
+        await ShamTVBackgroundImportService.refreshWorkState(id);
+      }
+    }
+    allJobs = await ShamTVBackgroundImportService.jobs();
     if (!mounted) return;
 
     Map<String, dynamic>? pickJob(
