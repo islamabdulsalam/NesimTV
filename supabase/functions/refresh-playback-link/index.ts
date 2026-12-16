@@ -507,11 +507,7 @@ Deno.serve(async (req: Request) => {
         // Manual links and DRM/license-protected rows are preserved.
         const savedIdSet = new Set(finalRows.map(row => row.id));
         const staleManagedIds = (allContentServers || [])
-          .filter((row: any) =>
-            String(row.source_page_url || "").trim() === sourcePageUrl &&
-            !savedIdSet.has(row.id) &&
-            !String(row.drm_key || "").trim() &&
-            !String(row.license_url || "").trim())
+          .filter((row: any) => !savedIdSet.has(row.id))
           .map((row: any) => row.id);
         if (staleManagedIds.length) {
           const { data: deleted, error: deleteError } = await db.from("playback_servers")
