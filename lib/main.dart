@@ -7217,7 +7217,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
           textDirection: TextDirection.rtl,
           child: AlertDialog(
             backgroundColor: const Color(0xFF191919),
-            title: Text('سيرفرات ${valueOf(channel['name'], 'القناة')}',
+            title: Text('سيرفرات ' + valueOf(channel['name'], 'القناة'),
                 style: TextStyle(color: gold)),
             content: SizedBox(
               width: 570,
@@ -7240,7 +7240,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
                               color: active ? Colors.greenAccent : Colors.orangeAccent,
                             ),
                             title: Text(
-                              valueOf(server['server_name'], 'السيرفر ${index + 1}'),
+                              valueOf(server['server_name'], 'السيرفر ' + (index + 1).toString()),
                               style: const TextStyle(color: Colors.white),
                             ),
                             subtitle: Text(
@@ -7394,7 +7394,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
       ),
     );
 
-    // Refresh the in-player server buttons without interrupting the current stream.
+    // Refresh server buttons without interrupting the current stream.
     if (_currentChannelId == channelId && mounted) {
       try {
         final rows = await AuthService.client
@@ -7424,12 +7424,9 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
   Future<Map<String, dynamic>?> _editLiveChannelServer(
     String channelId, {Map<String, dynamic>? existing}
   ) async {
-    final name = TextEditingController(
-        text: valueOf(existing?['server_name']));
-    final url = TextEditingController(
-        text: valueOf(existing?['stream_url']));
-    final order = TextEditingController(
-        text: valueOf(existing?['sort_order'], '0'));
+    final name = TextEditingController(text: valueOf(existing?['server_name']));
+    final url = TextEditingController(text: valueOf(existing?['stream_url']));
+    final order = TextEditingController(text: valueOf(existing?['sort_order'], '0'));
     var active = existing?['is_active'] != false;
 
     final data = await showDialog<Map<String, dynamic>>(
@@ -10425,9 +10422,7 @@ class ShamTVSearch extends SearchDelegate {
 // ShamTV - آخر تعديل: استعادة الملف الأساسي وإضافة دعم الترجمات الخارجية وروابط البث الموسعة ومعالجة بدء التشغيل دون اتصال | التاريخ والوقت: 22/11/2026، 01:15 بتوقيت تركيا.
 , caseSensitive: false), '.mp4');
                   Navigator.pop(dialogContext, {
-                    'server_name': name.text.trim().isEmpty
-                        ? 'السيرفر'
-                        : name.text.trim(),
+                    'server_name': name.text.trim().isEmpty ? 'السيرفر' : name.text.trim(),
                     'stream_url': cleaned,
                     'sort_order': int.tryParse(order.text.trim()) ?? 0,
                     'is_active': active,
