@@ -210,6 +210,17 @@ class _AutomaticMonitoringPageState extends State<AutomaticMonitoringPage> {
     }
   }
 
+  Future<void> _runAllPlaybackRefresh({required bool forSeries}) async {
+    final action = widget.onRefreshAllPlaybackServers;
+    if (action == null || _starting) return;
+    setState(() => _starting = true);
+    try {
+      await action(forSeries: forSeries);
+    } finally {
+      if (mounted) setState(() => _starting = false);
+    }
+  }
+
   Future<void> _startScan() async {
     if (_starting) return;
     setState(() => _starting = true);
@@ -374,7 +385,7 @@ class _AutomaticMonitoringPageState extends State<AutomaticMonitoringPage> {
                             style: TextStyle(color: AppTheme.secondaryText, fontSize: 12)),
                           const SizedBox(height: 12),
                           FilledButton.icon(
-                            onPressed: _starting || widget.onRefreshAllPlaybackServers == null ? null : () => widget.onRefreshAllPlaybackServers!(forSeries: false),
+                            onPressed: _starting || widget.onRefreshAllPlaybackServers == null ? null : () => _runAllPlaybackRefresh(forSeries: false),
                             icon: const Icon(Icons.movie_filter_outlined),
                             label: const Text('تحديث سيرفرات جميع الأفلام'),
                           ),
@@ -392,7 +403,7 @@ class _AutomaticMonitoringPageState extends State<AutomaticMonitoringPage> {
                           ),
                           const SizedBox(height: 8),
                           FilledButton.icon(
-                            onPressed: _starting || widget.onRefreshAllPlaybackServers == null ? null : () => widget.onRefreshAllPlaybackServers!(forSeries: true),
+                            onPressed: _starting || widget.onRefreshAllPlaybackServers == null ? null : () => _runAllPlaybackRefresh(forSeries: true),
                             icon: const Icon(Icons.video_library_outlined),
                             label: const Text('تحديث سيرفرات جميع المسلسلات'),
                           ),
