@@ -28,6 +28,11 @@ function attrs(tag: string): Record<string, string> {
   return result;
 }
 
+function cleanPlaybackUrl(raw: string): string {
+  return String(raw || '').trim().replace(/\.mp4#$/i, '.mp4');
+}
+
+function validateUrl(raw: string): URL {
   const url = new URL(cleanPlaybackUrl(raw));
   if (!["http:", "https:"].includes(url.protocol) || url.username || url.password ||
       (url.port && !["80", "443"].includes(url.port))) throw new Error("رابط المصدر غير صالح");
