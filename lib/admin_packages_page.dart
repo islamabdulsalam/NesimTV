@@ -636,6 +636,9 @@ class _AdminPackagesPageState extends State<AdminPackagesPage> {
                           return Card(
                             color: packagePanel,
                             child: ListTile(
+                              onTap: widget.contentType == 'channel'
+                                  ? () => _openChannelPackage(item)
+                                  : null,
                               leading: CircleAvatar(
                                 backgroundColor: packageGold.withOpacity(0.15),
                                 child: Icon(Icons.folder_open, color: packageGold),
