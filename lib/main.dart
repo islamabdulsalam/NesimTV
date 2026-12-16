@@ -7595,7 +7595,6 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
         ListTile(title: const Text('نقل إلى باقة أخرى', style: TextStyle(color: Colors.white)), onTap: () => Navigator.pop(ctx, 'move')),
         ListTile(title: const Text('رفع القناة للأعلى', style: TextStyle(color: Colors.white)), onTap: () => Navigator.pop(ctx, 'up')),
         ListTile(title: const Text('تنزيل القناة للأسفل', style: TextStyle(color: Colors.white)), onTap: () => Navigator.pop(ctx, 'down')),
-        ListTile(leading: const Icon(Icons.dns_rounded, color: Colors.amber), title: const Text('إدارة السيرفرات', style: TextStyle(color: Colors.white)), onTap: () => Navigator.pop(ctx, 'servers')),
         ListTile(leading: Icon(_hiddenLiveChannelIds.contains(valueOf(channel['id'])) ? Icons.visibility_rounded : Icons.visibility_off_rounded, color: gold), title: Text(_hiddenLiveChannelIds.contains(valueOf(channel['id'])) ? 'إظهار القناة للمستخدمين' : 'إخفاء القناة عن المستخدمين', style: const TextStyle(color: Colors.white)), onTap: () => Navigator.pop(ctx, 'toggle_hidden')),
       ])));
     if (action == null || !mounted) return;
@@ -7603,9 +7602,6 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
     try {
       if (action == 'toggle_hidden') {
         await _toggleLiveChannelHidden(channel);
-        return;
-      } else if (action == 'servers') {
-        await _manageLiveChannelServers(channel);
         return;
       } else if (action == 'rename') {
         final name = await _askLiveText('اسم القناة', valueOf(channel['name']));
@@ -7692,149 +7688,6 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
       if (mounted) setState(() {});
       _message('تم حفظ تعديل القناة');
     } catch (e) { _message('تعذر تعديل القناة: $e'); }
-  }
-
-  Future<void> _manageLiveChannelServers(Map<String, dynamic> channel) async {
-    if (!AuthService.isAdmin) return;
-    final channelId = valueOf(channel['id']);
-    Future<List<Map<String, dynamic>>> loadServers() async {
-      final rows = await AuthService.client.from('playback_servers')
-          .select('id,server_name,stream_url,is_active,sort_order')
-          .eq('channel_id', channelId).order('sort_order');
-      return rows.map((row) => Map<String, dynamic>.from(row)).toList();
-    }
-    Future<void> renameServerDisplayName(Map<String, dynamic> server) async {
-      final name = TextEditingController(text: valueOf(server['server_name'], 'S1'));
-      final selected = await showDialog<String>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          backgroundColor: const Color(0xFF191919),
-          title: const Text('تغيير الاسم الظاهر للسيرفر', style: TextStyle(color: Colors.white)),
-          content: Column(mainAxisSize: MainAxisSize.min, children: [
-            TextField(
-              controller: name,
-              autofocus: true,
-              style: const TextStyle(color: Colors.white),
-              decoration: const InputDecoration(labelText: 'الاسم الذي سيظهر للمستخدم'),
-            ),
-            const SizedBox(height: 12),
-            Wrap(spacing: 8, runSpacing: 8, children: [
-              for (final preset in const ['4K', 'FHD', 'HD', 'SD', 'S1'])
-                ActionChip(label: Text(preset), onPressed: () => Navigator.pop(ctx, preset)),
-            ]),
-          ]),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إلغاء')),
-            FilledButton(
-              onPressed: () {
-                final value = name.text.trim();
-                if (value.isNotEmpty) Navigator.pop(ctx, value);
-              },
-              child: const Text('حفظ الاسم'),
-            ),
-          ],
-        ),
-      );
-      name.dispose();
-      if (selected == null || selected.trim().isEmpty) return;
-      final saved = await AuthService.client.from('playback_servers')
-          .update({'server_name': selected.trim()})
-          .eq('id', server['id'])
-          .eq('channel_id', channelId)
-          .select('id,server_name')
-          .maybeSingle();
-      if (saved == null) {
-        _message('لم يتم حفظ الاسم: تحقق من صلاحيات تعديل السيرفرات');
-        return;
-      }
-      server['server_name'] = saved['server_name'];
-      _message('تم تغيير اسم السيرفر إلى ${saved['server_name']}');
-    }
-    Future<void> editServer([Map<String, dynamic>? server]) async {
-      final name = TextEditingController(text: valueOf(server?['server_name'], 'السيرفر'));
-      final url = TextEditingController(text: valueOf(server?['stream_url']));
-      final result = await showDialog<Map<String, String>>(context: context, builder: (ctx) => AlertDialog(
-        backgroundColor: const Color(0xFF191919),
-        title: Text(server == null ? 'إضافة سيرفر' : 'تعديل السيرفر', style: const TextStyle(color: Colors.white)),
-        content: Column(mainAxisSize: MainAxisSize.min, children: [
-          TextField(controller: name, style: const TextStyle(color: Colors.white), decoration: const InputDecoration(labelText: 'اسم السيرفر')),
-          TextField(controller: url, style: const TextStyle(color: Colors.white), keyboardType: TextInputType.url, decoration: const InputDecoration(labelText: 'رابط البث')),
-        ]),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إلغاء')),
-          FilledButton(onPressed: () {
-            final n = name.text.trim(), u = url.text.trim();
-            if (n.isEmpty || Uri.tryParse(u)?.hasScheme != true) return;
-            Navigator.pop(ctx, {'name': n, 'url': u});
-          }, child: const Text('حفظ')),
-        ],
-      ));
-      name.dispose(); url.dispose();
-      if (result == null) return;
-      if (server == null) {
-        final existing = await loadServers();
-        await AuthService.client.from('playback_servers').insert({
-          'channel_id': channelId, 'server_name': result['name'], 'stream_url': result['url'],
-          'sort_order': existing.length, 'is_active': true, 'request_headers': <String, dynamic>{},
-        });
-      } else {
-        await AuthService.client.from('playback_servers').update({
-          'server_name': result['name'], 'stream_url': result['url'],
-        }).eq('id', server['id']);
-      }
-    }
-    while (mounted) {
-      final servers = await loadServers();
-      if (!mounted) return;
-      final action = await showModalBottomSheet<String>(context: context, backgroundColor: const Color(0xFF191919),
-        isScrollControlled: true,
-        builder: (ctx) => SafeArea(child: Padding(
-          padding: const EdgeInsets.only(bottom: 12),
-          child: Column(mainAxisSize: MainAxisSize.min, children: [
-            const Padding(padding: EdgeInsets.all(16), child: Text('سيرفرات القناة', style: TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.bold))),
-            if (servers.isEmpty) const Padding(padding: EdgeInsets.all(16), child: Text('لا توجد سيرفرات مضافة', style: TextStyle(color: Colors.white70))),
-            ...servers.map((server) => ListTile(
-              leading: Icon(Icons.dns_rounded, color: server['is_active'] == false ? Colors.white38 : Colors.amber),
-              title: Text(valueOf(server['server_name']), style: const TextStyle(color: Colors.white)),
-              subtitle: Text(valueOf(server['stream_url']), maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white54)),
-              trailing: Row(mainAxisSize: MainAxisSize.min, children: [
-                TextButton(
-                  onPressed: () async {
-                    await renameServerDisplayName(server);
-                    if (mounted) setState(() {});
-                  },
-                  child: const Text('تغيير الاسم', style: TextStyle(color: Colors.amber, fontSize: 12)),
-                ),
-                PopupMenuButton<String>(color: const Color(0xFF252525), onSelected: (v) async {
-                if (v == 'edit') { await editServer(server); }
-                if (v == 'delete') {
-                  final ok = await showDialog<bool>(context: context, builder: (ctx) => AlertDialog(
-                    backgroundColor: const Color(0xFF191919), title: const Text('حذف السيرفر؟', style: TextStyle(color: Colors.white)),
-                    content: const Text('سيتم حذف رابط هذا السيرفر فقط، ولن تتأثر القناة أو السيرفرات الأخرى.', style: TextStyle(color: Colors.white70)),
-                    actions: [
-                      TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')),
-                      FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('حذف')),
-                    ],
-                  ));
-                  if (ok == true) await AuthService.client.from('playback_servers').delete().eq('id', server['id']);
-                }
-                if (mounted) setState(() {});
-              }, itemBuilder: (_) => const [
-                PopupMenuItem(value: 'rename', child: Text('تغيير الاسم الظاهر')),
-                PopupMenuItem(value: 'edit', child: Text('تعديل الرابط والاسم')),
-                PopupMenuItem(value: 'delete', child: Text('حذف')),
-              ]),
-              ]),
-            )),
-            ListTile(leading: const Icon(Icons.add_circle_outline, color: Colors.amber),
-              title: const Text('إضافة سيرفر جديد', style: TextStyle(color: Colors.amber)),
-              onTap: () => Navigator.pop(ctx, 'add')),
-            ListTile(title: const Text('إغلاق', style: TextStyle(color: Colors.white70)), onTap: () => Navigator.pop(ctx, 'close')),
-          ]),
-        )));
-      if (action == null || action == 'close') return;
-      if (action == 'add') await editServer();
-    }
   }
 
   Future<void> _showLivePackageActions(Map<String,dynamic> package) async {
