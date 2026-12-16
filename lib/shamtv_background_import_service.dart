@@ -554,7 +554,7 @@ class ShamTVBackgroundImportService {
                 {
                   'movie_id': existingId,
                   'source_page_url': _nullIfEmpty(itemUrl),
-                  'server_name': _nullIfEmpty(sources[i]['name']) ?? ('السيرفر ' + (i + 1).toString()),
+                  'server_name': 'S' + (i + 1).toString(),
                   'stream_url': sources[i]['url'].toString().trim(),
                   'sort_order': i, 'is_active': true,
                 }
@@ -623,7 +623,7 @@ class ShamTVBackgroundImportService {
                   {
                     'movie_id': id,
                     'source_page_url': _nullIfEmpty(item['page_url']),
-                    'server_name': _nullIfEmpty(sources[i]['name']) ?? ('السيرفر ' + (i + 1).toString()),
+                    'server_name': 'S' + (i + 1).toString(),
                     'stream_url': sources[i]['url'].toString(),
                     'sort_order': i, 'is_active': true,
                   }
@@ -739,7 +739,7 @@ class ShamTVBackgroundImportService {
       final newId = saved['id'].toString();
       for (final packageId in packages) { await AuthService.client.from('content_package_items').insert({'package_id': packageId, 'content_type': type, 'content_id': newId}); }
       if (type == 'series') { await _saveAkwamEpisodes(newId, item['page_url']?.toString() ?? '', job['publish'] == true, seasonNumber: 1); }
-      else { final sources = (item['stream_sources'] as List? ?? []).whereType<Map>().map((v) => Map<String, dynamic>.from(v)).where((v) => (v['url']?.toString() ?? '').trim().isNotEmpty).toList(); if (sources.isNotEmpty) await _insertPlaybackServerRows([for (var i = 0; i < sources.length; i++) {'movie_id': newId, 'server_name': _nullIfEmpty(sources[i]['name']) ?? ('السيرفر ' + (i + 1).toString()), 'stream_url': sources[i]['url'].toString(), 'sort_order': i, 'is_active': true}], parentColumn: 'movie_id', parentId: newId); }
+      else { final sources = (item['stream_sources'] as List? ?? []).whereType<Map>().map((v) => Map<String, dynamic>.from(v)).where((v) => (v['url']?.toString() ?? '').trim().isNotEmpty).toList(); if (sources.isNotEmpty) await _insertPlaybackServerRows([for (var i = 0; i < sources.length; i++) {'movie_id': newId, 'server_name': 'S' + (i + 1).toString(), 'stream_url': sources[i]['url'].toString(), 'sort_order': i, 'is_active': true}], parentColumn: 'movie_id', parentId: newId); }
       job['imported'] = ((job['imported'] as num?)?.toInt() ?? 0) + 1;
     } else if (action == 'merge') {
       if (existingSeriesId == null || existingSeriesId.isEmpty) throw Exception('لم يتم تحديد المحتوى الموجود للدمج معه');
@@ -758,7 +758,7 @@ class ShamTVBackgroundImportService {
             {
               'movie_id': existingSeriesId,
               'source_page_url': _nullIfEmpty(item['page_url']),
-              'server_name': _nullIfEmpty(sources[i]['name']) ?? ('سيرفر ' + (nextOrder + i + 1).toString()),
+              'server_name': 'S' + (nextOrder + i + 1).toString(),
               'stream_url': sources[i]['url'].toString().trim(),
               'sort_order': nextOrder + i, 'is_active': true,
             }
@@ -834,7 +834,7 @@ class ShamTVBackgroundImportService {
           {
             'episode_id': episodeId,
             'source_page_url': _nullIfEmpty(episode['source_page_url']),
-            'server_name': _nullIfEmpty(servers[i]['name']) ?? ('سيرفر ' + (i + 1).toString()),
+            'server_name': 'S' + (i + 1).toString(),
             'stream_url': servers[i]['url'].toString().trim(),
             'sort_order': i, 'is_active': true,
           }
