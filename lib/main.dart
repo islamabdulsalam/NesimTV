@@ -4587,7 +4587,6 @@ class _DetailsPageState extends State<DetailsPage> {
     await Navigator.push(context, MaterialPageRoute(
       builder: (_) => SeasonEpisodesPage(
         seriesTitle: seriesTitle,
-        posterUrl: posterUrl,
         season: season,
         episodesFuture: SupabaseService.getEpisodes(seasonId),
         onPlayEpisode: (episode, episodes, index) async {
@@ -4733,7 +4732,6 @@ class _DetailsPageState extends State<DetailsPage> {
 
 class SeasonEpisodesPage extends StatelessWidget {
   final String seriesTitle;
-  final String posterUrl;
   final Map<String, dynamic> season;
   final Future<List<Map<String, dynamic>>> episodesFuture;
   final Future<void> Function(
@@ -4745,7 +4743,6 @@ class SeasonEpisodesPage extends StatelessWidget {
   const SeasonEpisodesPage({
     super.key,
     required this.seriesTitle,
-    required this.posterUrl,
     required this.season,
     required this.episodesFuture,
     required this.onPlayEpisode,
@@ -4762,7 +4759,7 @@ class SeasonEpisodesPage extends StatelessWidget {
           ? TextDirection.rtl
           : TextDirection.ltr,
       child: Scaffold(
-        backgroundColor: bg,
+        backgroundColor: AppTheme.background,
         appBar: AppBar(
           backgroundColor: bg,
           title: Text('$seriesTitle • $seasonName'),
@@ -4771,7 +4768,7 @@ class SeasonEpisodesPage extends StatelessWidget {
           future: episodesFuture,
           builder: (context, snapshot) {
             if (snapshot.connectionState == ConnectionState.waiting) {
-              return Center(child: CircularProgressIndicator(color: gold));
+              return Center(child: CircularProgressIndicator(color: AppTheme.primary));
             }
             if (snapshot.hasError) {
               return const Center(
@@ -4798,7 +4795,7 @@ class SeasonEpisodesPage extends StatelessWidget {
                 final duration = valueOf(episode['duration'] ?? episode['runtime']);
                 return Container(
                   decoration: BoxDecoration(
-                    color: panel,
+                    color: AppTheme.panel,
                     borderRadius: BorderRadius.circular(10),
                   ),
                   child: ListTile(
@@ -4808,11 +4805,11 @@ class SeasonEpisodesPage extends StatelessWidget {
                       height: 46,
                       alignment: Alignment.center,
                       decoration: BoxDecoration(
-                        color: gold.withOpacity(0.14),
+                        color: AppTheme.primary.withOpacity(0.14),
                         borderRadius: BorderRadius.circular(8),
                       ),
                       child: Text(number, style: TextStyle(
-                        color: gold, fontWeight: FontWeight.bold, fontSize: 16,
+                        color: AppTheme.primary, fontWeight: FontWeight.bold, fontSize: 16,
                       )),
                     ),
                     title: Text(title, maxLines: 2, overflow: TextOverflow.ellipsis,
