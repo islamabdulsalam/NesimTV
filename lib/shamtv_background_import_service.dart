@@ -189,17 +189,19 @@ class ShamTVBackgroundImportService {
       'failed': 0, 'pending_duplicates': <Map<String, dynamic>>[], 'scan_progress': 0, 'phase': items.isEmpty ? 'scan' : 'import',
       'message': items.isEmpty ? 'بانتظار فحص رابط القسم بالخلفية' : 'بانتظار بدء الاستيراد',
       'started_at': DateTime.now().toIso8601String(),
+      'work_unique_name': 'shamtv_job_${DateTime.now().microsecondsSinceEpoch}',
     };
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_jobStorageKey(job['id'].toString()), jsonEncode(job));
     try {
-      // Keep imports serialized on their own chain, but let a scan-only
-      // preflight run independently while an import is already in progress.
-      final workName = scanOnly ? _scanWorkName : _workName;
+      // Every job gets its own WorkManager identity. A previous stuck scan/import
+      // can no longer absorb or replace a newly submitted job.
+      final workName = job['work_unique_name'].toString();
       await Workmanager().registerOneOffTask(
         workName, _taskName,
         inputData: {'job_id': job['id']},
-        existingWorkPolicy: ExistingWorkPolicy.update,
+        tag: 'shamtv_content_jobs',
+        existingWorkPolicy: ExistingWorkPolicy.replace,
         constraints: Constraints(networkType: NetworkType.connected),
         foregroundServiceConfig: ForegroundServiceConfig(
           notificationTitle: 'ShamTV',
@@ -216,11 +218,45 @@ class ShamTVBackgroundImportService {
     }
   }
 
-  static Future<void> cancelJob(String id) async {
-    // Jobs are serialized in one WorkManager chain. Cancelling the chain
-    // would also discard later queued URLs, so cancellation is cooperative.
+  static String _uniqueNameForJob(Map<String, dynamic> job) {
+    final stored = job['work_unique_name']?.toString();
+    if (stored != null && stored.isNotEmpty) return stored;
+    // Compatibility with jobs created by older app versions.
+    return job['scan_only'] == true ? _scanWorkName : _workName;
+  }
 
-    await _status('cancelled', message: 'تم إيقاف الاستيراد', expectedJobId: id);
+  static Future<void> refreshWorkState(String id) async {
+    final job = await ShamTVBackgroundImportService.job(id);
+    if (job == null || !['queued', 'running'].contains(job['status'])) return;
+    try {
+      final info = await Workmanager().getWorkInfo(_uniqueNameForJob(job));
+      if (info == null) return;
+      if (info.state == WorkState.running && job['status'] != 'running') {
+        await _status('running', message: 'بدأ عامل الخلفية تنفيذ المهمة', expectedJobId: id);
+      } else if (info.state == WorkState.failed || info.state == WorkState.cancelled) {
+        await _status('failed',
+          error: info.state == WorkState.failed
+              ? 'فشل نظام أندرويد في تشغيل مهمة الخلفية. أعد المحاولة.'
+              : 'ألغى نظام أندرويد مهمة الخلفية قبل اكتمالها. أعد المحاولة.',
+          message: 'توقفت مهمة الخلفية قبل بدء الفحص أو إكمال الاستيراد.',
+          expectedJobId: id);
+      } else if (info.state == WorkState.succeeded && ['queued', 'running'].contains(job['status'])) {
+        await _status('failed',
+          error: 'انتهى عامل الخلفية دون تسجيل اكتمال المهمة. أعد المحاولة.',
+          message: 'لم يتم تأكيد اكتمال الفحص أو الاستيراد.',
+          expectedJobId: id);
+      }
+    } catch (_) {
+      // Keep local status intact if the platform query is temporarily unavailable.
+    }
+  }
+
+  static Future<void> cancelJob(String id) async {
+    final job = await ShamTVBackgroundImportService.job(id);
+    if (job != null) {
+      try { await Workmanager().cancelByUniqueName(_uniqueNameForJob(job)); } catch (_) {}
+    }
+    await _status('cancelled', message: 'تم إيقاف الاستيراد وإلغاء مهمة الخلفية', expectedJobId: id);
   }
 
   static Future<void> cancel() async {
