@@ -784,23 +784,38 @@ class _ContentImportPageState extends State<ContentImportPage> {
               .toSet();
           final seenUrls = <String>{...currentUrls};
           final newRows = <Map<String, dynamic>>[];
-          for (final server in servers) {
+          final sourcePageUrl = emptyNull(episode['source_page_url'])?.toString() ?? '';
+          for (var serverIndex = 0; serverIndex < servers.length; serverIndex++) {
+            final server = servers[serverIndex];
             final serverUrl = server['url'].toString().trim();
-            if (serverUrl.isEmpty || !seenUrls.add(serverUrl)) continue;
+            if (serverUrl.isEmpty) continue;
+            final existingSourceRow = currentServers.cast<Map<String, dynamic>?>().firstWhere(
+              (row) => row != null &&
+                  (row['stream_url']?.toString().trim() ?? '') == serverUrl &&
+                  (row['source_page_url']?.toString().trim() ?? '') == sourcePageUrl,
+              orElse: () => null,
+            );
+            if (existingSourceRow != null) {
+              await AuthService.client.from('playback_servers').update({
+                'server_name': 'S' + (serverIndex + 1).toString(),
+                'sort_order': serverIndex,
+                'is_active': true,
+              }).eq('id', existingSourceRow['id']);
+              continue;
+            }
+            if (!seenUrls.add(serverUrl)) continue;
             newRows.add({
               'episode_id': episodeId,
               'source_page_url': emptyNull(episode['source_page_url']),
-              'server_name':
-                  'S' + (newRows.length + 1).toString()',
+              'server_name': 'S' + (serverIndex + 1).toString(),
               'stream_url': serverUrl,
-              'sort_order': currentServers.length + newRows.length,
+              'sort_order': serverIndex,
               'is_active': true,
             });
           }
           if (newRows.isNotEmpty) {
             await AuthService.client.from('playback_servers').insert(newRows);
-          }
-          final savedRows = await AuthService.client.from('playback_servers')
+          }          final savedRows = await AuthService.client.from('playback_servers')
               .select('id,stream_url').eq('episode_id', episodeId);
           final savedUrls = savedRows
               .map((row) => row['stream_url']?.toString() ?? '')
@@ -808,7 +823,6 @@ class _ContentImportPageState extends State<ContentImportPage> {
           if (!keepUrls.every(savedUrls.contains)) {
             throw Exception('تعذّر التأكد من حفظ السيرفرات الجديدة؛ احتُفظ بالروابط القديمة');
           }
-          final sourcePageUrl = emptyNull(episode['source_page_url'])?.toString() ?? '';
           if (sourcePageUrl.isNotEmpty) {
             for (final old in currentServers) {
               final oldSource = old['source_page_url']?.toString().trim() ?? '';
@@ -894,7 +908,7 @@ class _ContentImportPageState extends State<ContentImportPage> {
         final saved = await AuthService.client.from(table).insert(data).select('id').single();
         final id = saved['id'].toString(); await _ensureContentInPackages(type, id);
         if (type == 'series' && _isAkwamPage(item['page_url'])) await _saveAkwamSeriesEpisodes(id, item['page_url'].toString(), seasonNumber: 1);
-        if (type == 'movie') { final sources = (item['stream_sources'] as List? ?? []).whereType<Map>().map((v) => Map<String, dynamic>.from(v)).where((v) => (v['url']?.toString() ?? '').trim().isNotEmpty).toList(); if (sources.isNotEmpty) await AuthService.client.from('playback_servers').insert([for (var j = 0; j < sources.length; j++) {'movie_id': id, 'source_page_url': emptyNull(item['page_url']), 'server_name': (sources[j]['name']?.toString().trim().isNotEmpty == true) ? sources[j]['name'].toString().trim() : 'السيرفر ' + (j + 1).toString(), 'stream_url': sources[j]['url'].toString(), 'sort_order': j, 'is_active': true}]); }
+        if (type == 'movie') { final sources = (item['stream_sources'] as List? ?? []).whereType<Map>().map((v) => Map<String, dynamic>.from(v)).where((v) => (v['url']?.toString() ?? '').trim().isNotEmpty).toList(); if (sources.isNotEmpty) await AuthService.client.from('playback_servers').insert([for (var j = 0; j < sources.length; j++) {'movie_id': id, 'source_page_url': emptyNull(item['page_url']), 'server_name': 'S' + (j + 1).toString(), 'stream_url': sources[j]['url'].toString(), 'sort_order': j, 'is_active': true}]); }
         if (mounted) setState(() => imported++);
       }
       entry['resolved'] = true; entry['resolution'] = action;
