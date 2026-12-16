@@ -198,6 +198,7 @@ class _AutomaticMonitoringPageState extends State<AutomaticMonitoringPage> {
     if (mounted) setState(() {});
   }
 
+  // Pause the refresh loop during connectivity loss and continue once a network returns.
   Future<void> _waitForNetwork() async {
     while (mounted) {
       try {
