@@ -467,102 +467,27 @@ class ContentPageImportService {
         final watchUri = _validatedUri(watchUrl);
         try {
           final watchHtml = await _fetchPublicHtml(watchUri);
-          servers.addAll(_extractStreamSources(watchHtml, watchUri));
-
-          // MySeed can expose provider buttons on the watch page rather than
-          // embedding the provider directly. Inspect every public server page
-          // independently so one unavailable host cannot hide the others.
-          final providerPages = _extractPublicServerPageLinks(watchHtml, watchUri);
-          final visitedProviders = <String>{watchUri.toString()};
-          for (final provider in providerPages.take(40)) {
-            final providerUrl = provider['url']?.toString() ?? '';
-            if (providerUrl.isEmpty || !visitedProviders.add(providerUrl)) continue;
-            try {
-              final providerUri = _validatedUri(providerUrl);
-              final providerHtml = await _fetchPublicHtml(providerUri)
-                  .timeout(const Duration(seconds: 15));
-              final providerSources = _extractStreamSources(providerHtml, providerUri);
-              if (providerSources.isEmpty) {
-                // Keep the external player page as a player-page candidate.
-                // The player resolver, not the importer, determines whether
-                // that provider can be played on this device.
-                servers.add({
-                  'url': providerUri.toString(),
-                  'name': provider['name']?.toString().trim().isNotEmpty == true
-                      ? provider['name'].toString().trim()
-                      : StreamSourceDetector.sourceName(providerUri.toString()),
-                  'kind': 'player_page',
-                });
-              } else {
-                servers.addAll(providerSources.map((source) => {
-                  ...source,
-                  'name': provider['name']?.toString().trim().isNotEmpty == true
-                      ? '${provider['name']} - ${source['name'] ?? providerUri.host}'
-                      : source['name'],
-                }));
-              }
-            } catch (_) {
-              // Continue with the remaining public provider buttons.
-            }
+          // أكوام فقط: نعتمد روابط أزرار السيرفرات الظاهرة على صفحة المشاهدة.
+          // لا نتبع صفحات المزود ولا نستخرج روابط المشغّل الداخلية كي لا نعدّها
+          // سيرفرات إضافية غير موجودة ضمن خيارات أكوام الأصلية.
+          final buttonServers = _extractAkwamServerButtons(watchHtml, watchUri);
+          final seenServerUrls = <String>{};
+          for (final server in buttonServers) {
+            final rawServerUrl = server['url']?.toString().trim() ?? '';
+            if (rawServerUrl.isEmpty) continue;
+            final serverUri = _validatedUri(rawServerUrl);
+            final normalizedUrl = serverUri.replace(fragment: '').toString();
+            if (!seenServerUrls.add(normalizedUrl)) continue;
+            servers.add({
+              'url': normalizedUrl,
+              'name': 'S${servers.length + 1}',
+              'kind': 'player_page',
+            });
           }
-        } catch (_) {}
-        // Reuse the same generic JavaScript scanner for episode watch pages.
-        if (dynamicServerResolver != null) {
-          try {
-            final dynamicServers = await dynamicServerResolver(watchUri.toString());
-            for (final server in dynamicServers.take(40)) {
-              final serverUrl = server['url']?.toString().trim() ?? '';
-              if (serverUrl.isEmpty) continue;
-              final serverName = server['name']?.toString().trim();
-              if (server['kind']?.toString() == 'stream') {
-                servers.add({
-                  'url': serverUrl,
-                  'name': serverName?.isNotEmpty == true
-                      ? serverName
-                      : StreamSourceDetector.sourceName(serverUrl),
-                  'kind': 'stream',
-                });
-                continue;
-              }
-              try {
-                final serverUri = _validatedUri(serverUrl);
-                final serverHtml = await _fetchPublicHtml(serverUri)
-                    .timeout(const Duration(seconds: 15));
-                final directSources = _extractStreamSources(serverHtml, serverUri);
-                if (directSources.isEmpty) {
-                  servers.add({
-                    'url': serverUri.toString(),
-                    'name': serverName?.isNotEmpty == true
-                        ? serverName
-                        : StreamSourceDetector.sourceName(serverUri.toString()),
-                    'kind': 'player_page',
-                  });
-                } else {
-                  servers.addAll(directSources.map((source) => {
-                    ...source,
-                    'name': serverName?.isNotEmpty == true
-                        ? '$serverName - ${source['name'] ?? serverUri.host}'
-                        : source['name'],
-                  }));
-                }
-              } catch (_) {
-                try {
-                  final serverUri = _validatedUri(serverUrl);
-                  servers.add({
-                    'url': serverUri.toString(),
-                    'name': serverName?.isNotEmpty == true
-                        ? serverName
-                        : StreamSourceDetector.sourceName(serverUri.toString()),
-                    'kind': 'player_page',
-                  });
-                } catch (_) {}
-              }
-            }
-          } catch (_) {
-            // Keep all static episode servers if dynamic inspection fails.
-          }
+        } catch (_) {
+          // Keep the episode even if its public watch page is temporarily unavailable.
         }
-        // صفحة /watch/ ليست رابط بث؛ لا نضيفها كسيرفر بحد ذاتها.
+        // لا نستخدم dynamicServerResolver هنا: قد يضيف روابط داخلية ليست أزرار أكوام.
       }
       return {
         'episode_number': resolvedEpisodeNumber,
@@ -700,6 +625,71 @@ class ContentPageImportService {
       } catch (_) {}
     }
     return null;
+  }
+
+  static List<Map<String, dynamic>> _extractAkwamServerButtons(String html, Uri pageUri) {
+    final found = <String, Map<String, dynamic>>{};
+    final normalized = html
+        .replaceAll(r'\/', '/')
+        .replaceAll(r'\u0026', '&')
+        .replaceAll('&amp;', '&');
+    final tagPattern = RegExp(
+      r'<(?:a|button)\b[^>]*>[\s\S]*?</(?:a|button)>|<button\b[^>]*/?>',
+      caseSensitive: false,
+    );
+    final openingPattern = RegExp(r'^<(?:a|button)\b[^>]*>', caseSensitive: false);
+    final knownProvider = RegExp(
+      r'(voe\.(?:sx|to|st)|doodstream|dood\.|mixdrop|streamtape|ok\.ru|vk\.com|vkvideo|uqload|filemoon|vidmoly|streamwish)',
+      caseSensitive: false,
+    );
+    final serverMarker = RegExp(
+      r'(server|stream|player|embed|quality|\bhd\b|4k|1080|720|480|سيرفر|جودة|مشاهدة|تشغيل|مشغل|بث)',
+      caseSensitive: false,
+    );
+    for (final match in tagPattern.allMatches(normalized)) {
+      final block = match.group(0)!;
+      final opening = openingPattern.firstMatch(block)?.group(0);
+      if (opening == null) continue;
+      final attrs = _attributes(opening);
+      final label = _clean(attrs['title'] ?? attrs['aria-label'] ??
+          attrs['data-title'] ?? block.replaceAll(RegExp(r'<[^>]*>'), ' '));
+      final hint = [
+        attrs['class'] ?? '', attrs['id'] ?? '', attrs['name'] ?? '',
+        attrs['role'] ?? '', attrs['data-server'] ?? '',
+      ].join(' ');
+      final candidates = <String>[];
+      for (final key in [
+        'href', 'data-href', 'data-url', 'data-link', 'data-src',
+        'data-server', 'data-server-url', 'data-embed', 'onclick',
+      ]) {
+        final value = attrs[key];
+        if (value == null || value.trim().isEmpty) continue;
+        final urlMatch = RegExp(r'''(?:https?://[^\s"'<>]+|/[^\s"'<>]+)''')
+            .firstMatch(value.replaceAll(r'\/', '/').replaceAll('&amp;', '&'));
+        if (urlMatch != null) candidates.add(urlMatch.group(0)!);
+      }
+      for (final raw of candidates) {
+        final parsed = Uri.tryParse(raw);
+        if (parsed == null) continue;
+        final target = pageUri.resolveUri(parsed);
+        if ((target.scheme != 'http' && target.scheme != 'https') || target.host.isEmpty) continue;
+        if (target.host.toLowerCase() == pageUri.host.toLowerCase()) continue;
+        final marker = '\$label \$hint \${target.host} \${target.path}';
+        if (!knownProvider.hasMatch(marker) && !serverMarker.hasMatch(marker)) continue;
+        try {
+          _validatedUri(target.toString());
+        } catch (_) {
+          continue;
+        }
+        final canonical = target.replace(fragment: '').toString();
+        found.putIfAbsent(canonical, () => {
+          'url': canonical,
+          'name': label.isEmpty ? 'Server' : label,
+          'kind': 'player_page',
+        });
+      }
+    }
+    return found.values.toList();
   }
 
   static List<Map<String, dynamic>> _extractPublicServerPageLinks(String html, Uri pageUri) {
