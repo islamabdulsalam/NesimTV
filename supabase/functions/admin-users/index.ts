@@ -1,6 +1,6 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
-const OWNER_USER_ID = "dda16adb-3b6e-4244-a028-83df88b7801d";
+const OWNER_USER_ID = "56d685c2-6b5a-47a3-a806-2e01d7070674";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
