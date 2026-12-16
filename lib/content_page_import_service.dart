@@ -668,13 +668,13 @@ class ContentPageImportService {
             .firstMatch(value.replaceAll(r'\/', '/').replaceAll('&amp;', '&'));
         if (urlMatch != null) candidates.add(urlMatch.group(0)!);
       }
-      for (final raw of candidates) {
+      for (final raw in candidates) {
         final parsed = Uri.tryParse(raw);
         if (parsed == null) continue;
         final target = pageUri.resolveUri(parsed);
         if ((target.scheme != 'http' && target.scheme != 'https') || target.host.isEmpty) continue;
         if (target.host.toLowerCase() == pageUri.host.toLowerCase()) continue;
-        final marker = '\$label \$hint \${target.host} \${target.path}';
+        final marker = label + ' ' + hint + ' ' + target.host + ' ' + target.path;
         if (!knownProvider.hasMatch(marker) && !serverMarker.hasMatch(marker)) continue;
         try {
           _validatedUri(target.toString());
