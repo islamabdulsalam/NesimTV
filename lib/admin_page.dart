@@ -6249,7 +6249,7 @@ class _AdminPageState extends State<AdminPage> {
           children: [
             _homeCard(title: 'استيراد المحتوى من المواقع', subtitle: 'اكتشاف الأفلام والمسلسلات من رابط قسم وإضافتها إلى الباقة تلقائياً', icon: Icons.travel_explore,
               onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const ContentImportPage()))),
-            _homeCard(title: 'المراقبة التلقائية وفحص السيرفرات', subtitle: 'فحص القنوات والأفلام والمسلسلات ومتابعة حالة كل مصدر', icon: Icons.radar,
+            _homeCard(title: 'مراقبة السيرفرات', subtitle: 'فحص المصادر ومتابعة تحديث سيرفرات الأفلام والمسلسلات', icon: Icons.radar,
               onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => AutomaticMonitoringPage(onRefreshAllPlaybackServers: widget.onRefreshAllPlaybackServers ?? _refreshAllPlaybackServers)))),
             _homeCard(title: 'مراقبة أقسام المسلسلات تلقائياً', subtitle: 'اكتشاف المسلسلات الجديدة وإضافة الحلقات تلقائياً', icon: Icons.radar,
               onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const SeriesMonitorPage()))),
