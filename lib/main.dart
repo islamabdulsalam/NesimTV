@@ -7192,302 +7192,89 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
     final channelId = valueOf(channel['id']).trim();
     if (channelId.isEmpty) return;
     List<Map<String, dynamic>> servers = [];
-
-    Future<void> loadServers() async {
-      final rows = await AuthService.client
-          .from('playback_servers')
+    Future<void> load() async {
+      final rows = await AuthService.client.from('playback_servers')
           .select('id,server_name,stream_url,sort_order,is_active')
-          .eq('channel_id', channelId)
-          .order('sort_order');
-      servers = rows.map((row) => Map<String, dynamic>.from(row)).toList();
+          .eq('channel_id', channelId).order('sort_order');
+      servers = rows.map((r) => Map<String, dynamic>.from(r)).toList();
     }
-
-    try {
-      await loadServers();
-    } catch (e) {
-      _message('تعذر تحميل سيرفرات القناة: $e');
-      return;
-    }
+    try { await load(); } catch (e) { _message('تعذر تحميل السيرفرات: ' + e.toString()); return; }
     if (!mounted) return;
-
-    await showDialog<void>(
-      context: context,
-      builder: (dialogContext) => StatefulBuilder(
-        builder: (context, setDialogState) => Directionality(
-          textDirection: TextDirection.rtl,
-          child: AlertDialog(
-            backgroundColor: const Color(0xFF191919),
-            title: Text('سيرفرات ' + valueOf(channel['name'], 'القناة'),
-                style: TextStyle(color: gold)),
-            content: SizedBox(
-              width: 570,
-              height: 460,
-              child: servers.isEmpty
-                  ? const Center(
-                      child: Text('لا توجد سيرفرات محفوظة لهذه القناة',
-                          style: TextStyle(color: Colors.white70)))
-                  : ListView.builder(
-                      itemCount: servers.length,
-                      itemBuilder: (context, index) {
-                        final server = servers[index];
-                        final active = server['is_active'] != false;
-                        return Card(
-                          color: const Color(0xFF252525),
-                          child: ListTile(
-                            dense: true,
-                            leading: Icon(
-                              active ? Icons.check_circle : Icons.pause_circle,
-                              color: active ? Colors.greenAccent : Colors.orangeAccent,
-                            ),
-                            title: Text(
-                              valueOf(server['server_name'], 'السيرفر ' + (index + 1).toString()),
-                              style: const TextStyle(color: Colors.white),
-                            ),
-                            subtitle: Text(
-                              valueOf(server['stream_url']),
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(color: Colors.white60, fontSize: 11),
-                            ),
-                            trailing: Wrap(
-                              spacing: 0,
-                              children: [
-                                IconButton(
-                                  tooltip: 'رفع',
-                                  visualDensity: VisualDensity.compact,
-                                  icon: const Icon(Icons.arrow_upward, color: Colors.white70, size: 18),
-                                  onPressed: index == 0 ? null : () async {
-                                    final previous = servers[index - 1];
-                                    final currentOrder = (server['sort_order'] as num?)?.toInt() ?? index;
-                                    final previousOrder = (previous['sort_order'] as num?)?.toInt() ?? index - 1;
-                                    try {
-                                      await AuthService.client.from('playback_servers')
-                                          .update({'sort_order': previousOrder})
-                                          .eq('id', valueOf(server['id']))
-                                          .eq('channel_id', channelId);
-                                      await AuthService.client.from('playback_servers')
-                                          .update({'sort_order': currentOrder})
-                                          .eq('id', valueOf(previous['id']))
-                                          .eq('channel_id', channelId);
-                                      setDialogState(() {
-                                        server['sort_order'] = previousOrder;
-                                        previous['sort_order'] = currentOrder;
-                                        servers.sort((a, b) =>
-                                            ((a['sort_order'] as num?)?.toInt() ?? 0)
-                                                .compareTo((b['sort_order'] as num?)?.toInt() ?? 0));
-                                      });
-                                    } catch (e) {
-                                      _message('تعذر تغيير ترتيب السيرفر: $e');
-                                    }
-                                  },
-                                ),
-                                IconButton(
-                                  tooltip: 'تنزيل',
-                                  visualDensity: VisualDensity.compact,
-                                  icon: const Icon(Icons.arrow_downward, color: Colors.white70, size: 18),
-                                  onPressed: index >= servers.length - 1 ? null : () async {
-                                    final next = servers[index + 1];
-                                    final currentOrder = (server['sort_order'] as num?)?.toInt() ?? index;
-                                    final nextOrder = (next['sort_order'] as num?)?.toInt() ?? index + 1;
-                                    try {
-                                      await AuthService.client.from('playback_servers')
-                                          .update({'sort_order': nextOrder})
-                                          .eq('id', valueOf(server['id']))
-                                          .eq('channel_id', channelId);
-                                      await AuthService.client.from('playback_servers')
-                                          .update({'sort_order': currentOrder})
-                                          .eq('id', valueOf(next['id']))
-                                          .eq('channel_id', channelId);
-                                      setDialogState(() {
-                                        server['sort_order'] = nextOrder;
-                                        next['sort_order'] = currentOrder;
-                                        servers.sort((a, b) =>
-                                            ((a['sort_order'] as num?)?.toInt() ?? 0)
-                                                .compareTo((b['sort_order'] as num?)?.toInt() ?? 0));
-                                      });
-                                    } catch (e) {
-                                      _message('تعذر تغيير ترتيب السيرفر: $e');
-                                    }
-                                  },
-                                ),
-                                IconButton(
-                                  tooltip: 'تعديل',
-                                  visualDensity: VisualDensity.compact,
-                                  icon: Icon(Icons.edit_outlined, color: gold, size: 19),
-                                  onPressed: () async {
-                                    final saved = await _editLiveChannelServer(channelId, existing: server);
-                                    if (saved != null) {
-                                      setDialogState(() {
-                                        final at = servers.indexWhere((row) =>
-                                            valueOf(row['id']) == valueOf(saved['id']));
-                                        if (at >= 0) servers[at] = saved;
-                                        servers.sort((a, b) =>
-                                            ((a['sort_order'] as num?)?.toInt() ?? 0)
-                                                .compareTo((b['sort_order'] as num?)?.toInt() ?? 0));
-                                      });
-                                    }
-                                  },
-                                ),
-                                IconButton(
-                                  tooltip: 'حذف',
-                                  visualDensity: VisualDensity.compact,
-                                  icon: const Icon(Icons.delete_outline, color: Colors.redAccent, size: 19),
-                                  onPressed: () async {
-                                    final confirm = await showDialog<bool>(
-                                      context: context,
-                                      builder: (ctx) => AlertDialog(
-                                        backgroundColor: const Color(0xFF191919),
-                                        title: const Text('حذف السيرفر', style: TextStyle(color: Colors.white)),
-                                        content: const Text('هل تريد حذف هذا السيرفر؟',
-                                            style: TextStyle(color: Colors.white70)),
-                                        actions: [
-                                          TextButton(onPressed: () => Navigator.pop(ctx, false),
-                                              child: const Text('إلغاء')),
-                                          TextButton(onPressed: () => Navigator.pop(ctx, true),
-                                              child: const Text('حذف')),
-                                        ],
-                                      ),
-                                    );
-                                    if (confirm != true) return;
-                                    try {
-                                      await AuthService.client.from('playback_servers')
-                                          .delete()
-                                          .eq('id', valueOf(server['id']))
-                                          .eq('channel_id', channelId);
-                                      setDialogState(() => servers.removeWhere((row) =>
-                                          valueOf(row['id']) == valueOf(server['id'])));
-                                    } catch (e) {
-                                      _message('تعذر حذف السيرفر: $e');
-                                    }
-                                  },
-                                ),
-                              ],
-                            ),
-                          ),
-                        );
-                      },
-                    ),
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(dialogContext),
-                child: const Text('إغلاق'),
-              ),
-              FilledButton.icon(
-                onPressed: () async {
-                  final saved = await _editLiveChannelServer(channelId);
-                  if (saved != null) {
-                    setDialogState(() {
-                      servers.add(saved);
-                      servers.sort((a, b) =>
-                          ((a['sort_order'] as num?)?.toInt() ?? 0)
-                              .compareTo((b['sort_order'] as num?)?.toInt() ?? 0));
-                    });
-                  }
-                },
-                icon: const Icon(Icons.add),
-                label: const Text('إضافة سيرفر'),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-
-    // Refresh server buttons without interrupting the current stream.
+    await showDialog<void>(context: context, builder: (ctx) => StatefulBuilder(
+      builder: (ctx, refresh) => Directionality(textDirection: TextDirection.rtl, child: AlertDialog(
+        backgroundColor: const Color(0xFF191919),
+        title: Text('سيرفرات ' + valueOf(channel['name']), style: TextStyle(color: gold)),
+        content: SizedBox(width: 560, height: 440, child: servers.isEmpty
+          ? const Center(child: Text('لا توجد سيرفرات محفوظة', style: TextStyle(color: Colors.white70)))
+          : ListView.builder(itemCount: servers.length, itemBuilder: (ctx, i) {
+              final server = servers[i];
+              return ListTile(
+                dense: true,
+                title: Text(valueOf(server['server_name']), style: const TextStyle(color: Colors.white)),
+                subtitle: Text(valueOf(server['stream_url']), maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white60, fontSize: 11)),
+                trailing: Wrap(spacing: 0, children: [
+                  IconButton(tooltip: 'تعديل', icon: Icon(Icons.edit, color: gold), onPressed: () async {
+                    final saved = await _editLiveChannelServer(channelId, existing: server);
+                    if (saved != null) refresh(() { servers[i] = saved; servers.sort((a,b) => ((a['sort_order'] as num?)?.toInt() ?? 0).compareTo((b['sort_order'] as num?)?.toInt() ?? 0)); });
+                  }),
+                  IconButton(tooltip: 'حذف', icon: const Icon(Icons.delete_outline, color: Colors.redAccent), onPressed: () async {
+                    final yes = await showDialog<bool>(context: ctx, builder: (d) => AlertDialog(
+                      backgroundColor: const Color(0xFF191919), title: const Text('حذف السيرفر؟'),
+                      actions: [TextButton(onPressed: () => Navigator.pop(d, false), child: const Text('إلغاء')), TextButton(onPressed: () => Navigator.pop(d, true), child: const Text('حذف'))]));
+                    if (yes != true) return;
+                    try { await AuthService.client.from('playback_servers').delete().eq('id', valueOf(server['id'])).eq('channel_id', channelId); refresh(() => servers.removeWhere((s) => valueOf(s['id']) == valueOf(server['id']))); }
+                    catch (e) { _message('تعذر حذف السيرفر: ' + e.toString()); }
+                  }),
+                ]),
+              );
+            })),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إغلاق')),
+          FilledButton.icon(onPressed: () async {
+            final saved = await _editLiveChannelServer(channelId);
+            if (saved != null) refresh(() { servers.add(saved); servers.sort((a,b) => ((a['sort_order'] as num?)?.toInt() ?? 0).compareTo((b['sort_order'] as num?)?.toInt() ?? 0)); });
+          }, icon: const Icon(Icons.add), label: const Text('إضافة سيرفر')),
+        ],
+      )),
+    ));
     if (_currentChannelId == channelId && mounted) {
       try {
-        final rows = await AuthService.client
-            .from('playback_servers')
-            .select('id,server_name,stream_url,sort_order,is_active,request_headers')
-            .eq('channel_id', channelId)
-            .eq('is_active', true)
-            .order('sort_order');
-        final previousId = _runtimeServers.isNotEmpty &&
-                currentServerIndex >= 0 && currentServerIndex < _runtimeServers.length
-            ? valueOf(_runtimeServers[currentServerIndex]['id'])
-            : '';
-        final refreshed = rows.map((row) => Map<String, dynamic>.from(row)).toList();
-        if (refreshed.isNotEmpty) {
-          setState(() {
-            _runtimeServers = refreshed;
-            final found = refreshed.indexWhere((row) => valueOf(row['id']) == previousId);
-            currentServerIndex = found >= 0 ? found : 0;
-          });
-        }
-      } catch (e) {
-        _message('تم الحفظ لكن تعذر تحديث قائمة السيرفرات داخل المشغل: $e');
-      }
+        final rows = await AuthService.client.from('playback_servers')
+          .select('id,server_name,stream_url,sort_order,is_active,request_headers')
+          .eq('channel_id', channelId).eq('is_active', true).order('sort_order');
+        final oldId = _runtimeServers.isNotEmpty && currentServerIndex < _runtimeServers.length ? valueOf(_runtimeServers[currentServerIndex]['id']) : '';
+        final fresh = rows.map((r) => Map<String, dynamic>.from(r)).toList();
+        if (fresh.isNotEmpty) setState(() { _runtimeServers = fresh; final found = fresh.indexWhere((s) => valueOf(s['id']) == oldId); currentServerIndex = found < 0 ? 0 : found; });
+      } catch (e) { _message('تعذر تحديث أزرار السيرفرات: ' + e.toString()); }
     }
   }
 
-  Future<Map<String, dynamic>?> _editLiveChannelServer(
-    String channelId, {Map<String, dynamic>? existing}
-  ) async {
+  Future<Map<String, dynamic>?> _editLiveChannelServer(String channelId, {Map<String, dynamic>? existing}) async {
     final name = TextEditingController(text: valueOf(existing?['server_name']));
     final url = TextEditingController(text: valueOf(existing?['stream_url']));
     final order = TextEditingController(text: valueOf(existing?['sort_order'], '0'));
     var active = existing?['is_active'] != false;
-
-    final data = await showDialog<Map<String, dynamic>>(
-      context: context,
-      builder: (dialogContext) => StatefulBuilder(
-        builder: (context, setDialogState) => Directionality(
-          textDirection: TextDirection.rtl,
-          child: AlertDialog(
-            backgroundColor: const Color(0xFF191919),
-            title: Text(existing == null ? 'إضافة سيرفر للقناة' : 'تعديل السيرفر',
-                style: TextStyle(color: gold)),
-            content: SingleChildScrollView(
-              child: Column(mainAxisSize: MainAxisSize.min, children: [
-                TextField(
-                  controller: name,
-                  style: const TextStyle(color: Colors.white),
-                  decoration: const InputDecoration(labelText: 'اسم السيرفر'),
-                ),
-                TextField(
-                  controller: url,
-                  style: const TextStyle(color: Colors.white),
-                  keyboardType: TextInputType.url,
-                  decoration: const InputDecoration(labelText: 'رابط التشغيل'),
-                ),
-                TextField(
-                  controller: order,
-                  style: const TextStyle(color: Colors.white),
-                  keyboardType: TextInputType.number,
-                  decoration: const InputDecoration(labelText: 'ترتيب السيرفر'),
-                ),
-                SwitchListTile(
-                  value: active,
-                  title: const Text('السيرفر فعال', style: TextStyle(color: Colors.white)),
-                  onChanged: (value) => setDialogState(() => active = value),
-                ),
-              ]),
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(dialogContext),
-                child: const Text('إلغاء'),
-              ),
-              FilledButton(
-                onPressed: () {
-                  final raw = url.text.trim();
-                  final uri = Uri.tryParse(raw);
-                  if (raw.isEmpty || uri?.hasScheme != true) {
-                    _message('أدخل رابط سيرفر صحيح');
-                    return;
-                  }
-                  final cleaned = raw.replaceFirst(
-                      RegExp(r'[.]mp4#
+    final data = await showDialog<Map<String, dynamic>>(context: context, builder: (d) => StatefulBuilder(
+      builder: (d, refresh) => Directionality(textDirection: TextDirection.rtl, child: AlertDialog(
+        backgroundColor: const Color(0xFF191919),
+        title: Text(existing == null ? 'إضافة سيرفر' : 'تعديل السيرفر', style: TextStyle(color: gold)),
+        content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
+          TextField(controller: name, decoration: const InputDecoration(labelText: 'اسم السيرفر')),
+          TextField(controller: url, keyboardType: TextInputType.url, decoration: const InputDecoration(labelText: 'رابط التشغيل')),
+          TextField(controller: order, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'ترتيب السيرفر')),
+          SwitchListTile(value: active, title: const Text('السيرفر فعال'), onChanged: (v) => refresh(() => active = v)),
+        ])),
+        actions: [TextButton(onPressed: () => Navigator.pop(d), child: const Text('إلغاء')),
+          FilledButton(onPressed: () {
+            final raw = url.text.trim();
+            if (raw.isEmpty || Uri.tryParse(raw)?.hasScheme != true) { _message('أدخل رابطاً صحيحاً'); return; }
+            Navigator.pop(d, {'server_name': name.text.trim().isEmpty ? 'السيرفر' : name.text.trim(),
+              'stream_url': raw.replaceFirst(RegExp(r'[.]mp4#
     if (!AuthService.isAdmin || index < 0 || index >= _liveChannelQueue.length) return;
     final channel = _liveChannelQueue[index];
     final action = await showModalBottomSheet<String>(context: context, backgroundColor: const Color(0xFF191919),
       builder: (ctx) => SafeArea(child: Column(mainAxisSize: MainAxisSize.min, children: [
-        ListTile(
-          leading: Icon(Icons.dns_rounded, color: gold),
-          title: const Text('إدارة سيرفرات القناة', style: TextStyle(color: Colors.white)),
-          onTap: () => Navigator.pop(ctx, 'servers'),
-        ),
+        ListTile(leading: Icon(Icons.dns_rounded, color: gold), title: const Text('إدارة سيرفرات القناة', style: TextStyle(color: Colors.white)), onTap: () => Navigator.pop(ctx, 'servers')),
         ListTile(title: const Text('تغيير اسم القناة', style: TextStyle(color: Colors.white)), onTap: () => Navigator.pop(ctx, 'rename')),
         ListTile(title: const Text('نقل إلى باقة أخرى', style: TextStyle(color: Colors.white)), onTap: () => Navigator.pop(ctx, 'move')),
         ListTile(title: const Text('رفع القناة للأعلى', style: TextStyle(color: Colors.white)), onTap: () => Navigator.pop(ctx, 'up')),
@@ -10420,50 +10207,22 @@ class ShamTVSearch extends SearchDelegate {
 // آخر تعديل: إصلاح مراجع ألوان الصفحات العامة والتفاصيل والإعدادات والقنوات خارج صفحة الباقات | التاريخ: 2026-11-21 | الوقت: 23:50:00 بتوقيت تركيا
 
 // ShamTV - آخر تعديل: استعادة الملف الأساسي وإضافة دعم الترجمات الخارجية وروابط البث الموسعة ومعالجة بدء التشغيل دون اتصال | التاريخ والوقت: 22/11/2026، 01:15 بتوقيت تركيا.
-, caseSensitive: false), '.mp4');
-                  Navigator.pop(dialogContext, {
-                    'server_name': name.text.trim().isEmpty ? 'السيرفر' : name.text.trim(),
-                    'stream_url': cleaned,
-                    'sort_order': int.tryParse(order.text.trim()) ?? 0,
-                    'is_active': active,
-                  });
-                },
-                child: const Text('حفظ'),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-
-    name.dispose();
-    url.dispose();
-    order.dispose();
+, caseSensitive: false), '.mp4'),
+              'sort_order': int.tryParse(order.text.trim()) ?? 0, 'is_active': active});
+          }, child: const Text('حفظ'))],
+      )),
+    ));
+    name.dispose(); url.dispose(); order.dispose();
     if (data == null) return null;
     try {
       if (existing == null) {
-        final rows = await AuthService.client.from('playback_servers')
-            .insert({
-              ...data,
-              'channel_id': channelId,
-              'request_headers': <String, dynamic>{},
-            })
-            .select('id,server_name,stream_url,sort_order,is_active');
-        return rows.isEmpty ? null : Map<String, dynamic>.from(rows.first);
-      } else {
-        final rows = await AuthService.client.from('playback_servers')
-            .update(data)
-            .eq('id', valueOf(existing['id']))
-            .eq('channel_id', channelId)
-            .select('id,server_name,stream_url,sort_order,is_active');
+        final rows = await AuthService.client.from('playback_servers').insert({...data, 'channel_id': channelId, 'request_headers': <String, dynamic>{}}).select('id,server_name,stream_url,sort_order,is_active');
         return rows.isEmpty ? null : Map<String, dynamic>.from(rows.first);
       }
-    } catch (e) {
-      _message('تعذر حفظ السيرفر: $e');
-      return null;
-    }
+      final rows = await AuthService.client.from('playback_servers').update(data).eq('id', valueOf(existing['id'])).eq('channel_id', channelId).select('id,server_name,stream_url,sort_order,is_active');
+      return rows.isEmpty ? null : Map<String, dynamic>.from(rows.first);
+    } catch (e) { _message('تعذر حفظ السيرفر: ' + e.toString()); return null; }
   }
-
   Future<void> _showLiveChannelActions(int index) async {
     if (!AuthService.isAdmin || index < 0 || index >= _liveChannelQueue.length) return;
     final channel = _liveChannelQueue[index];
