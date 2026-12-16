@@ -3953,7 +3953,6 @@ class _DetailsPageState extends State<DetailsPage> {
   String myReaction = 'none';
   Map<String, dynamic> ratingSummary = {'average': 0.0, 'count': 0, 'likes': 0, 'dislikes': 0};
   List<Map<String, dynamic>> seasons = [];
-  int selectedSeasonIndex = 0;
   String? seasonsError;
 
   @override
@@ -4452,59 +4451,6 @@ class _DetailsPageState extends State<DetailsPage> {
     );
   }
 
-  Widget _episodeList(Map<String, dynamic> season) {
-    final seasonId = season['id']?.toString() ?? '';
-    return FutureBuilder<List<Map<String, dynamic>>>(
-      future: SupabaseService.getEpisodes(seasonId),
-      builder: (context, snapshot) {
-        if (snapshot.connectionState == ConnectionState.waiting) {
-          return Padding(padding: EdgeInsets.all(18), child: Center(child: CircularProgressIndicator(color: gold)));
-        }
-        if (snapshot.hasError) {
-          return const Padding(padding: EdgeInsets.all(12), child: Text('تعذر تحميل الحلقات', style: TextStyle(color: Colors.redAccent)));
-        }
-        final episodes = snapshot.data ?? [];
-        if (episodes.isEmpty) {
-          return Padding(padding: const EdgeInsets.all(12), child: Text(
-            appText('لا توجد حلقات منشورة في هذا الموسم', 'No episodes published in this season', 'Bu sezonda yayınlanmış bölüm yok'),
-            style: TextStyle(color: Colors.white70)));
-        }
-        return Column(children: episodes.asMap().entries.map((entry) {
-          final episode = entry.value;
-          final number = episode['episode_number']?.toString() ?? '${entry.key + 1}';
-          final episodeTitle = valueOf(episode['title'], 'الحلقة $number');
-          final duration = valueOf(episode['duration'] ?? episode['runtime']);
-          return Container(
-            margin: const EdgeInsets.only(bottom: 8),
-            decoration: BoxDecoration(color: const Color(0xFF202020), borderRadius: BorderRadius.circular(10)),
-            child: ListTile(
-              contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 3),
-              leading: Container(
-                width: 46, height: 46, alignment: Alignment.center,
-                decoration: BoxDecoration(color: gold.withOpacity(0.14), borderRadius: BorderRadius.circular(8)),
-                child: Text(number, style: TextStyle(color: gold, fontWeight: FontWeight.bold, fontSize: 16))),
-              title: Text(episodeTitle, maxLines: 2, overflow: TextOverflow.ellipsis,
-                style: TextStyle(color: Colors.white, fontWeight: FontWeight.w600, fontSize: 14)),
-              subtitle: Text(duration.isEmpty ? appText('تشغيل الحلقة', 'Play episode', 'Bölümü oynat') : '$duration • ${appText('دقيقة', 'min', 'dk')}',
-                style: TextStyle(color: Colors.white70, fontSize: 12)),
-              trailing: Icon(Icons.play_circle_fill_rounded, color: gold, size: 30),
-              onTap: () async {
-                final episodeRecord = Map<String, dynamic>.from(episode);
-                if (valueOf(episodeRecord['poster_url']).isEmpty) episodeRecord['poster_url'] = valueOf(widget.item['poster_url']);
-                await saveWatchRecord(contentType: 'episode', item: episodeRecord, title: episodeTitle,
-                  fallbackPoster: valueOf(widget.item['poster_url']));
-                await _chooseAndPlay(contentType: 'episode', contentId: episode['id'].toString(),
-                  title: episodeTitle, legacyUrl: episode['stream_url']?.toString(),
-                  episodeQueue: episodes.map((row) => Map<String, dynamic>.from(row)).toList(),
-                  episodeIndex: entry.key);
-              },
-            ),
-          );
-        }).toList());
-      },
-    );
-  }
-
   Widget _detailsHero(String title, String poster, String backdrop, {required bool isChannel}) {
     final isLandscape = MediaQuery.of(context).orientation == Orientation.landscape;
     const posterWidth = 104.0;
@@ -4603,44 +4549,73 @@ class _DetailsPageState extends State<DetailsPage> {
   }
 
   Widget _seriesEpisodesSection() {
-    final selectedSeason = seasons.isNotEmpty ? seasons[selectedSeasonIndex.clamp(0, seasons.length - 1).toInt()] : null;
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Row(children: [
         Container(width: 4, height: 22, decoration: BoxDecoration(color: gold, borderRadius: BorderRadius.circular(4))),
         const SizedBox(width: 9),
-        Text(appText('المواسم والحلقات', 'Seasons & Episodes', 'Sezonlar ve Bölümler'),
+        Text(appText('المواسم', 'Seasons', 'Sezonlar'),
           style: TextStyle(color: Colors.white, fontSize: 19, fontWeight: FontWeight.bold)),
       ]),
       const SizedBox(height: 14),
       if (seasonsLoading)
-        Center(child: Padding(padding: EdgeInsets.all(18), child: CircularProgressIndicator(color: gold)))
+        Center(child: Padding(padding: const EdgeInsets.all(18), child: CircularProgressIndicator(color: gold)))
       else if (seasonsError != null)
         Text('تعذر تحميل المواسم: $seasonsError', style: const TextStyle(color: Colors.redAccent))
       else if (seasons.isEmpty)
         Text(appText('لا توجد مواسم منشورة حالياً', 'No seasons published yet', 'Henüz sezon yayınlanmadı'),
-          style: TextStyle(color: Colors.white70))
-      else ...[
-        SizedBox(height: 42, child: ListView.separated(
-          scrollDirection: Axis.horizontal, reverse: true, itemCount: seasons.length,
-          separatorBuilder: (_, __) => const SizedBox(width: 8),
-          itemBuilder: (context, index) {
-            final season = seasons[index];
-            final selected = index == selectedSeasonIndex;
-            final label = valueOf(season['name'], appText('الموسم ${season['season_number']}', 'Season ${season['season_number']}', 'Sezon ${season['season_number']}'));
-            return ChoiceChip(
-              label: Text(label), selected: selected,
-              onSelected: (_) => setState(() => selectedSeasonIndex = index),
-              selectedColor: gold, backgroundColor: const Color(0xFF292929),
-              labelStyle: TextStyle(color: Colors.white, fontSize: 12, fontWeight: selected ? FontWeight.bold : FontWeight.normal),
-              side: BorderSide.none, showCheckmark: false,
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
-            );
-          },
-        )),
-        const SizedBox(height: 12),
-        if (selectedSeason != null) _episodeList(selectedSeason),
-      ],
+          style: const TextStyle(color: Colors.white70))
+      else
+        Wrap(spacing: 8, runSpacing: 8, children: [
+          for (final season in seasons)
+            ActionChip(
+              label: Text(valueOf(season['name'],
+                appText('الموسم ${season['season_number']}', 'Season ${season['season_number']}', 'Sezon ${season['season_number']}'))),
+              onPressed: () => _openSeasonEpisodes(season),
+              backgroundColor: const Color(0xFF292929),
+              labelStyle: const TextStyle(color: Colors.white, fontSize: 12),
+              side: BorderSide.none,
+            ),
+        ]),
     ]);
+  }
+
+  Future<void> _openSeasonEpisodes(Map<String, dynamic> season) async {
+    final seasonId = season['id']?.toString() ?? '';
+    if (seasonId.isEmpty) return;
+    final seriesTitle = valueOf(widget.item['title'], appText('مسلسل', 'Series', 'Dizi'));
+    final posterUrl = valueOf(widget.item['poster_url']);
+    await Navigator.push(context, MaterialPageRoute(
+      builder: (_) => SeasonEpisodesPage(
+        seriesTitle: seriesTitle,
+        posterUrl: posterUrl,
+        season: season,
+        episodesFuture: SupabaseService.getEpisodes(seasonId),
+        onPlayEpisode: (episode, episodes, index) async {
+          final episodeRecord = Map<String, dynamic>.from(episode);
+          if (valueOf(episodeRecord['poster_url']).isEmpty) {
+            episodeRecord['poster_url'] = posterUrl;
+          }
+          final episodeTitle = valueOf(
+            episodeRecord['title'],
+            'الحلقة ${episodeRecord['episode_number'] ?? index + 1}',
+          );
+          await saveWatchRecord(
+            contentType: 'episode',
+            item: episodeRecord,
+            title: episodeTitle,
+            fallbackPoster: posterUrl,
+          );
+          await _chooseAndPlay(
+            contentType: 'episode',
+            contentId: episode['id'].toString(),
+            title: episodeTitle,
+            legacyUrl: episode['stream_url']?.toString(),
+            episodeQueue: episodes,
+            episodeIndex: index,
+          );
+        },
+      ),
+    ));
   }
 
   @override
@@ -4751,6 +4726,114 @@ class _DetailsPageState extends State<DetailsPage> {
         const SizedBox(width: 5),
         Text(text, style: TextStyle(color: Colors.white70)),
       ],
+    );
+  }
+}
+
+
+class SeasonEpisodesPage extends StatelessWidget {
+  final String seriesTitle;
+  final String posterUrl;
+  final Map<String, dynamic> season;
+  final Future<List<Map<String, dynamic>>> episodesFuture;
+  final Future<void> Function(
+    Map<String, dynamic> episode,
+    List<Map<String, dynamic>> episodes,
+    int index,
+  ) onPlayEpisode;
+
+  const SeasonEpisodesPage({
+    super.key,
+    required this.seriesTitle,
+    required this.posterUrl,
+    required this.season,
+    required this.episodesFuture,
+    required this.onPlayEpisode,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final seasonName = valueOf(
+      season['name'],
+      appText('الموسم ${season['season_number']}', 'Season ${season['season_number']}', 'Sezon ${season['season_number']}'),
+    );
+    return Directionality(
+      textDirection: appLocaleNotifier.value.languageCode == 'ar'
+          ? TextDirection.rtl
+          : TextDirection.ltr,
+      child: Scaffold(
+        backgroundColor: bg,
+        appBar: AppBar(
+          backgroundColor: bg,
+          title: Text('$seriesTitle • $seasonName'),
+        ),
+        body: FutureBuilder<List<Map<String, dynamic>>>(
+          future: episodesFuture,
+          builder: (context, snapshot) {
+            if (snapshot.connectionState == ConnectionState.waiting) {
+              return Center(child: CircularProgressIndicator(color: gold));
+            }
+            if (snapshot.hasError) {
+              return const Center(
+                child: Text('تعذر تحميل الحلقات', style: TextStyle(color: Colors.redAccent)),
+              );
+            }
+            final episodes = snapshot.data ?? const <Map<String, dynamic>>[];
+            if (episodes.isEmpty) {
+              return Center(
+                child: Text(
+                  appText('لا توجد حلقات منشورة في هذا الموسم', 'No episodes published in this season', 'Bu sezonda yayınlanmış bölüm yok'),
+                  style: const TextStyle(color: Colors.white70),
+                ),
+              );
+            }
+            return ListView.separated(
+              padding: const EdgeInsets.all(14),
+              itemCount: episodes.length,
+              separatorBuilder: (_, __) => const SizedBox(height: 8),
+              itemBuilder: (context, index) {
+                final episode = episodes[index];
+                final number = episode['episode_number']?.toString() ?? '${index + 1}';
+                final title = valueOf(episode['title'], 'الحلقة $number');
+                final duration = valueOf(episode['duration'] ?? episode['runtime']);
+                return Container(
+                  decoration: BoxDecoration(
+                    color: panel,
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: ListTile(
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 3),
+                    leading: Container(
+                      width: 46,
+                      height: 46,
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        color: gold.withOpacity(0.14),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Text(number, style: TextStyle(
+                        color: gold, fontWeight: FontWeight.bold, fontSize: 16,
+                      )),
+                    ),
+                    title: Text(title, maxLines: 2, overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600, fontSize: 14)),
+                    subtitle: Text(
+                      duration.isEmpty
+                          ? appText('تشغيل الحلقة', 'Play episode', 'Bölümü oynat')
+                          : '$duration • ${appText('دقيقة', 'min', 'dk')}',
+                      style: const TextStyle(color: Colors.white70, fontSize: 12),
+                    ),
+                    trailing: Icon(Icons.play_circle_fill_rounded, color: gold, size: 30),
+                    onTap: () {
+                      onPlayEpisode(episode, episodes, index);
+                    },
+                  ),
+                );
+              },
+            );
+          },
+        ),
+      ),
     );
   }
 }
