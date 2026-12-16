@@ -398,9 +398,6 @@ class ShamTVBackgroundImportService {
         }).eq('id', existing.first['id']));
       }
     }
-    final sourcePageUrl = validRows
-      .map((row) => row['source_page_url']?.toString().trim() ?? '')
-      .firstWhere((value) => value.isNotEmpty, orElse: () => '');
     final refreshedRows = await _retryWrite(() => AuthService.client
       .from('playback_servers')
       .select('id,stream_url')
