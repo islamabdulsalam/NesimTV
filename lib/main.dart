@@ -6510,6 +6510,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
   String _channelSearchQuery = '';
   final Set<int> _failedServers = <int>{};
   bool _failoverInProgress = false;
+  bool _playbackErrorPending = false;
   bool _preferredServerSavedForPlayback = false;
   bool _sourceRefreshAttempted = false;
   final Set<String> _serverHealthCheckedKeys = <String>{};
@@ -8235,7 +8236,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
   }
 
   Future<void> _waitForPlaybackStart({
-    Duration timeout = const Duration(seconds: 8),
+    Duration timeout = const Duration(seconds: 15),
   }) async {
     final deadline = DateTime.now().add(timeout);
     while (DateTime.now().isBefore(deadline)) {
@@ -8287,16 +8288,21 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
   }
 
   Future<void> _handlePlaybackError(String message) async {
-    if (!mounted || _failoverInProgress) return;
+    if (!mounted || _failoverInProgress || _playbackErrorPending) return;
+    _playbackErrorPending = true;
 
     // Some HLS/live origins emit a transient demuxer/network error even
     // after the first video/audio packets have started playing. Give the
     // player a short grace period and trust its actual playback state before
     // marking the server as failed or showing the error overlay.
     await Future.delayed(const Duration(seconds: 10));
-    if (!mounted || _failoverInProgress) return;
+    if (!mounted || _failoverInProgress) {
+      _playbackErrorPending = false;
+      return;
+    }
     if (((widget.contentType != 'movie' && widget.contentType != 'episode') && player.state.playing) ||
         player.state.position > Duration.zero) {
+      _playbackErrorPending = false;
       if (mounted) {
         setState(() {
           error = null;
@@ -8306,6 +8312,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
       }
       return;
     }
+    _playbackErrorPending = false;
 
     final isMovieOrEpisode =
         widget.contentType == 'movie' || widget.contentType == 'episode';
