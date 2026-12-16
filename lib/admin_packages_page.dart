@@ -468,7 +468,7 @@ class _AdminPackagesPageState extends State<AdminPackagesPage> {
                             style: TextStyle(color: AppTheme.secondaryText, fontSize: 11)),
                           leading: Icon(server['is_active'] == true ? Icons.check_circle : Icons.pause_circle,
                             color: server['is_active'] == true ? Colors.green : Colors.orange),
-                          trailing: Wrap(mainAxisSize: MainAxisSize.min, children: [
+                          trailing: Row(mainAxisSize: MainAxisSize.min, children: [
                             IconButton(icon: Icon(Icons.edit, color: packageGold),
                               onPressed: () async {
                                 final saved = await _editChannelServer(channelId, existing: server);
