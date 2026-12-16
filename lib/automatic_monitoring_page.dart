@@ -303,7 +303,7 @@ class _AutomaticMonitoringPageState extends State<AutomaticMonitoringPage> {
     if (!AuthService.isLoggedIn || !AuthService.isAdmin) {
       return Scaffold(
         backgroundColor: AppTheme.background,
-        appBar: AppBar(title: const Text('المراقبة التلقائية')),
+        appBar: AppBar(title: const Text('مراقبة السيرفرات')),
         body: const Center(child: Text('ليس لديك صلاحية الوصول')),
       );
     }
@@ -316,7 +316,7 @@ class _AutomaticMonitoringPageState extends State<AutomaticMonitoringPage> {
         backgroundColor: AppTheme.background,
         appBar: AppBar(
           backgroundColor: AppTheme.background,
-          title: Text('المراقبة التلقائية', style: TextStyle(color: AppTheme.primary)),
+          title: Text('مراقبة السيرفرات', style: TextStyle(color: AppTheme.primary)),
           actions: [
             IconButton(
               tooltip: 'تحديث الحالة',
