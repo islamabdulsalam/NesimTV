@@ -1,6 +1,8 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'admin_auth_service.dart';
 import 'app_theme.dart';
@@ -22,11 +24,20 @@ class _AutomaticMonitoringPageState extends State<AutomaticMonitoringPage> {
   bool _starting = false;
   String? _error;
   Timer? _pollTimer;
+  int _refreshTotal = 0;
+  int _refreshProcessed = 0;
+  int _refreshSucceeded = 0;
+  int _refreshFailed = 0;
+  int _refreshSkipped = 0;
+  List<Map<String, String>> _failedRefreshItems = [];
+  Map<String, dynamic>? _lastRefreshLog;
+  static const String _refreshLogKey = 'shamtv_playback_refresh_log_v1';
 
   @override
   void initState() {
     super.initState();
     _loadLatest();
+    _loadRefreshLog();
     _pollTimer = Timer.periodic(const Duration(seconds: 5), (_) {
       _loadLatest(silent: true);
     });
@@ -153,56 +164,107 @@ class _AutomaticMonitoringPageState extends State<AutomaticMonitoringPage> {
     return selected;
   }
 
+  Future<void> _loadRefreshLog() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_refreshLogKey);
+      if (raw == null || raw.isEmpty) return;
+      final decoded = jsonDecode(raw);
+      if (decoded is Map && mounted) {
+        setState(() => _lastRefreshLog = Map<String, dynamic>.from(decoded));
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _saveRefreshLog(Map<String, dynamic> log) async {
+    _lastRefreshLog = log;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_refreshLogKey, jsonEncode(log));
+    } catch (_) {}
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _runRefreshItems(List<Map<String, String>> items, String label) async {
+    final startedAt = DateTime.now().toIso8601String();
+    _failedRefreshItems = [];
+    setState(() {
+      _refreshTotal = items.length;
+      _refreshProcessed = 0;
+      _refreshSucceeded = 0;
+      _refreshFailed = 0;
+      _refreshSkipped = 0;
+    });
+    for (final item in items) {
+      final id = item['id'] ?? '';
+      final type = item['contentType'] ?? 'movie';
+      if (id.isEmpty) continue;
+      try {
+        final response = await AuthService.client.functions.invoke(
+          'refresh-playback-link',
+          body: {
+            'contentType': type,
+            'contentId': id,
+            'mode': 'refresh_candidates',
+            'rotateOnly': false,
+          },
+        ).timeout(const Duration(seconds: 45));
+        final data = response.data;
+        if (data is Map && data['success'] == true &&
+            ((data['servers'] is List && (data['servers'] as List).isNotEmpty) ||
+             (data['newServers'] is List && (data['newServers'] as List).isNotEmpty))) {
+          _refreshSucceeded++;
+        } else if (data is Map && data['reason'] == 'no_source_page') {
+          _refreshSkipped++;
+        } else {
+          _refreshFailed++;
+          _failedRefreshItems.add({'id': id, 'contentType': type});
+        }
+      } catch (_) {
+        _refreshFailed++;
+        _failedRefreshItems.add({'id': id, 'contentType': type});
+      }
+      _refreshProcessed++;
+      if (mounted) setState(() {});
+    }
+    final log = <String, dynamic>{
+      'label': label,
+      'started_at': startedAt,
+      'finished_at': DateTime.now().toIso8601String(),
+      'total': _refreshTotal,
+      'processed': _refreshProcessed,
+      'succeeded': _refreshSucceeded,
+      'failed': _refreshFailed,
+      'skipped': _refreshSkipped,
+      'failed_items': _failedRefreshItems,
+    };
+    await _saveRefreshLog(log);
+    _message('انتهى $label: فُحص $_refreshProcessed • نجح $_refreshSucceeded • فشل $_refreshFailed • بلا مصدر $_refreshSkipped');
+  }
+
   Future<void> _refreshSingleContent({required bool forSeries}) async {
     if (_starting) return;
     final selected = await _chooseContent(forSeries: forSeries);
     if (selected == null || !mounted) return;
     setState(() => _starting = true);
-    var succeeded = 0;
-    var failed = 0;
-    var skipped = 0;
     try {
-      final ids = <String>[];
+      final items = <Map<String, String>>[];
       if (forSeries) {
         final seasons = await AuthService.client.from('seasons')
           .select('id').eq('series_id', selected['id'].toString());
         for (final season in seasons) {
           final episodes = await AuthService.client.from('episodes')
             .select('id').eq('season_id', season['id'].toString());
-          ids.addAll(episodes.map((e) => e['id'].toString()));
+          items.addAll(episodes.map((e) => {'id': e['id'].toString(), 'contentType': 'episode'}));
         }
       } else {
-        ids.add(selected['id'].toString());
+        items.add({'id': selected['id'].toString(), 'contentType': 'movie'});
       }
-      if (ids.isEmpty) {
+      if (items.isEmpty) {
         _message(forSeries ? 'المسلسل لا يحتوي على حلقات' : 'لم يتم العثور على الفيلم');
         return;
       }
-      for (final id in ids) {
-        try {
-          final response = await AuthService.client.functions.invoke(
-            'refresh-playback-link',
-            body: {
-              'contentType': forSeries ? 'episode' : 'movie',
-              'contentId': id,
-              'mode': 'refresh_candidates',
-              'rotateOnly': false,
-            },
-          ).timeout(const Duration(seconds: 45));
-          final data = response.data;
-          if (data is Map && data['success'] == true &&
-              ((data['servers'] is List && (data['servers'] as List).isNotEmpty) ||
-               (data['newServers'] is List && (data['newServers'] as List).isNotEmpty))) {
-            succeeded++;
-          } else if (data is Map && data['reason'] == 'no_source_page') {
-            skipped++;
-          } else {
-            failed++;
-          }
-        } catch (_) { failed++; }
-        if (mounted) setState(() {});
-      }
-      _message('انتهى تحديث ${selected['title']}: نجح $succeeded • فشل $failed • بلا مصدر $skipped');
+      await _runRefreshItems(items, 'تحديث سيرفرات ${selected['title']}');
     } catch (e) {
       _message('تعذر تحديث المحتوى: $e', error: true);
     } finally {
@@ -211,11 +273,40 @@ class _AutomaticMonitoringPageState extends State<AutomaticMonitoringPage> {
   }
 
   Future<void> _runAllPlaybackRefresh({required bool forSeries}) async {
-    final action = widget.onRefreshAllPlaybackServers;
-    if (action == null || _starting) return;
+    if (_starting) return;
     setState(() => _starting = true);
     try {
-      await action(forSeries: forSeries);
+      final table = forSeries ? 'episodes' : 'movies';
+      final contentType = forSeries ? 'episode' : 'movie';
+      final items = <Map<String, String>>[];
+      const pageSize = 300;
+      var offset = 0;
+      while (true) {
+        final rows = await AuthService.client.from(table).select('id')
+            .eq('is_published', true).order('id')
+            .range(offset, offset + pageSize - 1);
+        items.addAll(rows.map((row) => {'id': row['id'].toString(), 'contentType': contentType}));
+        if (rows.length < pageSize) break;
+        offset += pageSize;
+      }
+      if (items.isEmpty) {
+        _message('لا يوجد محتوى منشور لتحديث سيرفراته');
+        return;
+      }
+      await _runRefreshItems(items, forSeries ? 'تحديث سيرفرات جميع المسلسلات' : 'تحديث سيرفرات جميع الأفلام');
+    } catch (e) {
+      _message('تعذر بدء التحديث الشامل: $e', error: true);
+    } finally {
+      if (mounted) setState(() => _starting = false);
+    }
+  }
+
+  Future<void> _retryFailedRefreshItems() async {
+    if (_starting || _failedRefreshItems.isEmpty) return;
+    final retryItems = List<Map<String, String>>.from(_failedRefreshItems);
+    setState(() => _starting = true);
+    try {
+      await _runRefreshItems(retryItems, 'إعادة محاولة السيرفرات الفاشلة');
     } finally {
       if (mounted) setState(() => _starting = false);
     }
@@ -385,7 +476,7 @@ class _AutomaticMonitoringPageState extends State<AutomaticMonitoringPage> {
                             style: TextStyle(color: AppTheme.secondaryText, fontSize: 12)),
                           const SizedBox(height: 12),
                           FilledButton.icon(
-                            onPressed: _starting || widget.onRefreshAllPlaybackServers == null ? null : () => _runAllPlaybackRefresh(forSeries: false),
+                            onPressed: _starting ? null : () => _runAllPlaybackRefresh(forSeries: false),
                             icon: const Icon(Icons.movie_filter_outlined),
                             label: Text(_starting ? 'جارٍ التحديث...' : 'تحديث سيرفرات جميع الأفلام'),
                           ),
@@ -403,13 +494,16 @@ class _AutomaticMonitoringPageState extends State<AutomaticMonitoringPage> {
                           ),
                           if (_starting) ...[
                             const SizedBox(height: 10),
-                            const LinearProgressIndicator(),
+                            LinearProgressIndicator(
+                              value: _refreshTotal == 0 ? null : _refreshProcessed / _refreshTotal,
+                            ),
                             const SizedBox(height: 5),
-                            Text('العملية قيد التنفيذ؛ انتظر ظهور ملخص النتيجة.', style: TextStyle(color: AppTheme.secondaryText, fontSize: 11)),
+                            Text('تم فحص $_refreshProcessed من $_refreshTotal • نجح $_refreshSucceeded • فشل $_refreshFailed • بلا مصدر $_refreshSkipped',
+                              style: TextStyle(color: AppTheme.secondaryText, fontSize: 11)),
                           ],
                           const SizedBox(height: 8),
                           FilledButton.icon(
-                            onPressed: _starting || widget.onRefreshAllPlaybackServers == null ? null : () => _runAllPlaybackRefresh(forSeries: true),
+                            onPressed: _starting ? null : () => _runAllPlaybackRefresh(forSeries: true),
                             icon: const Icon(Icons.video_library_outlined),
                             label: Text(_starting ? 'جارٍ التحديث...' : 'تحديث سيرفرات جميع المسلسلات'),
                           ),
@@ -463,6 +557,32 @@ class _AutomaticMonitoringPageState extends State<AutomaticMonitoringPage> {
                     Padding(
                       padding: const EdgeInsets.symmetric(vertical: 8),
                       child: Text(_error!, style: const TextStyle(color: Colors.redAccent)),
+                    ),
+                  if (_lastRefreshLog != null)
+                    Card(
+                      color: AppTheme.panel,
+                      child: Padding(
+                        padding: const EdgeInsets.all(14),
+                        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                          Text('سجل آخر تحديث لسيرفرات الأفلام والمسلسلات',
+                            style: TextStyle(color: AppTheme.primary, fontWeight: FontWeight.bold)),
+                          const SizedBox(height: 6),
+                          Text(_lastRefreshLog!['label']?.toString() ?? '',
+                            style: TextStyle(color: AppTheme.text, fontSize: 12)),
+                          Text('البدء: ${_date(_lastRefreshLog!['started_at'])}',
+                            style: TextStyle(color: AppTheme.secondaryText, fontSize: 11)),
+                          Text('الانتهاء: ${_date(_lastRefreshLog!['finished_at'])}',
+                            style: TextStyle(color: AppTheme.secondaryText, fontSize: 11)),
+                          Text('فُحص ${_lastRefreshLog!['processed'] ?? 0} • نجح ${_lastRefreshLog!['succeeded'] ?? 0} • فشل ${_lastRefreshLog!['failed'] ?? 0} • بلا مصدر ${_lastRefreshLog!['skipped'] ?? 0}',
+                            style: TextStyle(color: AppTheme.text, fontSize: 12)),
+                          if (_failedRefreshItems.isNotEmpty)
+                            FilledButton.icon(
+                              onPressed: _starting ? null : _retryFailedRefreshItems,
+                              icon: const Icon(Icons.replay),
+                              label: Text('إعادة محاولة العناصر الفاشلة (${_failedRefreshItems.length})'),
+                            ),
+                        ]),
+                      ),
                     ),
                   const SizedBox(height: 12),
                   Text('حالة كل مصدر بالتفصيل', style: TextStyle(
