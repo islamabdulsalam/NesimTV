@@ -6510,6 +6510,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
   String _channelSearchQuery = '';
   final Set<int> _failedServers = <int>{};
   bool _failoverInProgress = false;
+  bool _preferredServerSavedForPlayback = false;
   bool _sourceRefreshAttempted = false;
   final Set<String> _serverHealthCheckedKeys = <String>{};
   String? _embedFallbackUrl;
@@ -7182,6 +7183,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
           _adminChannelFitMode = -1;
         }
       }
+      _preferredServerSavedForPlayback = false;
       await player.open(Media(_currentPlaybackUrl!, httpHeaders: _headersForServer(null, _currentPlaybackUrl))).timeout(const Duration(seconds: 20));
       if (widget.contentType == 'movie' || widget.contentType == 'episode') {
         await _waitForPlaybackStart();
@@ -7425,6 +7427,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
     if (key.isEmpty) return;
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString('shamtv_preferred_server_${widget.progressKey}', key);
+    _preferredServerSavedForPlayback = true;
   }
 
   Future<void> _restorePlaybackPosition(SharedPreferences prefs) async {
@@ -7487,6 +7490,17 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
   }
 
   Future<void> _saveProgressAtPosition(Duration position) async {
+    if (position > Duration.zero && !_preferredServerSavedForPlayback) {
+      _preferredServerSavedForPlayback = true;
+      unawaited(_savePreferredServer());
+    }
+    if (position > Duration.zero && mounted && (opening || error != null || loadingMessage != null)) {
+      setState(() {
+        opening = false;
+        loadingMessage = null;
+        error = null;
+      });
+    }
     if (position.inSeconds < 1 || position.inSeconds - _lastSavedSecond < 5) return;
     _lastSavedSecond = position.inSeconds;
     final duration = player.state.duration;
@@ -8070,6 +8084,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
       _failedServers.clear();
       _sourceRefreshAttempted = false;
       _serverHealthCheckedKeys.clear();
+      _preferredServerSavedForPlayback = false;
       _currentPlaybackUrl = nextUrl;
       _qualityMasterUrl = nextUrl;
       _qualityMasterServerIndex = selectedIndex;
@@ -8237,6 +8252,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
     final nextUrl = valueOf(server['stream_url']).trim();
     if (nextUrl.isEmpty) return false;
     currentServerIndex = index;
+    _preferredServerSavedForPlayback = false;
     setState(() {
       opening = true;
       loadingMessage = 'جاري تجربة السيرفر ' + (index + 1).toString() + '…';
@@ -8277,7 +8293,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
     // after the first video/audio packets have started playing. Give the
     // player a short grace period and trust its actual playback state before
     // marking the server as failed or showing the error overlay.
-    await Future.delayed(const Duration(seconds: 2));
+    await Future.delayed(const Duration(seconds: 10));
     if (!mounted || _failoverInProgress) return;
     if (((widget.contentType != 'movie' && widget.contentType != 'episode') && player.state.playing) ||
         player.state.position > Duration.zero) {
@@ -9120,7 +9136,7 @@ void _toggleControlsLock() {
                           ],
                         ),
                       ),
-                    if (error != null)
+                    if (error != null && !opening)
                       Center(
                         child: Container(
                           margin: const EdgeInsets.all(28),
