@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:ui' show DartPluginRegistrant;
 import 'package:flutter/widgets.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:workmanager/workmanager.dart';
@@ -18,8 +19,15 @@ const _taskName = 'shamtv_content_import';
 void shamtvImportCallbackDispatcher() {
   Workmanager().executeTask((task, inputData) async {
     WidgetsFlutterBinding.ensureInitialized();
+    DartPluginRegistrant.ensureInitialized();
     if (task != _taskName) return true;
+    final jobId = inputData?['job_id']?.toString();
     try {
+      await ShamTVBackgroundImportService._status(
+        'running',
+        message: 'تم تشغيل عامل الاستيراد بالخلفية، جارٍ التحقق من جلسة الإدارة',
+        expectedJobId: jobId,
+      );
       final ok = await AuthService.initialize();
       if (!ok || !AuthService.isAdmin) {
         await ShamTVBackgroundImportService._status('failed', expectedJobId: inputData?['job_id']?.toString(),
