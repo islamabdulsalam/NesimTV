@@ -5055,7 +5055,7 @@ class SeasonEpisodesPage extends StatelessWidget {
       child: Scaffold(
         backgroundColor: AppTheme.background,
         appBar: AppBar(
-          backgroundColor: bg,
+          backgroundColor: AppTheme.background,
           title: Text('$seriesTitle • $seasonName'),
         ),
         body: FutureBuilder<List<Map<String, dynamic>>>(
@@ -5114,7 +5114,7 @@ class SeasonEpisodesPage extends StatelessWidget {
                           : '$duration • ${appText('دقيقة', 'min', 'dk')}',
                       style: const TextStyle(color: Colors.white70, fontSize: 12),
                     ),
-                    trailing: Icon(Icons.play_circle_fill_rounded, color: gold, size: 30),
+                    trailing: Icon(Icons.play_circle_fill_rounded, color: AppTheme.primary, size: 30),
                     onTap: () {
                       onPlayEpisode(episode, episodes, index);
                     },
