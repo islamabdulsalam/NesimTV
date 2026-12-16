@@ -33,11 +33,13 @@ class AdminPage extends StatefulWidget {
     ValueChanged<List<Map<String, dynamic>>> onSourcesDetected,
   )? openImportPage;
   final Future<void> Function(Map<String, dynamic> channel)? onPreviewChannel;
+  final Future<void> Function({required bool forSeries})? onRefreshAllPlaybackServers;
 
   const AdminPage({
     super.key,
     this.openImportPage,
     this.onPreviewChannel,
+    this.onRefreshAllPlaybackServers,
   });
 
   @override
@@ -6248,28 +6250,13 @@ class _AdminPageState extends State<AdminPage> {
             _homeCard(title: 'استيراد المحتوى من المواقع', subtitle: 'اكتشاف الأفلام والمسلسلات من رابط قسم وإضافتها إلى الباقة تلقائياً', icon: Icons.travel_explore,
               onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const ContentImportPage()))),
             _homeCard(title: 'المراقبة التلقائية وفحص السيرفرات', subtitle: 'فحص القنوات والأفلام والمسلسلات ومتابعة حالة كل مصدر', icon: Icons.radar,
-              onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const AutomaticMonitoringPage()))),
+              onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => AutomaticMonitoringPage(onRefreshAllPlaybackServers: widget.onRefreshAllPlaybackServers ?? _refreshAllPlaybackServers)))),
             _homeCard(title: 'مراقبة أقسام المسلسلات تلقائياً', subtitle: 'اكتشاف المسلسلات الجديدة وإضافة الحلقات تلقائياً', icon: Icons.radar,
               onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const SeriesMonitorPage()))),
             _homeCard(title: 'مراقبة الأفلام تلقائياً', subtitle: 'إضافة الأفلام الجديدة من أقسام المواقع إلى الباقات', icon: Icons.movie_filter_outlined,
               onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const MovieMonitorPage()))),
             _homeCard(title: 'حالات الاستيراد', subtitle: 'متابعة تقدم عمليات الاستيراد التي تعمل بالخلفية', icon: Icons.downloading_outlined,
               onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const BackgroundImportStatusPage()))),
-          ],
-        ),
-        _homeGroup(
-          title: 'تحديث سيرفرات المحتوى',
-          subtitle: 'تحديث روابط التشغيل المحفوظة للأفلام وحلقات المسلسلات',
-          icon: Icons.sync,
-          children: [
-            _homeCard(title: 'تحديث سيرفرات جميع الأفلام', subtitle: 'جلب أحدث السيرفرات للأفلام المنشورة مع الاحتفاظ بالبدائل', icon: Icons.movie_filter_outlined,
-              onTap: () {
-                _refreshAllPlaybackServers(forSeries: false);
-              }),
-            _homeCard(title: 'تحديث سيرفرات جميع المسلسلات', subtitle: 'تحديث سيرفرات جميع حلقات المسلسلات المنشورة', icon: Icons.video_library_outlined,
-              onTap: () {
-                _refreshAllPlaybackServers(forSeries: true);
-              }),
           ],
         ),
         _homeGroup(
