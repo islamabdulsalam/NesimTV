@@ -171,7 +171,17 @@ class _AutomaticMonitoringPageState extends State<AutomaticMonitoringPage> {
       if (raw == null || raw.isEmpty) return;
       final decoded = jsonDecode(raw);
       if (decoded is Map && mounted) {
-        setState(() => _lastRefreshLog = Map<String, dynamic>.from(decoded));
+        final log = Map<String, dynamic>.from(decoded);
+        final failed = (log['failed_items'] as List? ?? const [])
+            .whereType<Map>()
+            .map((item) => Map<String, String>.from(item.map(
+              (key, value) => MapEntry(key.toString(), value.toString()),
+            )))
+            .toList();
+        setState(() {
+          _lastRefreshLog = log;
+          _failedRefreshItems = failed;
+        });
       }
     } catch (_) {}
   }
