@@ -10,7 +10,6 @@ import 'admin_auth_service.dart';
 import 'app_theme.dart';
 import 'movie_monitor_page.dart';
 import 'series_monitor_page.dart';
-import 'tv_sources_settings_page.dart';
 
 class AutomaticMonitoringPage extends StatefulWidget {
   final Future<void> Function({required bool forSeries})? onRefreshAllPlaybackServers;
@@ -412,7 +411,7 @@ class _AutomaticMonitoringPageState extends State<AutomaticMonitoringPage> {
       final alreadyRunning = data is Map && data['already_running'] == true;
       _message(alreadyRunning
           ? 'الفحص يعمل بالفعل بالخلفية، تم عرض حالته الحالية'
-          : 'بدأ فحص القنوات والأفلام والمسلسلات بالخلفية');
+          : 'بدأ فحص مصادر الأفلام والمسلسلات بالخلفية');
     } catch (e) {
       if (mounted) _message('تعذر بدء الفحص: $e', error: true);
     } finally {
@@ -522,10 +521,10 @@ class _AutomaticMonitoringPageState extends State<AutomaticMonitoringPage> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          Text('فحص جميع السيرفرات', style: TextStyle(
+                          Text('فحص مصادر الأفلام والمسلسلات', style: TextStyle(
                             color: AppTheme.primary, fontSize: 17, fontWeight: FontWeight.bold)),
                           const SizedBox(height: 7),
-                          Text('ابدأ فحص القنوات والأفلام والمسلسلات فوراً. سيستمر الفحص على الخادم بالخلفية حتى لو غادرت هذه الصفحة.',
+                          Text('ابدأ فحص مصادر الأفلام والمسلسلات فوراً. سيستمر الفحص على الخادم بالخلفية حتى لو غادرت هذه الصفحة.',
                             style: TextStyle(color: AppTheme.secondaryText, fontSize: 12)),
                           const SizedBox(height: 14),
                           FilledButton.icon(
@@ -533,7 +532,7 @@ class _AutomaticMonitoringPageState extends State<AutomaticMonitoringPage> {
                             icon: _starting
                                 ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
                                 : const Icon(Icons.radar),
-                            label: Text(_starting ? 'جارٍ بدء الفحص...' : runStatus == 'running' ? 'الفحص يعمل • تحديث الحالة' : 'فحص السيرفرات الآن'),
+                            label: Text(_starting ? 'جارٍ بدء الفحص...' : runStatus == 'running' ? 'الفحص يعمل • تحديث الحالة' : 'فحص الأفلام والمسلسلات الآن'),
                             style: FilledButton.styleFrom(
                               backgroundColor: AppTheme.primary,
                               foregroundColor: Colors.black,
@@ -617,11 +616,6 @@ class _AutomaticMonitoringPageState extends State<AutomaticMonitoringPage> {
                               style: TextStyle(color: AppTheme.secondaryText, fontSize: 11)),
                           if (run != null) ...[
                             const Divider(height: 20),
-                            Text('القنوات: ${_partLabel(run['channels_done'], run['channels_error'])}',
-                              style: TextStyle(color: AppTheme.text, fontSize: 12)),
-                            if ((run['channels_error']?.toString() ?? '').isNotEmpty)
-                              Text(run['channels_error'].toString(), style: const TextStyle(color: Colors.orangeAccent, fontSize: 11)),
-                            const SizedBox(height: 5),
                             Text('الأفلام: ${_partLabel(run['movies_done'], run['movies_error'])}',
                               style: TextStyle(color: AppTheme.text, fontSize: 12)),
                             if ((run['movies_error']?.toString() ?? '').isNotEmpty)
@@ -670,16 +664,18 @@ class _AutomaticMonitoringPageState extends State<AutomaticMonitoringPage> {
                       ),
                     ),
                   const SizedBox(height: 12),
-                  Text('حالة كل مصدر بالتفصيل', style: TextStyle(
+                  Text('حالة مصادر الأفلام والمسلسلات بالتفصيل', style: TextStyle(
                     color: AppTheme.primary, fontWeight: FontWeight.bold, fontSize: 15)),
                   const SizedBox(height: 8),
-                  _categoryCard(
-                    icon: Icons.tv,
-                    title: 'سيرفرات القنوات التلفزيونية',
-                    subtitle: 'حالة كل مصدر وعدد القنوات التي تمت مزامنتها',
-                    status: 'فحص دوري كل 15 دقيقة',
-                    onTap: () => Navigator.push(context, MaterialPageRoute(
-                      builder: (_) => const TvSourcesSettingsPage())),
+                  Card(
+                    color: AppTheme.panel,
+                    child: ListTile(
+                      leading: Icon(Icons.tv, color: AppTheme.primary, size: 28),
+                      title: Text('سيرفرات القنوات • إدارة يدوية',
+                        style: TextStyle(color: AppTheme.text, fontWeight: FontWeight.bold)),
+                      subtitle: Text('إضافة وتعديل وحذف السيرفرات من إدارة باقات القنوات فقط.',
+                        style: TextStyle(color: AppTheme.secondaryText, fontSize: 12)),
+                    ),
                   ),
                   _categoryCard(
                     icon: Icons.movie_outlined,
