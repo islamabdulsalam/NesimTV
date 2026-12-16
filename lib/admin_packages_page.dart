@@ -475,12 +475,16 @@ class _AdminPackagesPageState extends State<AdminPackagesPage> {
                                 if (saved != null) {
                                   final index = servers.indexWhere((row) => row['id'] == saved['id']);
                                   if (index >= 0) servers[index] = saved;
+                                  servers.sort((a, b) =>
+                                    ((a['sort_order'] as num?)?.toInt() ?? 0).compareTo(
+                                      (b['sort_order'] as num?)?.toInt() ?? 0));
                                   setDialogState(() {});
                                 }
                               }),
                             IconButton(icon: const Icon(Icons.delete_outline, color: Colors.redAccent),
                               onPressed: () async {
-                                await AuthService.client.from('playback_servers').delete().eq('id', server['id'].toString());
+                                await AuthService.client.from('playback_servers').delete()
+                                  .eq('id', server['id'].toString()).eq('channel_id', channelId);
                                 setDialogState(() => servers.removeWhere((row) => row['id'] == server['id']));
                               }),
                           ]),
@@ -494,7 +498,12 @@ class _AdminPackagesPageState extends State<AdminPackagesPage> {
               FilledButton.icon(
                 onPressed: () async {
                   final saved = await _editChannelServer(channelId);
-                  if (saved != null) setDialogState(() => servers.add(saved));
+                  if (saved != null) setDialogState(() {
+                    servers.add(saved);
+                    servers.sort((a, b) =>
+                      ((a['sort_order'] as num?)?.toInt() ?? 0).compareTo(
+                        (b['sort_order'] as num?)?.toInt() ?? 0));
+                  });
                 },
                 icon: const Icon(Icons.add),
                 label: const Text('إضافة سيرفر'),
@@ -555,7 +564,8 @@ class _AdminPackagesPageState extends State<AdminPackagesPage> {
         return Map<String, dynamic>.from(rows.first);
       } else {
         final rows = await AuthService.client.from('playback_servers')
-          .update(data).eq('id', existing['id'].toString()).select('id,server_name,stream_url,sort_order,is_active');
+          .update(data).eq('id', existing['id'].toString()).eq('channel_id', channelId)
+          .select('id,server_name,stream_url,sort_order,is_active');
         return rows.isEmpty ? null : Map<String, dynamic>.from(rows.first);
       }
     } catch (e) {
