@@ -387,7 +387,7 @@ class _AutomaticMonitoringPageState extends State<AutomaticMonitoringPage> {
                           FilledButton.icon(
                             onPressed: _starting || widget.onRefreshAllPlaybackServers == null ? null : () => _runAllPlaybackRefresh(forSeries: false),
                             icon: const Icon(Icons.movie_filter_outlined),
-                            label: const Text('تحديث سيرفرات جميع الأفلام'),
+                            label: Text(_starting ? 'جارٍ التحديث...' : 'تحديث سيرفرات جميع الأفلام'),
                           ),
                           const SizedBox(height: 8),
                           OutlinedButton.icon(
@@ -401,11 +401,17 @@ class _AutomaticMonitoringPageState extends State<AutomaticMonitoringPage> {
                             icon: const Icon(Icons.search),
                             label: const Text('تحديث سيرفرات مسلسل محدد'),
                           ),
+                          if (_starting) ...[
+                            const SizedBox(height: 10),
+                            const LinearProgressIndicator(),
+                            const SizedBox(height: 5),
+                            Text('العملية قيد التنفيذ؛ انتظر ظهور ملخص النتيجة.', style: TextStyle(color: AppTheme.secondaryText, fontSize: 11)),
+                          ],
                           const SizedBox(height: 8),
                           FilledButton.icon(
                             onPressed: _starting || widget.onRefreshAllPlaybackServers == null ? null : () => _runAllPlaybackRefresh(forSeries: true),
                             icon: const Icon(Icons.video_library_outlined),
-                            label: const Text('تحديث سيرفرات جميع المسلسلات'),
+                            label: Text(_starting ? 'جارٍ التحديث...' : 'تحديث سيرفرات جميع المسلسلات'),
                           ),
                         ],
                       ),
