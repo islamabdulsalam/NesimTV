@@ -3183,13 +3183,6 @@ class _AdminPageState extends State<AdminPage> {
                           onPressed: widget.onPreviewChannel == null ? null : () => widget.onPreviewChannel!(item),
                           icon: const Icon(Icons.play_circle_fill_rounded, color: Colors.greenAccent),
                         ),
-                        IconButton(
-                          tooltip: 'سيرفرات التشغيل',
-                          onPressed: () => _managePlaybackServers(
-                            type: 'channel',
-                            contentId: item['id'].toString(),
-                            legacyUrl: item['stream_url']?.toString(),
-                          ),
                           icon: const Icon(Icons.dns_outlined, color: Colors.lightBlueAccent),
                         ),
                       ],
