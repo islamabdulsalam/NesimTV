@@ -7869,7 +7869,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
     final deadline = DateTime.now().add(timeout);
     while (DateTime.now().isBefore(deadline)) {
       if (!mounted) throw StateError('تم إغلاق صفحة المشغل');
-      if (player.state.playing || player.state.position > Duration.zero) return;
+      if (player.state.position > Duration.zero) return;
       await Future.delayed(const Duration(milliseconds: 250));
     }
     throw TimeoutException('انتهت مهلة انتظار بدء الفيديو');
@@ -7923,7 +7923,8 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
     // marking the server as failed or showing the error overlay.
     await Future.delayed(const Duration(seconds: 2));
     if (!mounted || _failoverInProgress) return;
-    if (player.state.playing || player.state.position > Duration.zero) {
+    if (((widget.contentType != 'movie' && widget.contentType != 'episode') && player.state.playing) ||
+        player.state.position > Duration.zero) {
       if (mounted) {
         setState(() {
           error = null;
