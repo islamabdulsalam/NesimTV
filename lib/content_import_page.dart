@@ -791,9 +791,7 @@ class _ContentImportPageState extends State<ContentImportPage> {
               'episode_id': episodeId,
               'source_page_url': emptyNull(episode['source_page_url']),
               'server_name':
-                  (server['name']?.toString().trim().isNotEmpty == true)
-                      ? server['name'].toString().trim()
-                      : 'سيرفر ${newRows.length + 1}',
+                  'S' + (newRows.length + 1).toString()',
               'stream_url': serverUrl,
               'sort_order': currentServers.length + newRows.length,
               'is_active': true,
@@ -874,8 +872,7 @@ class _ContentImportPageState extends State<ContentImportPage> {
             await AuthService.client.from('playback_servers').insert({
               'movie_id': movieId,
               'source_page_url': emptyNull(item['page_url']),
-              'server_name': (sources[j]['name']?.toString().trim().isNotEmpty == true)
-                  ? sources[j]['name'].toString().trim() : 'سيرفر ' + (nextOrder + 1).toString(),
+              'server_name': 'S' + (nextOrder + 1).toString(),
               'stream_url': streamUrl, 'sort_order': nextOrder++, 'is_active': true,
             });
           }
@@ -1072,8 +1069,7 @@ class _ContentImportPageState extends State<ContentImportPage> {
               serverRows.add({
                 'movie_id': id,
                 'source_page_url': emptyNull(item['page_url']),
-                'server_name': (source['name']?.toString().trim().isNotEmpty == true)
-                    ? source['name'].toString().trim() : 'السيرفر ' + (i + 1).toString(),
+                'server_name': 'S' + (i + 1).toString(),
                 'stream_url': source['url'].toString(), 'sort_order': i, 'is_active': true,
               });
             }
