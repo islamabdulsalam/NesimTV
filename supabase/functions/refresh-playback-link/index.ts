@@ -497,7 +497,16 @@ Deno.serve(async (req: Request) => {
         // Manual links and DRM/license-protected rows are never touched.
         const savedIdSet = new Set(savedIds);
         const staleManagedIds = (allContentServers || [])
-          .filter((row: any) => !savedIdSet.has(row.id))
+          .filter((row: any) => {
+            const rowSource = String(row.source_page_url || "").trim();
+            const protectedByDrm = String(row.drm_key || "").trim() ||
+              String(row.license_url || "").trim();
+            // Keep manually-added servers and DRM/license servers. Replace only
+            // stale links owned by the exact source page being refreshed.
+            return !savedIdSet.has(row.id) &&
+              !protectedByDrm &&
+              rowSource === sourcePageUrl;
+          })
           .map((row: any) => row.id);
         if (staleManagedIds.length) {
           const { data: deleted, error: deleteError } = await db.from("playback_servers")
