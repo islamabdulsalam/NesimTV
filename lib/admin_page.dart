@@ -9380,21 +9380,6 @@ class _AdminPageState extends State<AdminPage> {
           ],
         ),
         _homeGroup(
-          title: 'تحديث سيرفرات المحتوى',
-          subtitle: 'تحديث روابط التشغيل المحفوظة للأفلام وحلقات المسلسلات',
-          icon: Icons.sync,
-          children: [
-            _homeCard(title: 'تحديث سيرفرات جميع الأفلام', subtitle: 'جلب أحدث السيرفرات للأفلام المنشورة مع الاحتفاظ بالبدائل', icon: Icons.movie_filter_outlined,
-              onTap: () {
-                _refreshAllPlaybackServers(forSeries: false);
-              }),
-            _homeCard(title: 'تحديث سيرفرات جميع المسلسلات', subtitle: 'تحديث سيرفرات جميع حلقات المسلسلات المنشورة', icon: Icons.video_library_outlined,
-              onTap: () {
-                _refreshAllPlaybackServers(forSeries: true);
-              }),
-          ],
-        ),
-        _homeGroup(
           title: 'المستخدمون',
           subtitle: 'إدارة الحسابات ومتابعة الحضور الحالي',
           icon: Icons.people_outline,
@@ -12514,21 +12499,6 @@ class _AdminPageState extends State<AdminPage> {
               onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const MovieMonitorPage()))),
             _homeCard(title: 'حالات الاستيراد', subtitle: 'متابعة تقدم عمليات الاستيراد التي تعمل بالخلفية', icon: Icons.downloading_outlined,
               onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const BackgroundImportStatusPage()))),
-          ],
-        ),
-        _homeGroup(
-          title: 'تحديث سيرفرات المحتوى',
-          subtitle: 'تحديث روابط التشغيل المحفوظة للأفلام وحلقات المسلسلات',
-          icon: Icons.sync,
-          children: [
-            _homeCard(title: 'تحديث سيرفرات جميع الأفلام', subtitle: 'جلب أحدث السيرفرات للأفلام المنشورة مع الاحتفاظ بالبدائل', icon: Icons.movie_filter_outlined,
-              onTap: () {
-                _refreshAllPlaybackServers(forSeries: false);
-              }),
-            _homeCard(title: 'تحديث سيرفرات جميع المسلسلات', subtitle: 'تحديث سيرفرات جميع حلقات المسلسلات المنشورة', icon: Icons.video_library_outlined,
-              onTap: () {
-                _refreshAllPlaybackServers(forSeries: true);
-              }),
           ],
         ),
         _homeGroup(
