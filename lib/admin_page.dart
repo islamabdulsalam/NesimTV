@@ -2482,10 +2482,7 @@ class _AdminPageState extends State<AdminPage> {
     final ratingController = TextEditingController(
       text: existing?['rating']?.toString() ?? '',
     );
-    final streamController = TextEditingController(
-      text: existing?['stream_url']?.toString() ?? '',
-    );
-    final tmdbController = TextEditingController(
+final tmdbController = TextEditingController(
       text: existing?['tmdb_id']?.toString() ?? '',
     );
     final pageUrlController = TextEditingController(text: existing?['source_page_url']?.toString() ?? '');
@@ -2504,11 +2501,7 @@ class _AdminPageState extends State<AdminPage> {
         ? _defaultContentPackageIds(packageType, packageOptions)
         : await _loadAssignedPackageIds(packageType, existing['id'].toString());
     final originalPackageIds = Set<String>.from(selectedPackageIds);
-    final serverDrafts = isSeries
-        ? <Map<String, dynamic>>[]
-        : await _loadServerDrafts('channel', existing: existing, legacyUrl: existing?['stream_url']?.toString());
-
-    final result = await showDialog<Map<String, dynamic>>(
+final result = await showDialog<Map<String, dynamic>>(
       context: context,
       barrierDismissible: false,
       builder: (dialogContext) => StatefulBuilder(
@@ -2685,7 +2678,6 @@ class _AdminPageState extends State<AdminPage> {
                       adminField(ratingController, 'التقييم', keyboard: const TextInputType.numberWithOptions(decimal: true)),
                     ] else ...[
                       adminField(posterController, 'رابط شعار القناة'),
-                      _serverDraftsEditor(drafts: serverDrafts, setDialogState: setDialogState),
                       adminField(categoryController, 'تصنيف القناة'),
                       SwitchListTile(
                         value: isLive,
@@ -2758,7 +2750,7 @@ class _AdminPageState extends State<AdminPage> {
                     });
                   } else {
                     data.addAll({
-                      'stream_url': _firstServerUrl(serverDrafts),
+                      'stream_url': existing?['stream_url']?.toString() ?? '',
                       'is_live': isLive,
                     });
                   }
@@ -2781,17 +2773,14 @@ class _AdminPageState extends State<AdminPage> {
     categoryController.dispose();
     yearController.dispose();
     ratingController.dispose();
-    streamController.dispose();
     tmdbController.dispose();
     pageUrlController.dispose();
     if (result == null) {
-      _disposeServerDrafts(serverDrafts);
       return;
     }
     try {
       final savedId = await saveCatalogItem(section, result, id: existing?['id']?.toString());
       if (savedId != null) {
-        if (!isSeries) await _saveServerDrafts('channel', savedId, serverDrafts);
         if (isSeries && importedAkwamEpisodes.isNotEmpty) {
           episodeImportSummary = await _saveImportedAkwamEpisodes(savedId, importedAkwamEpisodes);
         }
@@ -2810,7 +2799,6 @@ class _AdminPageState extends State<AdminPage> {
     } catch (e) {
       showMessage(e.toString(), isError: true);
     } finally {
-      _disposeServerDrafts(serverDrafts);
     }
   }
 
