@@ -789,12 +789,14 @@ class _ContentImportPageState extends State<ContentImportPage> {
             final server = servers[serverIndex];
             final serverUrl = server['url'].toString().trim();
             if (serverUrl.isEmpty) continue;
-            final existingSourceRow = currentServers.cast<Map<String, dynamic>?>().firstWhere(
-              (row) => row != null &&
-                  (row['stream_url']?.toString().trim() ?? '') == serverUrl &&
-                  (row['source_page_url']?.toString().trim() ?? '') == sourcePageUrl,
-              orElse: () => null,
-            );
+            Map<String, dynamic>? existingSourceRow;
+            for (final currentRow in currentServers) {
+              if ((currentRow['stream_url']?.toString().trim() ?? '') == serverUrl &&
+                  (currentRow['source_page_url']?.toString().trim() ?? '') == sourcePageUrl) {
+                existingSourceRow = Map<String, dynamic>.from(currentRow);
+                break;
+              }
+            }
             if (existingSourceRow != null) {
               await AuthService.client.from('playback_servers').update({
                 'server_name': 'S' + (serverIndex + 1).toString(),
