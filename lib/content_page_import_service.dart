@@ -674,7 +674,7 @@ class ContentPageImportService {
         final target = pageUri.resolveUri(parsed);
         if ((target.scheme != 'http' && target.scheme != 'https') || target.host.isEmpty) continue;
         if (target.host.toLowerCase() == pageUri.host.toLowerCase()) continue;
-        final marker = '\$label \$hint \${target.host} \${target.path}';
+        final marker = label + ' ' + hint + ' ' + target.host + ' ' + target.path;
         if (!knownProvider.hasMatch(marker) && !serverMarker.hasMatch(marker)) continue;
         try {
           _validatedUri(target.toString());
