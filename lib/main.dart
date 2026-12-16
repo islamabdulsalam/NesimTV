@@ -26,6 +26,7 @@ import 'auth_page.dart';
 import 'admin_page.dart';
 import 'shamtv_cloud_service.dart';
 import 'shamtv_presence_service.dart';
+import 'shamtv_background_import_service.dart';
 import 'stream_source_detector.dart';
 import 'tv_channel_overlay.dart';
 
@@ -94,6 +95,13 @@ Future<void> main() async {
     ).timeout(const Duration(seconds: 2));
   } catch (error) {
     debugPrint('ShamTV preferences startup warning: $error');
+  }
+
+  // Register WorkManager before the UI can enqueue long-running imports.
+  try {
+    await ShamTVBackgroundImportService.initialize().timeout(const Duration(seconds: 5));
+  } catch (error) {
+    debugPrint('ShamTV background worker initialization warning: $error');
   }
 
   // اعرض الواجهة أولاً؛ تحميل الألوان والمزامنة السحابية أعمال خلفية.
