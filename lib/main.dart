@@ -3918,25 +3918,6 @@ class _AppSettingsPageState extends State<AppSettingsPage> {
           _tile(Icons.cleaning_services_outlined, appText('مسح التخزين المؤقت', 'Clear Cache', 'Önbelleği Temizle'), appText('مسح الملفات المؤقتة وذاكرة الصور فقط', 'Clear temporary files and image cache only', 'Yalnızca geçici dosyaları ve görsel önbelleğini temizle'), _clearStorage),
           _tile(Icons.history, appText('مسح السجل بالكامل', 'Clear Watch History', 'İzleme Geçmişini Temizle'), appText('حذف سجل المشاهدة من الجهاز والحساب', 'Delete watch history from this device and account', 'İzleme geçmişini cihazdan ve hesaptan sil'), _clearHistory),
           _tile(Icons.refresh, appText('تحديث قائمة القنوات', 'Refresh Channel List', 'Kanal Listesini Yenile'), appText('جلب أحدث القنوات المنشورة', 'Fetch the latest published channels', 'En yeni yayınlanan kanalları getir'), _refreshChannels),
-          if (AuthService.isAdmin) ...[
-            _tile(Icons.movie_filter_outlined, 'تحديث سيرفرات جميع الأفلام', 'فحص وتحديث روابط تشغيل الأفلام مع إظهار نتيجة العملية', () => _refreshAllPlaybackServers(forSeries: false)),
-            _tile(Icons.live_tv_outlined, 'تحديث سيرفرات جميع المسلسلات', 'فحص حلقات جميع المسلسلات وتحديث روابط تشغيلها', () => _refreshAllPlaybackServers(forSeries: true)),
-            _tile(Icons.search, 'تحديث سيرفرات فيلم محدد', 'ابحث عن فيلم وحدّث روابط تشغيله فقط', () => _refreshOnePlaybackContent(forSeries: false)),
-            _tile(Icons.search, 'تحديث سيرفرات مسلسل محدد', 'اختر مسلسلاً لتحديث روابط حلقاته فقط', () => _refreshOnePlaybackContent(forSeries: true)),
-          ],
-          if (_refreshLabel != null)
-            Padding(
-              padding: const EdgeInsets.all(12),
-              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                Text(_refreshLabel!, style: TextStyle(color: settingsText, fontWeight: FontWeight.bold)),
-                const SizedBox(height: 6),
-                LinearProgressIndicator(value: _refreshTotal == 0 ? null : _refreshProcessed / _refreshTotal, color: gold),
-                const SizedBox(height: 6),
-                Text('تم فحص $_refreshProcessed من $_refreshTotal • نجح $_refreshSucceeded • فشل $_refreshFailed • بلا مصدر $_refreshSkipped',
-                  style: TextStyle(color: settingsSecondaryText, fontSize: 12)),
-              ]),
-            ),
-          
           _tile(Icons.system_update_alt, appText('البحث عن تحديث للتطبيق', 'Check for App Updates', 'Uygulama Güncellemelerini Kontrol Et'), appText('التحقق من وجود إصدار جديد', 'Check whether a new version is available', 'Yeni sürüm olup olmadığını kontrol et'), _checkForUpdate),
           if (busy) Padding(padding: EdgeInsets.all(16), child: Center(child: CircularProgressIndicator(color: gold))),
         ]),
