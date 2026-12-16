@@ -532,7 +532,7 @@ class _AdminPackagesPageState extends State<AdminPackagesPage> {
               TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('إلغاء')),
               FilledButton(onPressed: () {
                 final raw = url.text.trim();
-                final cleaned = raw.replaceFirst(RegExp(r'[.]mp4#
+                final cleaned = raw.toLowerCase().endsWith('.mp4#') ? raw.substring(0, raw.length - 1) : raw;
                 Navigator.pop(dialogContext, {
                   'server_name': name.text.trim().isEmpty ? 'سيرفر' : name.text.trim(),
                   'stream_url': cleaned,
