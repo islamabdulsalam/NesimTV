@@ -656,9 +656,9 @@ class _AutomaticMonitoringPageState extends State<AutomaticMonitoringPage> {
                           Text('الانتهاء: ${_date(_lastRefreshLog!['finished_at'])}',
                             style: TextStyle(color: AppTheme.secondaryText, fontSize: 11)),
                           Text('فُحص ${_lastRefreshLog!['processed'] ?? 0} • نجح ${_lastRefreshLog!['succeeded'] ?? 0} • فشل ${_lastRefreshLog!['failed'] ?? 0} • بلا مصدر ${_lastRefreshLog!['skipped'] ?? 0}',
+                            style: TextStyle(color: AppTheme.text, fontSize: 12)),
                           for (final failedItem in _failedRefreshItems.take(10))
                             Text('${failedItem['id']}: ${failedItem['reason'] ?? 'فشل التحديث'}', style: const TextStyle(color: Colors.orangeAccent, fontSize: 10), maxLines: 2, overflow: TextOverflow.ellipsis),
-                            style: TextStyle(color: AppTheme.text, fontSize: 12)),
                           if (_failedRefreshItems.isNotEmpty)
                             FilledButton.icon(
                               onPressed: _starting ? null : _retryFailedRefreshItems,
