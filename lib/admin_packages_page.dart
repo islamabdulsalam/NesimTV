@@ -374,6 +374,396 @@ class _AdminPackagesPageState extends State<AdminPackagesPage> {
     }
   }
 
+  Future<void> _openChannelPackage(Map<String, dynamic> package) async {
+    try {
+      final links = await AuthService.client.from('content_package_items')
+        .select('content_id,sort_order')
+        .eq('package_id', package['id'].toString())
+        .eq('content_type', 'channel')
+        .order('sort_order');
+      final ids = links.map((row) => row['content_id'].toString()).toList();
+      final channelRows = ids.isEmpty ? <dynamic>[] : await AuthService.client
+        .from('channels').select('id,name,stream_url').inFilter('id', ids);
+      final byId = {for (final row in channelRows) row['id'].toString(): Map<String, dynamic>.from(row)};
+      final channels = ids.where(byId.containsKey).map((id) => byId[id]!).toList();
+      if (!mounted) return;
+      await showDialog<void>(
+        context: context,
+        builder: (dialogContext) => Directionality(
+          textDirection: TextDirection.rtl,
+          child: AlertDialog(
+            backgroundColor: packagePanel,
+            title: Text('قنوات باقة ${package['name'] ?? ''}', style: TextStyle(color: packageGold)),
+            content: SizedBox(
+              width: 520,
+              height: 460,
+              child: channels.isEmpty
+                ? Center(child: Text('لا توجد قنوات ضمن هذه الباقة', style: TextStyle(color: AppTheme.secondaryText)))
+                : ListView.builder(
+                    itemCount: channels.length,
+                    itemBuilder: (context, index) {
+                      final channel = channels[index];
+                      return Card(
+                        color: packageBg,
+                        child: ListTile(
+                          title: Text(channel['name']?.toString() ?? 'قناة', style: TextStyle(color: AppTheme.text)),
+                          subtitle: Text('ترتيب القناة: ${index + 1}', style: TextStyle(color: AppTheme.secondaryText, fontSize: 11)),
+                          trailing: IconButton(
+                            tooltip: 'تعديل سيرفرات القناة',
+                            icon: Icon(Icons.edit_outlined, color: packageGold),
+                            onPressed: () => _manageChannelServers(channel),
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+            ),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('إغلاق')),
+            ],
+          ),
+        ),
+      );
+    } catch (e) {
+      if (mounted) _message('تعذر فتح قنوات الباقة: $e', isError: true);
+    }
+  }
+
+  Future<void> _manageChannelServers(Map<String, dynamic> channel) async {
+    final channelId = channel['id'].toString();
+    List<Map<String, dynamic>> servers = [];
+    try {
+      final rows = await AuthService.client.from('playback_servers')
+        .select('id,server_name,stream_url,sort_order,is_active')
+        .eq('channel_id', channelId)
+        .order('sort_order');
+      servers = rows.map((row) => Map<String, dynamic>.from(row)).toList();
+    } catch (e) {
+      if (mounted) _message('تعذر تحميل سيرفرات القناة: $e', isError: true);
+      return;
+    }
+    if (!mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, setDialogState) => Directionality(
+          textDirection: TextDirection.rtl,
+          child: AlertDialog(
+            backgroundColor: packagePanel,
+            title: Text('سيرفرات ${channel['name'] ?? 'القناة'}', style: TextStyle(color: packageGold)),
+            content: SizedBox(
+              width: 540,
+              height: 460,
+              child: servers.isEmpty
+                ? Center(child: Text('لا توجد سيرفرات محفوظة لهذه القناة', style: TextStyle(color: AppTheme.secondaryText)))
+                : ListView.builder(
+                    itemCount: servers.length,
+                    itemBuilder: (context, index) {
+                      final server = servers[index];
+                      return Card(
+                        color: packageBg,
+                        child: ListTile(
+                          title: Text(server['server_name']?.toString() ?? 'سيرفر', style: TextStyle(color: AppTheme.text)),
+                          subtitle: Text(server['stream_url']?.toString() ?? '', maxLines: 2, overflow: TextOverflow.ellipsis,
+                            style: TextStyle(color: AppTheme.secondaryText, fontSize: 11)),
+                          leading: Icon(server['is_active'] == true ? Icons.check_circle : Icons.pause_circle,
+                            color: server['is_active'] == true ? Colors.green : Colors.orange),
+                          trailing: Wrap(mainAxisSize: MainAxisSize.min, children: [
+                            IconButton(icon: Icon(Icons.edit, color: packageGold),
+                              onPressed: () async {
+                                final saved = await _editChannelServer(channelId, existing: server);
+                                if (saved != null) {
+                                  final index = servers.indexWhere((row) => row['id'] == saved['id']);
+                                  if (index >= 0) servers[index] = saved;
+                                  setDialogState(() {});
+                                }
+                              }),
+                            IconButton(icon: const Icon(Icons.delete_outline, color: Colors.redAccent),
+                              onPressed: () async {
+                                await AuthService.client.from('playback_servers').delete().eq('id', server['id'].toString());
+                                setDialogState(() => servers.removeWhere((row) => row['id'] == server['id']));
+                              }),
+                          ]),
+                        ),
+                      );
+                    },
+                  ),
+            ),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('إغلاق')),
+              FilledButton.icon(
+                onPressed: () async {
+                  final saved = await _editChannelServer(channelId);
+                  if (saved != null) setDialogState(() => servers.add(saved));
+                },
+                icon: const Icon(Icons.add),
+                label: const Text('إضافة سيرفر'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<Map<String, dynamic>?> _editChannelServer(
+    String channelId, {Map<String, dynamic>? existing}
+  ) async {
+    final name = TextEditingController(text: existing?['server_name']?.toString() ?? '');
+    final url = TextEditingController(text: existing?['stream_url']?.toString() ?? '');
+    final order = TextEditingController(text: existing?['sort_order']?.toString() ?? '0');
+    bool active = existing?['is_active'] != false;
+    final data = await showDialog<Map<String, dynamic>>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, setDialogState) => Directionality(
+          textDirection: TextDirection.rtl,
+          child: AlertDialog(
+            backgroundColor: packagePanel,
+            title: Text(existing == null ? 'إضافة سيرفر للقناة' : 'تعديل السيرفر', style: TextStyle(color: packageGold)),
+            content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
+              TextField(controller: name, decoration: const InputDecoration(labelText: 'اسم السيرفر مثل HD أو FHD')),
+              TextField(controller: url, decoration: const InputDecoration(labelText: 'رابط التشغيل')),
+              TextField(controller: order, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'ترتيب السيرفر')),
+              SwitchListTile(value: active, title: const Text('السيرفر فعال'),
+                onChanged: (value) => setDialogState(() => active = value)),
+            ])),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('إلغاء')),
+              FilledButton(onPressed: () => Navigator.pop(dialogContext, {
+                'server_name': name.text.trim().isEmpty ? 'سيرفر' : name.text.trim(),
+                'stream_url': url.text.trim().replaceFirst(RegExp(r'\\.mp4#
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(value),
+      backgroundColor: isError ? Colors.red.shade800 : null,
+    ));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!AuthService.isLoggedIn || !AuthService.isAdmin) {
+      return Scaffold(
+        backgroundColor: packageBg,
+        body: Center(child: Text('ليس لديك صلاحية الوصول', style: TextStyle(color: AppTheme.text))),
+      );
+    }
+    return Directionality(
+      textDirection: TextDirection.rtl,
+      child: Scaffold(
+        backgroundColor: packageBg,
+        appBar: AppBar(
+          backgroundColor: packageBg,
+          title: Text('باقات ${widget.title}', style: TextStyle(color: packageGold)),
+          actions: [IconButton(onPressed: _load, icon: Icon(Icons.refresh, color: packageGold))],
+        ),
+        floatingActionButton: FloatingActionButton.extended(
+          backgroundColor: packageGold,
+          foregroundColor: AppTheme.text,
+          onPressed: () => _editPackage(),
+          icon: const Icon(Icons.add),
+          label: const Text('إضافة باقة'),
+        ),
+        body: loading
+            ? Center(child: CircularProgressIndicator(color: packageGold))
+            : error != null
+                ? Center(child: Padding(
+                    padding: const EdgeInsets.all(20),
+                    child: Column(mainAxisSize: MainAxisSize.min, children: [
+                      Text(error!, textAlign: TextAlign.center, style: const TextStyle(color: Colors.redAccent)),
+                      const SizedBox(height: 12),
+                      FilledButton(onPressed: _load, child: const Text('إعادة المحاولة')),
+                    ]),
+                  ))
+                : packages.isEmpty
+                    ? Center(child: Column(mainAxisSize: MainAxisSize.min, children: [
+                        Icon(Icons.inventory_2_outlined, color: packageGold, size: 48),
+                        const SizedBox(height: 12),
+                        Text('لا توجد باقات بعد', style: TextStyle(color: AppTheme.secondaryText)),
+                        const SizedBox(height: 12),
+                        OutlinedButton.icon(
+                          onPressed: () => _editPackage(),
+                          icon: const Icon(Icons.add),
+                          label: const Text('إنشاء أول باقة'),
+                          style: OutlinedButton.styleFrom(foregroundColor: packageGold),
+                        ),
+                      ]))
+                    : ListView.builder(
+                        padding: const EdgeInsets.fromLTRB(14, 14, 14, 90),
+                        itemCount: packages.length,
+                        itemBuilder: (context, index) {
+                          final item = packages[index];
+                          return Card(
+                            color: packagePanel,
+                            child: ListTile(
+                              leading: CircleAvatar(
+                                backgroundColor: packageGold.withOpacity(0.15),
+                                child: Icon(Icons.folder_open, color: packageGold),
+                              ),
+                              title: Text(item['name']?.toString() ?? 'باقة',
+                                  style: TextStyle(color: AppTheme.text, fontWeight: FontWeight.bold)),
+                              subtitle: Text(widget.contentType == 'channel' ? 'اضغط لعرض قنوات الباقة وتعديل سيرفراتها' : 'الترتيب: ${item['sort_order'] ?? 0}',
+                                  style: TextStyle(color: AppTheme.secondaryText)),
+                              onTap: widget.contentType == 'channel' ? () => _openChannelPackage(item) : null,
+                              trailing: Wrap(children: [
+                                if (widget.contentType == 'channel')
+                                  IconButton(
+                                    tooltip: 'ترتيب قنوات الباقة',
+                                    onPressed: () => _reorderPackageContent(item),
+                                    icon: Icon(Icons.swap_vert, color: packageGold),
+                                  ),
+                                IconButton(
+                                  tooltip: 'تنظيف الباقة أو حذف محتواها من التطبيق',
+                                  onPressed: () => _managePackageContent(item),
+                                  icon: const Icon(Icons.cleaning_services_outlined, color: Colors.orangeAccent),
+                                ),
+                                IconButton(onPressed: () => _editPackage(existing: item),
+                                    icon: Icon(Icons.edit_outlined, color: packageGold)),
+                                IconButton(onPressed: () => _deletePackage(item),
+                                    icon: const Icon(Icons.delete_outline, color: Colors.redAccent)),
+                              ]),
+                            ),
+                          );
+                        },
+                      ),
+      ),
+    );
+  }
+}
+
+
+// آخر تعديل: ربط ألوان النصوص والأزرار والواجهات بإعدادات لوحة الإدارة | التاريخ: 2026-11-21 | الوقت: 22:05:00 بتوقيت تركيا
+
+/// نافذة مستقلة تملك وحدها حقول الإدخال، حتى لا يتم التخلص من
+/// TextEditingController قبل اكتمال خروج نافذة الحوار من شجرة الواجهات.
+class _PackageEditorDialog extends StatefulWidget {
+  final String initialName;
+  final String initialOrder;
+  final bool isEditing;
+  final int fallbackOrder;
+
+  const _PackageEditorDialog({
+    required this.initialName,
+    required this.initialOrder,
+    required this.isEditing,
+    required this.fallbackOrder,
+  });
+
+  @override
+  State<_PackageEditorDialog> createState() => _PackageEditorDialogState();
+}
+
+class _PackageEditorDialogState extends State<_PackageEditorDialog> {
+  late final TextEditingController _nameController;
+  late final TextEditingController _orderController;
+
+  @override
+  void initState() {
+    super.initState();
+    _nameController = TextEditingController(text: widget.initialName);
+    _orderController = TextEditingController(text: widget.initialOrder);
+  }
+
+  @override
+  void dispose() {
+    _nameController.dispose();
+    _orderController.dispose();
+    super.dispose();
+  }
+
+  void _save() {
+    final name = _nameController.text.trim();
+    if (name.isEmpty) return;
+    Navigator.of(context).pop({
+      'name': name,
+      'sort_order':
+          int.tryParse(_orderController.text.trim()) ?? widget.fallbackOrder,
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Directionality(
+      textDirection: TextDirection.rtl,
+      child: AlertDialog(
+        backgroundColor: packagePanel,
+        title: Text(
+          widget.isEditing ? 'تعديل الباقة' : 'إضافة باقة',
+          style: TextStyle(color: packageGold),
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: _nameController,
+              autofocus: true,
+              style: TextStyle(color: AppTheme.text),
+              decoration: InputDecoration(
+                labelText: 'اسم الباقة',
+                labelStyle: TextStyle(color: AppTheme.secondaryText),
+              ),
+              onSubmitted: (_) => _save(),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _orderController,
+              keyboardType: TextInputType.number,
+              style: TextStyle(color: AppTheme.text),
+              decoration: InputDecoration(
+                labelText: 'ترتيب الباقة',
+                labelStyle: TextStyle(color: AppTheme.secondaryText),
+              ),
+              onSubmitted: (_) => _save(),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: Text(
+              'إلغاء',
+              style: TextStyle(color: AppTheme.secondaryText),
+            ),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: packageGold,
+              foregroundColor: AppTheme.text,
+            ),
+            onPressed: _save,
+            child: const Text('حفظ'),
+          ),
+        ],
+      ),
+    );
+  }
+}
+, caseSensitive: false), '.mp4'),
+                'sort_order': int.tryParse(order.text.trim()) ?? 0,
+                'is_active': active,
+              }), child: const Text('حفظ')),
+            ],
+          ),
+        ),
+      ),
+    );
+    name.dispose(); url.dispose(); order.dispose();
+    if (data == null || (data['stream_url'] as String).isEmpty) return null;
+    try {
+      if (existing == null) {
+        final rows = await AuthService.client.from('playback_servers')
+          .insert({...data, 'channel_id': channelId}).select('id,server_name,stream_url,sort_order,is_active');
+        return Map<String, dynamic>.from(rows.first);
+      } else {
+        final rows = await AuthService.client.from('playback_servers')
+          .update(data).eq('id', existing['id'].toString()).select('id,server_name,stream_url,sort_order,is_active');
+        return rows.isEmpty ? null : Map<String, dynamic>.from(rows.first);
+      }
+    } catch (e) {
+      if (mounted) _message('تعذر حفظ السيرفر: $e', isError: true);
+      return null;
+    }
+  }
+
   void _message(String value, {bool isError = false}) {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
       content: Text(value),
