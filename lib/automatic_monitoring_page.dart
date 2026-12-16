@@ -77,6 +77,7 @@ class _AutomaticMonitoringPageState extends State<AutomaticMonitoringPage> {
               style: TextStyle(color: AppTheme.primary)),
             content: SizedBox(
               width: 520,
+              height: 420,
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
