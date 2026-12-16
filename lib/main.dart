@@ -3410,80 +3410,172 @@ class _AppSettingsPageState extends State<AppSettingsPage> {
     if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تم مسح سجل المشاهدة بالكامل')));
   }
 
+  int _refreshTotal = 0;
+  int _refreshProcessed = 0;
+  int _refreshSucceeded = 0;
+  int _refreshFailed = 0;
+  int _refreshSkipped = 0;
+  String? _refreshLabel;
+
+  Future<void> _refreshPlaybackIds(List<String> ids, {required bool forSeries, required String label}) async {
+    if (!AuthService.isAdmin || busy || !mounted) return;
+    final uniqueIds = ids.toSet().where((id) => id.isNotEmpty).toList();
+    if (uniqueIds.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('لا توجد حلقات أو محتويات لتحديث سيرفراتها')));
+      return;
+    }
+    setState(() {
+      busy = true;
+      _refreshLabel = label;
+      _refreshTotal = uniqueIds.length;
+      _refreshProcessed = 0;
+      _refreshSucceeded = 0;
+      _refreshFailed = 0;
+      _refreshSkipped = 0;
+    });
+    try {
+      for (var start = 0; start < uniqueIds.length; start += 3) {
+        final batch = uniqueIds.skip(start).take(3).toList();
+        final results = await Future.wait(batch.map((id) async {
+          try {
+            final response = await AuthService.client.functions.invoke(
+              'refresh-playback-link',
+              body: {
+                'contentType': forSeries ? 'episode' : 'movie',
+                'contentId': id,
+                'mode': 'refresh_candidates',
+                'rotateOnly': true,
+              },
+            ).timeout(const Duration(seconds: 45));
+            final data = response.data;
+            if (data is Map && data['success'] == true &&
+                ((data['servers'] is List && (data['servers'] as List).isNotEmpty) ||
+                 (data['newServers'] is List && (data['newServers'] as List).isNotEmpty))) {
+              return 'success';
+            }
+            final reason = data is Map ? data['reason']?.toString() : null;
+            return reason == 'no_source_page' ? 'skipped' : 'failed';
+          } catch (_) {
+            return 'failed';
+          }
+        }));
+        if (!mounted) return;
+        setState(() {
+          for (final result in results) {
+            if (result == 'success') {
+              _refreshSucceeded++;
+            } else if (result == 'skipped') {
+              _refreshSkipped++;
+            } else {
+              _refreshFailed++;
+            }
+            _refreshProcessed++;
+          }
+        });
+      }
+      if (mounted) {
+        final summary = 'اكتمل $label: تم تحديث $_refreshSucceeded • فشل $_refreshFailed • بلا رابط مصدر $_refreshSkipped';
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(duration: const Duration(seconds: 10), content: Text(summary)));
+      }
+    } finally {
+      if (mounted) setState(() { busy = false; _refreshLabel = null; });
+    }
+  }
+
   Future<void> _refreshAllPlaybackServers({required bool forSeries}) async {
     if (!AuthService.isAdmin || busy || !mounted) return;
-    setState(() => busy = true);
-    var succeeded = 0;
-    var failed = 0;
-    var skipped = 0;
-    var processed = 0;
+    final table = forSeries ? 'episodes' : 'movies';
+    final ids = <String>[];
     try {
-      final table = forSeries ? 'episodes' : 'movies';
       const pageSize = 300;
       var offset = 0;
-      var hasMore = true;
-      while (hasMore) {
-        final rows = await AuthService.client
-            .from(table)
+      while (true) {
+        final rows = await AuthService.client.from(table)
             .select('id')
             .eq('is_published', true)
             .order('id')
             .range(offset, offset + pageSize - 1);
-        final ids = rows.map((row) => row['id'].toString()).where((id) => id.isNotEmpty).toList();
-        if (ids.isEmpty) break;
-        // Small batches keep each Edge Function invocation independent and
-        // prevent one slow source website from aborting the entire refresh.
-        for (var start = 0; start < ids.length; start += 3) {
-          final batch = ids.skip(start).take(3).toList();
-          final results = await Future.wait(batch.map((id) async {
-            try {
-              final response = await AuthService.client.functions.invoke(
-                'refresh-playback-link',
-                body: {
-                  'contentType': forSeries ? 'episode' : 'movie',
-                  'contentId': id,
-                  'mode': 'refresh_candidates',
-                  'rotateOnly': true,
-                },
-              ).timeout(const Duration(seconds: 45));
-              final data = response.data;
-              if (data is Map && data['success'] == true &&
-                  ((data['servers'] is List && (data['servers'] as List).isNotEmpty) ||
-                   (data['newServers'] is List && (data['newServers'] as List).isNotEmpty))) {
-                return 'success';
-              }
-              final reason = data is Map ? data['reason']?.toString() : null;
-              return reason == 'no_source_page' ? 'skipped' : 'failed';
-            } catch (_) {
-              return 'failed';
-            }
-          }));
-          for (final result in results) {
-            if (result == 'success') {
-              succeeded++;
-            } else if (result == 'skipped') {
-              skipped++;
-            } else {
-              failed++;
-            }
-            processed++;
-          }
-        }
-        offset += ids.length;
-        hasMore = ids.length == pageSize;
+        final page = rows.map((row) => row['id'].toString()).where((id) => id.isNotEmpty).toList();
+        ids.addAll(page);
+        if (page.length < pageSize) break;
+        offset += page.length;
       }
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          duration: const Duration(seconds: 8),
-          content: Text('اكتمل تحديث ${forSeries ? 'المسلسلات' : 'الأفلام'}: نجح $succeeded • فشل $failed • بلا رابط مصدر $skipped'),
-        ));
-      }
+      await _refreshPlaybackIds(ids, forSeries: forSeries, label: forSeries ? 'تحديث سيرفرات جميع المسلسلات' : 'تحديث سيرفرات جميع الأفلام');
     } catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('تعذر إكمال التحديث الشامل بعد معالجة $processed عنصر: $e')),
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('تعذر تجهيز قائمة المحتوى للتحديث: $e')));
+    }
+  }
+
+  Future<void> _refreshOnePlaybackContent({required bool forSeries}) async {
+    if (!AuthService.isAdmin || busy || !mounted) return;
+    try {
+      final table = forSeries ? 'series' : 'movies';
+      final rows = await AuthService.client.from(table)
+          .select('id,title')
+          .order('title')
+          .limit(3000);
+      if (rows.isEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('لا يوجد محتوى للاختيار')));
+        return;
+      }
+      final controller = TextEditingController();
+      final selected = await showDialog<Map<String, dynamic>>(
+        context: context,
+        builder: (dialogContext) => StatefulBuilder(
+          builder: (dialogContext, setDialogState) {
+            final query = controller.text.trim().toLowerCase();
+            final filtered = rows.where((row) => (row['title']?.toString() ?? '').toLowerCase().contains(query)).take(80).toList();
+            return AlertDialog(
+              backgroundColor: panel,
+              title: Text(forSeries ? 'اختر المسلسل' : 'اختر الفيلم', style: TextStyle(color: gold)),
+              content: SizedBox(
+                width: 440,
+                height: 430,
+                child: Column(children: [
+                  TextField(
+                    controller: controller,
+                    autofocus: true,
+                    decoration: const InputDecoration(prefixIcon: Icon(Icons.search), hintText: 'ابحث بالاسم'),
+                    onChanged: (_) => setDialogState(() {}),
+                  ),
+                  const SizedBox(height: 8),
+                  Expanded(child: filtered.isEmpty
+                    ? const Center(child: Text('لا توجد نتائج'))
+                    : ListView.builder(
+                        itemCount: filtered.length,
+                        itemBuilder: (_, index) {
+                          final row = filtered[index];
+                          return ListTile(
+                            dense: true,
+                            title: Text(row['title']?.toString() ?? 'بدون عنوان'),
+                            onTap: () => Navigator.pop(dialogContext, Map<String, dynamic>.from(row)),
+                          );
+                        },
+                      )),
+                ]),
+              ),
+              actions: [TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('إلغاء'))],
+            );
+          },
+        ),
       );
-    } finally {
-      if (mounted) setState(() => busy = false);
+      controller.dispose();
+      if (selected == null || !mounted) return;
+      final contentId = selected['id'].toString();
+      if (!forSeries) {
+        await _refreshPlaybackIds([contentId], forSeries: false, label: 'تحديث سيرفرات الفيلم: ${selected['title']}');
+        return;
+      }
+      final episodes = await AuthService.client.from('episodes')
+          .select('id')
+          .eq('series_id', contentId)
+          .eq('is_published', true)
+          .order('season_number')
+          .order('episode_number');
+      final episodeIds = episodes.map((row) => row['id'].toString()).where((id) => id.isNotEmpty).toList();
+      await _refreshPlaybackIds(episodeIds, forSeries: true, label: 'تحديث سيرفرات المسلسل: ${selected['title']}');
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('تعذر تحديث المحتوى المحدد: $e')));
     }
   }
 
@@ -3826,6 +3918,24 @@ class _AppSettingsPageState extends State<AppSettingsPage> {
           _tile(Icons.cleaning_services_outlined, appText('مسح التخزين المؤقت', 'Clear Cache', 'Önbelleği Temizle'), appText('مسح الملفات المؤقتة وذاكرة الصور فقط', 'Clear temporary files and image cache only', 'Yalnızca geçici dosyaları ve görsel önbelleğini temizle'), _clearStorage),
           _tile(Icons.history, appText('مسح السجل بالكامل', 'Clear Watch History', 'İzleme Geçmişini Temizle'), appText('حذف سجل المشاهدة من الجهاز والحساب', 'Delete watch history from this device and account', 'İzleme geçmişini cihazdan ve hesaptan sil'), _clearHistory),
           _tile(Icons.refresh, appText('تحديث قائمة القنوات', 'Refresh Channel List', 'Kanal Listesini Yenile'), appText('جلب أحدث القنوات المنشورة', 'Fetch the latest published channels', 'En yeni yayınlanan kanalları getir'), _refreshChannels),
+          if (AuthService.isAdmin) ...[
+            _tile(Icons.movie_filter_outlined, 'تحديث سيرفرات جميع الأفلام', 'فحص وتحديث روابط تشغيل الأفلام مع إظهار نتيجة العملية', () => _refreshAllPlaybackServers(forSeries: false)),
+            _tile(Icons.live_tv_outlined, 'تحديث سيرفرات جميع المسلسلات', 'فحص حلقات جميع المسلسلات وتحديث روابط تشغيلها', () => _refreshAllPlaybackServers(forSeries: true)),
+            _tile(Icons.search, 'تحديث سيرفرات فيلم محدد', 'ابحث عن فيلم وحدّث روابط تشغيله فقط', () => _refreshOnePlaybackContent(forSeries: false)),
+            _tile(Icons.search, 'تحديث سيرفرات مسلسل محدد', 'اختر مسلسلاً لتحديث روابط حلقاته فقط', () => _refreshOnePlaybackContent(forSeries: true)),
+          ],
+          if (_refreshLabel != null)
+            Padding(
+              padding: const EdgeInsets.all(12),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                Text(_refreshLabel!, style: TextStyle(color: settingsText, fontWeight: FontWeight.bold)),
+                const SizedBox(height: 6),
+                LinearProgressIndicator(value: _refreshTotal == 0 ? null : _refreshProcessed / _refreshTotal, color: gold),
+                const SizedBox(height: 6),
+                Text('تم فحص $_refreshProcessed من $_refreshTotal • نجح $_refreshSucceeded • فشل $_refreshFailed • بلا مصدر $_refreshSkipped',
+                  style: TextStyle(color: settingsSecondaryText, fontSize: 12)),
+              ]),
+            ),
           
           _tile(Icons.system_update_alt, appText('البحث عن تحديث للتطبيق', 'Check for App Updates', 'Uygulama Güncellemelerini Kontrol Et'), appText('التحقق من وجود إصدار جديد', 'Check whether a new version is available', 'Yeni sürüm olup olmadığını kontrol et'), _checkForUpdate),
           if (busy) Padding(padding: EdgeInsets.all(16), child: Center(child: CircularProgressIndicator(color: gold))),
