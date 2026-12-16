@@ -61,6 +61,154 @@ class _AutomaticMonitoringPageState extends State<AutomaticMonitoringPage> {
     }
   }
 
+  Future<Map<String, dynamic>?> _chooseContent({required bool forSeries}) async {
+    final controller = TextEditingController();
+    List<Map<String, dynamic>> results = [];
+    bool searching = false;
+    String? searchError;
+    final selected = await showDialog<Map<String, dynamic>>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, setDialogState) => Directionality(
+          textDirection: TextDirection.rtl,
+          child: AlertDialog(
+            backgroundColor: AppTheme.panel,
+            title: Text(forSeries ? 'اختيار مسلسل' : 'اختيار فيلم',
+              style: TextStyle(color: AppTheme.primary)),
+            content: SizedBox(
+              width: 520,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Row(children: [
+                    Expanded(child: TextField(
+                      controller: controller,
+                      autofocus: true,
+                      style: TextStyle(color: AppTheme.text),
+                      decoration: const InputDecoration(hintText: 'اكتب اسم المحتوى للبحث'),
+                      onSubmitted: (_) async {
+                        setDialogState(() { searching = true; searchError = null; });
+                        try {
+                          final rows = await AuthService.client
+                            .from(forSeries ? 'series' : 'movies')
+                            .select('id,title')
+                            .ilike('title', '%${controller.text.trim()}%')
+                            .order('title')
+                            .limit(30);
+                          setDialogState(() => results = rows.map((e) => Map<String, dynamic>.from(e)).toList());
+                        } catch (e) { setDialogState(() => searchError = e.toString()); }
+                        finally { setDialogState(() => searching = false); }
+                      },
+                    )),
+                    IconButton(
+                      onPressed: searching ? null : () async {
+                        setDialogState(() { searching = true; searchError = null; });
+                        try {
+                          final rows = await AuthService.client
+                            .from(forSeries ? 'series' : 'movies')
+                            .select('id,title')
+                            .ilike('title', '%${controller.text.trim()}%')
+                            .order('title')
+                            .limit(30);
+                          setDialogState(() => results = rows.map((e) => Map<String, dynamic>.from(e)).toList());
+                        } catch (e) { setDialogState(() => searchError = e.toString()); }
+                        finally { setDialogState(() => searching = false); }
+                      },
+                      icon: const Icon(Icons.search),
+                    ),
+                  ]),
+                  const SizedBox(height: 8),
+                  if (searching) const CircularProgressIndicator(),
+                  if (searchError != null) Text(searchError!, style: const TextStyle(color: Colors.redAccent)),
+                  if (!searching && results.isEmpty)
+                    Text('ابحث عن ${forSeries ? 'مسلسل' : 'فيلم'} ثم اختره من النتائج',
+                      style: TextStyle(color: AppTheme.secondaryText, fontSize: 12)),
+                  Flexible(
+                    child: ListView.builder(
+                      shrinkWrap: true,
+                      itemCount: results.length,
+                      itemBuilder: (context, index) {
+                        final item = results[index];
+                        return ListTile(
+                          title: Text(item['title']?.toString() ?? 'بدون عنوان',
+                            style: TextStyle(color: AppTheme.text)),
+                          onTap: () => Navigator.pop(dialogContext, item),
+                        );
+                      },
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(dialogContext),
+                child: const Text('إلغاء')),
+            ],
+          ),
+        ),
+      ),
+    );
+    controller.dispose();
+    return selected;
+  }
+
+  Future<void> _refreshSingleContent({required bool forSeries}) async {
+    if (_starting) return;
+    final selected = await _chooseContent(forSeries: forSeries);
+    if (selected == null || !mounted) return;
+    setState(() => _starting = true);
+    var succeeded = 0;
+    var failed = 0;
+    var skipped = 0;
+    try {
+      final ids = <String>[];
+      if (forSeries) {
+        final seasons = await AuthService.client.from('seasons')
+          .select('id').eq('series_id', selected['id'].toString());
+        for (final season in seasons) {
+          final episodes = await AuthService.client.from('episodes')
+            .select('id').eq('season_id', season['id'].toString());
+          ids.addAll(episodes.map((e) => e['id'].toString()));
+        }
+      } else {
+        ids.add(selected['id'].toString());
+      }
+      if (ids.isEmpty) {
+        _message(forSeries ? 'المسلسل لا يحتوي على حلقات' : 'لم يتم العثور على الفيلم');
+        return;
+      }
+      for (final id in ids) {
+        try {
+          final response = await AuthService.client.functions.invoke(
+            'refresh-playback-link',
+            body: {
+              'contentType': forSeries ? 'episode' : 'movie',
+              'contentId': id,
+              'mode': 'refresh_candidates',
+              'rotateOnly': false,
+            },
+          ).timeout(const Duration(seconds: 45));
+          final data = response.data;
+          if (data is Map && data['success'] == true &&
+              ((data['servers'] is List && (data['servers'] as List).isNotEmpty) ||
+               (data['newServers'] is List && (data['newServers'] as List).isNotEmpty))) {
+            succeeded++;
+          } else if (data is Map && data['reason'] == 'no_source_page') {
+            skipped++;
+          } else {
+            failed++;
+          }
+        } catch (_) { failed++; }
+        if (mounted) setState(() {});
+      }
+      _message('انتهى تحديث ${selected['title']}: نجح $succeeded • فشل $failed • بلا مصدر $skipped');
+    } catch (e) {
+      _message('تعذر تحديث المحتوى: $e', error: true);
+    } finally {
+      if (mounted) setState(() => _starting = false);
+    }
+  }
+
   Future<void> _startScan() async {
     if (_starting) return;
     setState(() => _starting = true);
@@ -228,6 +376,18 @@ class _AutomaticMonitoringPageState extends State<AutomaticMonitoringPage> {
                             onPressed: _starting || widget.onRefreshAllPlaybackServers == null ? null : () => widget.onRefreshAllPlaybackServers!(forSeries: false),
                             icon: const Icon(Icons.movie_filter_outlined),
                             label: const Text('تحديث سيرفرات جميع الأفلام'),
+                          ),
+                          const SizedBox(height: 8),
+                          OutlinedButton.icon(
+                            onPressed: _starting ? null : () => _refreshSingleContent(forSeries: false),
+                            icon: const Icon(Icons.search),
+                            label: const Text('تحديث سيرفرات فيلم محدد'),
+                          ),
+                          const SizedBox(height: 6),
+                          OutlinedButton.icon(
+                            onPressed: _starting ? null : () => _refreshSingleContent(forSeries: true),
+                            icon: const Icon(Icons.search),
+                            label: const Text('تحديث سيرفرات مسلسل محدد'),
                           ),
                           const SizedBox(height: 8),
                           FilledButton.icon(
