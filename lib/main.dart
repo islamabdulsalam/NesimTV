@@ -7900,7 +7900,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
     _preferredServerSavedForPlayback = false;
     setState(() {
       opening = true;
-      loadingMessage = 'جاري تجربة السيرفر ' + (index + 1).toString() + '…';
+      loadingMessage = 'جاري تشغيل البث';
       error = null;
       controlsVisible = true;
     });
@@ -8019,7 +8019,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
       _failedServers.add(currentServerIndex);
       setState(() {
         opening = true;
-        loadingMessage = 'تعذر السيرفر الحالي، جاري تجربة السيرفرات المحفوظة…';
+        loadingMessage = 'جاري تشغيل البث';
         error = null;
         controlsVisible = true;
       });
@@ -8044,7 +8044,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
       // All stored links failed: refresh once from the original content source.
       setState(() {
         opening = true;
-        loadingMessage = 'فشلت السيرفرات المحفوظة، جاري تجديدها…';
+        loadingMessage = 'جاري تحديث السيرفرات';
         error = null;
       });
       try {
@@ -8954,41 +8954,27 @@ void _toggleControlsLock() {
                                             children: [
                                               _controlButton(
                                                 icon: playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
-                                                size: 66,
+                                                size: 38,
                                                 onTap: () async {
                                                   await player.playOrPause();
                                                   _showControls();
                                                 },
-                                                filled: true,
+                                                filled: false,
                                               ),
                                               const SizedBox(height: 7),
                                               StreamBuilder<bool>(
                                                 stream: player.stream.buffering,
                                                 builder: (context, snapshot) {
-                                                  if (snapshot.data != true) {
+                                                  if (snapshot.data != true || player.state.playing) {
                                                     return const SizedBox.shrink();
                                                   }
-                                                  return Row(
-                                                    mainAxisSize: MainAxisSize.min,
-                                                    children: [
-                                                      SizedBox(
-                                                        width: 12,
-                                                        height: 12,
-                                                        child: CircularProgressIndicator(
-                                                          strokeWidth: 2,
-                                                          color: gold,
-                                                        ),
-                                                      ),
-                                                      const SizedBox(width: 6),
-                                                      Text(
-                                                        appText('جارٍ تحميل البث', 'Loading Stream', 'Yayın Yükleniyor'),
-                                                        style: const TextStyle(
-                                                          color: Colors.white,
-                                                          fontSize: 11,
-                                                          fontWeight: FontWeight.w600,
-                                                        ),
-                                                      ),
-                                                    ],
+                                                  return SizedBox(
+                                                    width: 12,
+                                                    height: 12,
+                                                    child: CircularProgressIndicator(
+                                                      strokeWidth: 2,
+                                                      color: Colors.white,
+                                                    ),
                                                   );
                                                 },
                                               ),
