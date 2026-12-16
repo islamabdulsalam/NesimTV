@@ -205,10 +205,11 @@ class _AutomaticMonitoringPageState extends State<AutomaticMonitoringPage> {
       _refreshFailed = 0;
       _refreshSkipped = 0;
     });
-    for (final item in items) {
+
+    Future<String> process(Map<String, String> item) async {
       final id = item['id'] ?? '';
       final type = item['contentType'] ?? 'movie';
-      if (id.isEmpty) continue;
+      if (id.isEmpty) return 'skipped';
       try {
         final response = await AuthService.client.functions.invoke(
           'refresh-playback-link',
@@ -223,20 +224,31 @@ class _AutomaticMonitoringPageState extends State<AutomaticMonitoringPage> {
         if (data is Map && data['success'] == true &&
             ((data['servers'] is List && (data['servers'] as List).isNotEmpty) ||
              (data['newServers'] is List && (data['newServers'] as List).isNotEmpty))) {
+          return 'success';
+        }
+        if (data is Map && data['reason'] == 'no_source_page') return 'skipped';
+      } catch (_) {}
+      return 'failed';
+    }
+
+    for (var start = 0; start < items.length; start += 3) {
+      final batch = items.skip(start).take(3).toList();
+      final results = await Future.wait(batch.map(process));
+      for (var index = 0; index < results.length; index++) {
+        final result = results[index];
+        if (result == 'success') {
           _refreshSucceeded++;
-        } else if (data is Map && data['reason'] == 'no_source_page') {
+        } else if (result == 'skipped') {
           _refreshSkipped++;
         } else {
           _refreshFailed++;
-          _failedRefreshItems.add({'id': id, 'contentType': type});
+          _failedRefreshItems.add(Map<String, String>.from(batch[index]));
         }
-      } catch (_) {
-        _refreshFailed++;
-        _failedRefreshItems.add({'id': id, 'contentType': type});
+        _refreshProcessed++;
       }
-      _refreshProcessed++;
       if (mounted) setState(() {});
     }
+
     final log = <String, dynamic>{
       'label': label,
       'started_at': startedAt,
