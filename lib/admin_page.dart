@@ -79,6 +79,7 @@ class _AdminPageState extends State<AdminPage> {
   int bulkDeleteDone = 0;
   String bulkDeleteLabel = '';
   bool mergingSeries = false;
+  bool _refreshingPlaybackServers = false;
   double sidebarWidth=110, sidebarButtonSize=42, packageFontSize=11, sectionFontSize=12, packageIconSize=15, packageItemHeight=38;
   double playerChannelListWidth = 300, playerChannelListHeight = 0.88, playerChannelFontSize = 14, playerChannelOpacity = 0.95;
   bool playerChannelSettingsSaving = false;
@@ -6163,6 +6164,59 @@ class _AdminPageState extends State<AdminPage> {
   // =========================
 
 
+  Future<void> _refreshAllPlaybackServers({required bool forSeries}) async {
+    if (!AuthService.isAdmin || _refreshingPlaybackServers || !mounted) return;
+    setState(() => _refreshingPlaybackServers = true);
+    var succeeded = 0, failed = 0, skipped = 0, processed = 0;
+    try {
+      final table = forSeries ? 'episodes' : 'movies';
+      const pageSize = 300;
+      var offset = 0;
+      while (true) {
+        final rows = await AuthService.client.from(table).select('id')
+          .eq('is_published', true).order('id').range(offset, offset + pageSize - 1);
+        final ids = rows.map((row) => row['id'].toString()).where((id) => id.isNotEmpty).toList();
+        if (ids.isEmpty) break;
+        for (var start = 0; start < ids.length; start += 3) {
+          final batch = ids.skip(start).take(3).toList();
+          final results = await Future.wait(batch.map((id) async {
+            try {
+              final response = await AuthService.client.functions.invoke('refresh-playback-link', body: {
+                'contentType': forSeries ? 'episode' : 'movie',
+                'contentId': id,
+                'mode': 'refresh_candidates',
+                'rotateOnly': false,
+              }).timeout(const Duration(seconds: 45));
+              final data = response.data;
+              if (data is Map && data['success'] == true &&
+                  ((data['servers'] is List && (data['servers'] as List).isNotEmpty) ||
+                   (data['newServers'] is List && (data['newServers'] as List).isNotEmpty))) return 'success';
+              return data is Map && data['reason'] == 'no_source_page' ? 'skipped' : 'failed';
+            } catch (_) { return 'failed'; }
+          }));
+          for (final result in results) {
+            if (result == 'success') succeeded++;
+            else if (result == 'skipped') skipped++;
+            else failed++;
+            processed++;
+          }
+        }
+        offset += ids.length;
+        if (ids.length < pageSize) break;
+      }
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        duration: const Duration(seconds: 10),
+        content: Text('اكتمل تحديث ${forSeries ? 'المسلسلات' : 'الأفلام'}: فُحص $processed • نجح $succeeded • فشل $failed • بلا مصدر $skipped'),
+      ));
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text('تعذر إكمال التحديث بعد فحص $processed عنصر: $e'),
+      ));
+    } finally {
+      if (mounted) setState(() => _refreshingPlaybackServers = false);
+    }
+  }
+
   Widget homeSection() {
     return ListView(
       children: [
@@ -6189,7 +6243,7 @@ class _AdminPageState extends State<AdminPage> {
             _homeCard(title: 'استيراد المحتوى من المواقع', subtitle: 'اكتشاف الأفلام والمسلسلات من رابط قسم وإضافتها إلى الباقة تلقائياً', icon: Icons.travel_explore,
               onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const ContentImportPage()))),
             _homeCard(title: 'مراقبة السيرفرات', subtitle: 'فحص المصادر ومتابعة تحديث سيرفرات الأفلام والمسلسلات', icon: Icons.radar,
-              onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => AutomaticMonitoringPage(onRefreshAllPlaybackServers: widget.onRefreshAllPlaybackServers)))),
+              onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => AutomaticMonitoringPage(onRefreshAllPlaybackServers: widget.onRefreshAllPlaybackServers ?? _refreshAllPlaybackServers)))),
             _homeCard(title: 'مراقبة أقسام المسلسلات تلقائياً', subtitle: 'اكتشاف المسلسلات الجديدة وإضافة الحلقات تلقائياً', icon: Icons.radar,
               onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const SeriesMonitorPage()))),
             _homeCard(title: 'مراقبة الأفلام تلقائياً', subtitle: 'إضافة الأفلام الجديدة من أقسام المواقع إلى الباقات', icon: Icons.movie_filter_outlined,
