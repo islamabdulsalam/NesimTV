@@ -1,9 +1,6 @@
 name: Build SHAM TV and SHAM TV Plus
 
 on:
-  push:
-    branches:
-      - variant/sham-tv-landscape
   workflow_dispatch:
 
 permissions:
