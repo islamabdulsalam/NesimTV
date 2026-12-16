@@ -711,6 +711,15 @@ class ShamTVBackgroundImportService {
           job['imported'] = (job['imported'] as int) + 1;
         }
       } catch (e) {
+        final transientConnectionFailure = RegExp(
+          r'(SocketException|Failed host lookup|ClientException|TimeoutException|HandshakeException|Connection reset|Network is unreachable|connection timed out|No address associated with hostname)',
+          caseSensitive: false,
+        ).hasMatch(e.toString());
+        if (transientConnectionFailure) {
+          // Do not mark this item as processed. WorkManager retries the job
+          // and resumes from the last successfully checkpointed item.
+          throw Exception('انقطع الاتصال مؤقتاً أثناء معالجة المحتوى: $e');
+        }
         if (e.toString().contains('SHAMFLIX_BLOCKED_TITLE') ||
             e.toString().contains('قائمة الحظر')) {
           job['duplicates'] = (job['duplicates'] as int) + 1;
