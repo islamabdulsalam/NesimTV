@@ -155,7 +155,9 @@ class ContentPageImportService {
       // /watch/ link. Follow that ordinary page just like the episode importer.
       final isAkwam = uri.host.toLowerCase() == 'akwam.ss' ||
           uri.host.toLowerCase().endsWith('.akwam.ss');
-      if (isAkwam && uri.path.toLowerCase().contains('/movie/')) {
+      final isAkwamMovie = isAkwam && uri.path.toLowerCase().contains('/movie/');
+      if (isAkwamMovie) {
+        sources.clear();
         String? watchUrl;
         for (final match in RegExp(r'<a\b[^>]*>', caseSensitive: false).allMatches(html)) {
           final attrs = _attributes(match.group(0)!);
@@ -174,11 +176,25 @@ class ContentPageImportService {
         if (watchUrl != null) {
           final watchUri = _validatedUri(watchUrl);
           final watchHtml = await _fetchPublicHtml(watchUri);
-          sources.addAll(_extractStreamSources(watchHtml, watchUri));
-          // لا نضيف صفحة المشاهدة على أكوام كسيرفر؛ نحتفظ فقط بمصادر البث المستخرجة من الصفحة العامة.
+          final buttonServers = _extractAkwamServerButtons(watchHtml, watchUri);
+          final seenUrls = <String>{};
+          for (final server in buttonServers) {
+            final rawServerUrl = server['url']?.toString().trim() ?? '';
+            if (rawServerUrl.isEmpty) continue;
+            final serverUri = _validatedUri(rawServerUrl);
+            final serverUrl = serverUri.replace(fragment: '').toString();
+            if (!seenUrls.add(serverUrl)) continue;
+            sources.add({
+              'url': serverUrl,
+              'name': 'S' + (sources.length + 1).toString(),
+              'kind': 'player_page',
+            });
+          }
+          // لا نضيف صفحات المشغّل الداخلية أو مصادرها المتداخلة كسيرفرات مستقلة.
         }
       }
 
+      if (!isAkwamMovie) {
       // Generic public server buttons/links: do not depend on provider names.
       // Follow ordinary watch/player pages and collect their visible media/embed candidates.
       // MySeed places the real providers behind its public watch page.
@@ -332,6 +348,8 @@ class ContentPageImportService {
             }
           }
         }
+      }
+
       }
 
       final uniqueSources = <String, Map<String, dynamic>>{};
