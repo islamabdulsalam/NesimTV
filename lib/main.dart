@@ -4577,12 +4577,13 @@ class _DetailsPageState extends State<DetailsPage> {
     }
     // افحص محتوى الرابط نفسه؛ بعض قنوات HLS تعيد #EXTM3U من مسار HTML/PHP
     // أو endpoint بلا امتداد m3u8، وتستخدم أسماء مقاطع غير تقليدية مثل .js.
-    final detectedHlsUrl = _isDirectMediaUrl(url)
+    final isMovieOrEpisode = contentType == 'movie' || contentType == 'episode';
+    final detectedHlsUrl = isMovieOrEpisode || _isDirectMediaUrl(url)
         ? null
         : await StreamSourceDetector.probeHlsPlaylistUrl(
             url, headers: _playbackProbeHeaders(servers, initialServerIndex));
     if (detectedHlsUrl != null) url = detectedHlsUrl;
-    if (!_isDirectMediaUrl(url) && detectedHlsUrl == null) {
+    if (!_isDirectMediaUrl(url) && detectedHlsUrl == null && !isMovieOrEpisode) {
       if ((contentType == 'movie' || contentType == 'episode') &&
           (uri.scheme == 'http' || uri.scheme == 'https')) {
         // First resolve public player/embed pages automatically. If extraction
@@ -6826,6 +6827,9 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
         }
       }
       await player.open(Media(_currentPlaybackUrl!, httpHeaders: _headersForServer(null, _currentPlaybackUrl))).timeout(const Duration(seconds: 20));
+      if (widget.contentType == 'movie' || widget.contentType == 'episode') {
+        await _waitForPlaybackStart();
+      }
       if (!mounted) return;
       await _savePreferredServer();
       final prefs = await SharedPreferences.getInstance();
@@ -7859,6 +7863,57 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
     return true;
   }
 
+  Future<void> _waitForPlaybackStart({
+    Duration timeout = const Duration(seconds: 8),
+  }) async {
+    final deadline = DateTime.now().add(timeout);
+    while (DateTime.now().isBefore(deadline)) {
+      if (!mounted) throw StateError('تم إغلاق صفحة المشغل');
+      if (player.state.playing || player.state.position > Duration.zero) return;
+      await Future.delayed(const Duration(milliseconds: 250));
+    }
+    throw TimeoutException('انتهت مهلة انتظار بدء الفيديو');
+  }
+
+  Future<bool> _tryMovieServer(int index) async {
+    if (index < 0 || index >= _runtimeServers.length || !mounted) return false;
+    final server = _runtimeServers[index];
+    final nextUrl = valueOf(server['stream_url']).trim();
+    if (nextUrl.isEmpty) return false;
+    currentServerIndex = index;
+    setState(() {
+      opening = true;
+      loadingMessage = 'جاري تجربة السيرفر ' + (index + 1).toString() + '…';
+      error = null;
+      controlsVisible = true;
+    });
+    try {
+      _currentPlaybackUrl = nextUrl;
+      _qualityMasterUrl = nextUrl;
+      _qualityMasterServerIndex = index;
+      _selectedQualityVariant = null;
+      _qualityVariants = const [];
+      await player.open(
+        Media(nextUrl, httpHeaders: _headersForServer(index, nextUrl)),
+      ).timeout(const Duration(seconds: 12));
+      await _waitForPlaybackStart();
+      if (!mounted) return false;
+      final prefs = await SharedPreferences.getInstance();
+      await _restoreTrackPreferences(prefs);
+      await _savePreferredServer();
+      setState(() {
+        opening = false;
+        loadingMessage = null;
+        error = null;
+      });
+      _showControls();
+      unawaited(_loadHlsQualityVariants());
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
   Future<void> _handlePlaybackError(String message) async {
     if (!mounted || _failoverInProgress) return;
 
@@ -7934,21 +7989,47 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
 
     if (!mounted) return;
 
-    // Movies and episodes use exactly one server at a time. On failure,
-    // request one healthy replacement and remove only the failed row after
-    // the replacement has been saved by the Edge Function.
+    // Movies and episodes: try every stored server before requesting a refresh.
     if (isMovieOrEpisode && widget.contentId.isNotEmpty) {
       _failoverInProgress = true;
+      _failedServers.add(currentServerIndex);
       setState(() {
         opening = true;
-        loadingMessage = 'جاري جلب سيرفر جديد، الرجاء الانتظار…';
+        loadingMessage = 'تعذر السيرفر الحالي، جاري تجربة السيرفرات المحفوظة…';
         error = null;
         controlsVisible = true;
       });
 
-      var replacementFailed = false;
+      final firstIndex = currentServerIndex;
+      for (var offset = 1; offset <= _runtimeServers.length; offset++) {
+        final nextIndex = (firstIndex + offset) % _runtimeServers.length;
+        if (_failedServers.contains(nextIndex)) continue;
+        if (await _tryMovieServer(nextIndex)) {
+          _failedServers.clear();
+          _failoverInProgress = false;
+          return;
+        }
+        _failedServers.add(nextIndex);
+      }
+
+      if (!mounted) {
+        _failoverInProgress = false;
+        return;
+      }
+
+      // All stored links failed: refresh once from the original content source.
+      setState(() {
+        opening = true;
+        loadingMessage = 'فشلت السيرفرات المحفوظة، جاري تجديدها…';
+        error = null;
+      });
       try {
-        final failedServerId = _runtimeServers.isNotEmpty &&
+        final failedIds = <String>[
+          for (final index in _failedServers)
+            if (index >= 0 && index < _runtimeServers.length)
+              valueOf(_runtimeServers[index]['id']).trim(),
+        ].where((id) => id.isNotEmpty).toList();
+        final currentId = _runtimeServers.isNotEmpty &&
                 currentServerIndex >= 0 &&
                 currentServerIndex < _runtimeServers.length
             ? valueOf(_runtimeServers[currentServerIndex]['id']).trim()
@@ -7959,12 +8040,8 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
             'contentType': widget.contentType,
             'contentId': widget.contentId,
             'mode': 'refresh_candidates',
-            'failedServerId': failedServerId,
-            'failedServerIds': [
-              for (final index in _failedServers)
-                if (index >= 0 && index < _runtimeServers.length)
-                  valueOf(_runtimeServers[index]['id']).trim(),
-            ],
+            'failedServerId': currentId,
+            'failedServerIds': failedIds,
           },
         );
         final payload = response.data;
@@ -7977,59 +8054,24 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
             : <Map<String, dynamic>>[];
 
         if (payload is Map && payload['success'] == true && newServers.isNotEmpty) {
-          // The source function returns the verified replacement set after
-          // stale Akwam-managed rows have been removed from the database.
+          // The Edge Function saves and verifies replacements before deleting
+          // stale rows owned by this same source page.
           _runtimeServers = newServers;
-          currentServerIndex = 0;
           _failedServers.clear();
-          final nextUrl = valueOf(_runtimeServers.first['stream_url']).trim();
-
-          if (nextUrl.isNotEmpty && StreamSourceDetector.isDirectMediaUrl(nextUrl)) {
-            try {
-              _currentPlaybackUrl = nextUrl;
-              _qualityMasterUrl = nextUrl;
-              _qualityMasterServerIndex = 0;
-              _selectedQualityVariant = null;
-              _qualityVariants = const [];
-              await player.open(
-                Media(nextUrl, httpHeaders: _headersForServer(0, nextUrl)),
-              ).timeout(const Duration(seconds: 20));
-              if (!mounted) return;
-              final playbackPrefs = await SharedPreferences.getInstance();
-              await _restoreTrackPreferences(playbackPrefs);
-              await _savePreferredServer();
-              setState(() {
-                opening = false;
-                loadingMessage = null;
-                error = null;
-              });
+          currentServerIndex = 0;
+          for (var index = 0; index < _runtimeServers.length; index++) {
+            if (await _tryMovieServer(index)) {
+              _failedServers.clear();
               _failoverInProgress = false;
-              _showControls();
-              unawaited(_loadHlsQualityVariants());
               return;
-            } catch (_) {
-              _failedServers.add(0);
-              replacementFailed = true;
             }
-          } else {
-            _embedFallbackUrl ??= nextUrl;
-            _embedFallbackName ??= valueOf(
-              _runtimeServers.first['server_name'],
-              'السيرفر الجديد',
-            );
+            _failedServers.add(index);
           }
         }
       } catch (_) {
-        // Keep the player responsive if the source resolver is temporarily unavailable.
+        // Keep old database rows if refresh/save/verification fails.
       } finally {
         _failoverInProgress = false;
-      }
-
-      // If the replacement itself fails, immediately ask for the next single
-      // candidate. Each failed row is removed only after its replacement exists.
-      if (replacementFailed && mounted) {
-        await _handlePlaybackError('تعذر تشغيل السيرفر البديل');
-        return;
       }
     }
 
