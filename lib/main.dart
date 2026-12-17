@@ -6278,7 +6278,7 @@ class _ChannelsPackagesPageState extends State<ChannelsPackagesPage> {
   Widget build(BuildContext context) {
     if (widget.cinemaLaunch && (loading || starting)) {
       return const Scaffold(
-        backgroundColor: Colors.black,
+        backgroundColor: AppTheme.color('player_background'),
         body: Center(
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -9315,7 +9315,7 @@ void _toggleControlsLock() {
                                                   children: [
                                                     Text(_currentChannelTitle, maxLines: 1, overflow: TextOverflow.ellipsis,
                                                       style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.bold)),
-                                                    Text('SHAM TV PLAYER', style: TextStyle(color: AppTheme.color('player_button'), fontSize: 9, letterSpacing: 2, fontWeight: FontWeight.w700)),
+                                                    Text('SHAM TV PLAYER', style: TextStyle(color: AppTheme.color('player_primary'), fontSize: 9, letterSpacing: 2, fontWeight: FontWeight.w700)),
                                                   ],
                                                 ),
                                               ),
@@ -9432,8 +9432,8 @@ void _toggleControlsLock() {
                                                   child: Slider(
                                                     value: current.clamp(0.0, max).toDouble(),
                                                     max: max,
-                                                    activeColor: AppTheme.color('player_button'),
-                                                    inactiveColor: Colors.white24,
+                                                    activeColor: AppTheme.color('player_progress'),
+                                                    inactiveColor: AppTheme.color('player_border'),
                                                     onChangeStart: duration == Duration.zero
                                                         ? null
                                                         : (value) {
@@ -9566,7 +9566,7 @@ void _toggleControlsLock() {
                       child: IgnorePointer(
                         ignoring: !_channelListVisible || _liveChannelQueue.isEmpty,
                         child: Material(
-                          color: Color.fromRGBO(13, 13, 13, _channelListOpacity),
+                          color: AppTheme.color('player_channelBackground').withOpacity(_channelListOpacity),
                           elevation: 18,
                           child: SafeArea(
                             child: Column(
