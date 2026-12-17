@@ -39,7 +39,7 @@ class _SimilarContentManagementPageState extends State<SimilarContentManagementP
         .replaceAll(RegExp(r'[\\u064B-\\u065F\\u0670]'), '')
         .replaceAll('أ', 'ا').replaceAll('إ', 'ا').replaceAll('آ', 'ا')
         .replaceAll('ى', 'ي').replaceAll('ة', 'ه').replaceAll('ـ', '')
-        .replaceAll(RegExp(r'(?:الموسم|موسم|season|s|الجزء|جزء|part)\\s*[-_:#.]?\\s*(?:الاول|الثاني|الثالث|الرابع|الخامس|السادس|السابع|الثامن|التاسع|العاشر|\\d{1,3})?'), '')
+        .replaceAll(RegExp(r'(?:الموسم|موسم|season|الجزء|جزء|part)\\s*[-_:#.]?\\s*(?:الاول|الثاني|الثالث|الرابع|الخامس|السادس|السابع|الثامن|التاسع|العاشر|\\d{1,3})?|\\bs\\s*[-_:#.]?\\s*\\d{1,3}\\b'), '')
         .replaceAll(RegExp(r'[^a-z0-9\\u0600-\\u06FF]+'), '');
   }
 
