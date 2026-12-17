@@ -676,6 +676,17 @@ class _SimilarContentManagementPageState extends State<SimilarContentManagementP
                     },
                   ),
                 ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+                  child: SizedBox(
+                    width: double.infinity,
+                    child: OutlinedButton.icon(
+                      onPressed: _saving ? null : _autoGroupSimilarContent,
+                      icon: const Icon(Icons.auto_awesome),
+                      label: const Text('الجمع التلقائي للمحتويات المتشابهة'),
+                    ),
+                  ),
+                ),
                 if (_selected.length > 1)
                   Padding(
                     padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
