@@ -358,6 +358,7 @@ class _SimilarContentManagementPageState extends State<SimilarContentManagementP
       )),
     );
     nameController.dispose();
+    searchController.dispose();
     if (result == null) return;
     setState(() => _saving = true);
     try {
