@@ -6112,15 +6112,21 @@ class _ChannelsPackagesPageState extends State<ChannelsPackagesPage> {
         );
         return;
       }
-      await ShamTVLocalStore.addHistory({
-        'contentType': 'channel',
-        'contentId': id,
-        'title': valueOf(channel['name'], appText('قناة', 'Channel', 'Kanal')),
-        'poster_url': valueOf(channel['logo_url']),
-        'item': Map<String, dynamic>.from(channel),
-        'isChannel': true,
-        'progressKey': 'channel-$id',
-      });
+      // History is auxiliary: a local-history write failure must never
+      // prevent a channel from opening (admin preview does not write history).
+      try {
+        await ShamTVLocalStore.addHistory({
+          'contentType': 'channel',
+          'contentId': id,
+          'title': valueOf(channel['name'], appText('قناة', 'Channel', 'Kanal')),
+          'poster_url': valueOf(channel['logo_url']),
+          'item': Map<String, dynamic>.from(channel),
+          'isChannel': true,
+          'progressKey': 'channel-$id',
+        });
+      } catch (historyError) {
+        debugPrint('SHAM TV channel history write skipped: $historyError');
+      }
       if (!mounted) return;
       await Navigator.push(
         context,
