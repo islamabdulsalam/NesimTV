@@ -36,23 +36,24 @@ class _SimilarContentManagementPageState extends State<SimilarContentManagementP
     return digits.toLowerCase().replaceAll(RegExp(r'[\u064B-\u065F\u0670]'),'')
       .replaceAll('أ','ا').replaceAll('إ','ا').replaceAll('آ','ا')
       .replaceAll('ى','ي').replaceAll('ة','ه').replaceAll('ـ','')
-      .replaceAll(RegExp(r'[\s._-]*(?:الموسم|موسم|season|sezon|الجزء|جزء|part)\s*[-_:#.]?\s*(?:الاول|الثاني|الثالث|الرابع|الخامس|السادس|السابع|الثامن|التاسع|العاشر|\d{1,3})',caseSensitive:false),'')
+      .replaceAll(RegExp(r'[\s._-]*(?:الموسم|موسم|season|sezon|الجزء|جزء|part)\s*[-_:#.]?\s*(?:الاول|الاولى|الثاني|الثانية|الثالث|الثالثة|الرابع|الرابعة|الخامس|الخامسة|السادس|السابعة|السابع|الثامن|الثامنة|التاسع|التاسعة|العاشر|العاشرة|first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|\d{1,3})',caseSensitive:false),'')
       .replaceAll(RegExp(r'\bS\s*[-_.#]?\s*\d{1,3}\b',caseSensitive:false),'')
       .replaceAll(RegExp(r'\b\d{1,3}\s*\.?\s*(?:season|sezon)\b',caseSensitive:false),'')
       .replaceAll(RegExp(r'[^a-z0-9\u0600-\u06FF]+'),'');
   }
 
   int? _variantNumber(String value) {
-    final text=value.toLowerCase().replaceAll('أ','ا').replaceAll('إ','ا').replaceAll('آ','ا')
+    final text=value.toLowerCase().replaceAll(RegExp(r'[\u064B-\u065F\u0670]'),'')
+      .replaceAll('أ','ا').replaceAll('إ','ا').replaceAll('آ','ا')
       .replaceAll('١','1').replaceAll('٢','2').replaceAll('٣','3').replaceAll('٤','4')
       .replaceAll('٥','5').replaceAll('٦','6').replaceAll('٧','7').replaceAll('٨','8')
       .replaceAll('٩','9').replaceAll('٠','0');
     final patterns=[
-      RegExp(r'(?:الموسم|موسم|season|sezon|الجزء|جزء|part)\s*[-:#.]?\s*(\d{1,3}|الاول|الثاني|الثالث|الرابع|الخامس|السادس|السابع|الثامن|التاسع|العاشر)'),
+      RegExp(r'(?:الموسم|موسم|season|sezon|الجزء|جزء|part)\s*[-:#.]?\s*(\d{1,3}|الاول|الاولى|الثاني|الثانية|الثالث|الثالثة|الرابع|الرابعة|الخامس|الخامسة|السادس|السادسة|السابع|السابعة|الثامن|الثامنة|التاسع|التاسعة|العاشر|العاشرة|first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth)'),
       RegExp(r'\bS\s*[-_.#]?\s*(\d{1,3})\b'),
       RegExp(r'\b(\d{1,3})\s*\.?\s*(?:season|sezon)\b')
     ];
-    const ordinals={'الاول':1,'الثاني':2,'الثالث':3,'الرابع':4,'الخامس':5,'السادس':6,'السابع':7,'الثامن':8,'التاسع':9,'العاشر':10};
+    const ordinals={'الاول':1,'الاولى':1,'الثاني':2,'الثانية':2,'الثالث':3,'الثالثة':3,'الرابع':4,'الرابعة':4,'الخامس':5,'الخامسة':5,'السادس':6,'السادسة':6,'السابع':7,'السابعة':7,'الثامن':8,'الثامنة':8,'التاسع':9,'التاسعة':9,'العاشر':10,'العاشرة':10,'first':1,'second':2,'third':3,'fourth':4,'fifth':5,'sixth':6,'seventh':7,'eighth':8,'ninth':9,'tenth':10};
     for(final pattern in patterns){
       final match=pattern.firstMatch(text); if(match==null)continue;
       final raw=match.group(1)??''; final number=int.tryParse(raw);
@@ -62,8 +63,11 @@ class _SimilarContentManagementPageState extends State<SimilarContentManagementP
   }
 
   int? _explicitSeasonNumber(Map<String,dynamic> record){
-    return _seasonNumbers[record['id']?.toString()??''] ??
-      _variantNumber('${record['title']??''} ${record['source_page_url']??''}');
+    // The season encoded in the record title/source is authoritative. A related
+    // seasons row often starts at 1 for every imported season-record, so it must
+    // not override "Season 2" in the record title.
+    return _variantNumber('${record['title']??''} ${record['source_page_url']??''}') ??
+      _seasonNumbers[record['id']?.toString()??''];
   }
 
   int _recordSeasonNumber(Map<String,dynamic> record,int fallback){
@@ -71,8 +75,11 @@ class _SimilarContentManagementPageState extends State<SimilarContentManagementP
   }
 
   String _baseTitle(String value){
-    var title=value.trim();
-    title=title.replaceAll(RegExp(r'[\s._-]*(?:الموسم|موسم|season|sezon|الجزء|جزء|part)\s*[-_:#.]?\s*(?:الاول|الثاني|الثالث|الرابع|الخامس|السادس|السابع|الثامن|التاسع|العاشر|\d{1,3})',caseSensitive:false),'');
+    var title=value.trim().replaceAll('أ','ا').replaceAll('إ','ا').replaceAll('آ','ا')
+      .replaceAll('١','1').replaceAll('٢','2').replaceAll('٣','3').replaceAll('٤','4')
+      .replaceAll('٥','5').replaceAll('٦','6').replaceAll('٧','7').replaceAll('٨','8')
+      .replaceAll('٩','9').replaceAll('٠','0');
+    title=title.replaceAll(RegExp(r'[\s._-]*(?:الموسم|موسم|season|sezon|الجزء|جزء|part)\s*[-_:#.]?\s*(?:الاول|الاولى|الثاني|الثانية|الثالث|الثالثة|الرابع|الرابعة|الخامس|الخامسة|السادس|السادسة|السابع|السابعة|الثامن|الثامنة|التاسع|التاسعة|العاشر|العاشرة|first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|\d{1,3})',caseSensitive:false),'');
     title=title.replaceAll(RegExp(r'\bS\s*[-_.#]?\s*\d{1,3}\b',caseSensitive:false),'');
     title=title.replaceAll(RegExp(r'\b\d{1,3}\s*\.?\s*(?:season|sezon)\b',caseSensitive:false),'');
     return title.replaceAll(RegExp(r'[\s\-_.:|]+$'),'').trim();
@@ -153,8 +160,12 @@ class _SimilarContentManagementPageState extends State<SimilarContentManagementP
     }
     return grouped.values.where((items) {
       if(items.length<2)return false;
-      final actualSeasonNumbers=items.map(_explicitSeasonNumber).whereType<int>().toSet();
-      // Never auto-merge identical-title records unless distinct season/part numbers prove they belong together.
+      // Automatic grouping is intentionally conservative: only explicit season/part
+      // markers in the title or source URL can prove that records are one series.
+      // A seasons-table row (often numbered 1 on every imported record) is not proof.
+      final actualSeasonNumbers=items.map((record)=>_variantNumber(
+        '${record['title']??''} ${record['source_page_url']??''}'))
+        .whereType<int>().toSet();
       return actualSeasonNumbers.length>1;
     }).toList();
   }
@@ -561,7 +572,10 @@ class _SimilarContentManagementPageState extends State<SimilarContentManagementP
 
   String _memberLabel(Map<String, dynamic> record, int order) {
     if (_type == 'series') {
-      final number = _recordSeasonNumber(record, order);
+      // Each member is a separate source record. When its title has no season
+      // marker, use its stable position instead of the first seasons-table row,
+      // which is commonly "1" on every imported record.
+      final number = _variantNumber('${record['title'] ?? ''} ${record['source_page_url'] ?? ''}') ?? order;
       return 'الموسم $number';
     }
     final number = _variantNumber('${record['title'] ?? ''} ${record['source_page_url'] ?? ''}') ?? order;
