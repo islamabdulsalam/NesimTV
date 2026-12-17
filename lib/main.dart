@@ -6278,7 +6278,7 @@ class _ChannelsPackagesPageState extends State<ChannelsPackagesPage> {
   Widget build(BuildContext context) {
     if (widget.cinemaLaunch && (loading || starting)) {
       return const Scaffold(
-        backgroundColor: AppTheme.color('player_background'),
+        backgroundColor: Colors.black,
         body: Center(
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -9145,7 +9145,7 @@ void _toggleControlsLock() {
     return Directionality(
       textDirection: appLocaleNotifier.value.languageCode == 'ar' ? TextDirection.rtl : TextDirection.ltr,
       child: Scaffold(
-        backgroundColor: Colors.black,
+        backgroundColor: AppTheme.color('player_background'),
         body: GestureDetector(
                 behavior: HitTestBehavior.opaque,
                 onTap: _toggleControls,
