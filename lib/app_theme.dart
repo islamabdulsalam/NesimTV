@@ -76,6 +76,8 @@ class AppTheme {
 
     // ألوان مستقلة ومفصلة للمشغّل.
     'player_background': '#000000',
+    'player_primary': '#E50914',
+    'player_panel': '#191919',
     'player_button': '#E50914',
     'player_text': '#FFFFFF',
     'player_secondaryText': '#B3B3B3',
