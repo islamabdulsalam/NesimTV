@@ -7,8 +7,8 @@ import 'content_page_import_service.dart';
 /// Discovers public detail pages from a public category/listing page.
 /// It follows ordinary pagination only and never bypasses access controls.
 class ContentCategoryImportService {
-  static const int maxPages = 100;
-  static const int maxItems = 3000;
+  static const int maxPages = 5000;
+  static const int maxItems = 20000;
   static const int detailBatchSize = 50;
   static const int detailConcurrency = 4;
   static const int maxHtmlBytes = 2 * 1024 * 1024;
@@ -33,10 +33,16 @@ class ContentCategoryImportService {
     final isAkwamPaginatedSection =
         (current.host.toLowerCase() == 'akwam.ss' ||
             current.host.toLowerCase().endsWith('.akwam.ss')) &&
-        RegExp(r'^/(movies|series)/?$').hasMatch(current.path);
+        RegExp(r'^/(movies|series)(/|$)').hasMatch(current.path);
+    if (pageLimit != 0 && (pageLimit < 1 || pageLimit > 100)) {
+      throw Exception('عدد الصفحات يجب أن يكون بين 1 و100، أو اختر جلب القسم بالكامل');
+    }
 
     final sectionUri = current;
-    for (var page = 1; page <= pageLimit && candidates.length < itemLimit; page++) {
+    final fullSection = pageLimit == 0;
+    final pageCeiling = fullSection ? maxPages : pageLimit;
+    int? discoveredLastPage;
+    for (var page = 1; page <= pageCeiling && candidates.length < itemLimit; page++) {
       await onProgress?.call();
       final pageUri = isAkwamPaginatedSection
           ? sectionUri.replace(queryParameters: {
@@ -62,11 +68,18 @@ class ContentCategoryImportService {
         scanIncomplete = true;
         break;
       }
-      for (final candidate in _extractCards(html, pageUri, itemLimit)) {
+      final pageItems = _extractCards(html, pageUri, itemLimit);
+      for (final candidate in pageItems) {
         candidates.putIfAbsent(candidate['page_url'] as String, () => candidate);
         if (candidates.length >= itemLimit) break;
       }
-      if (isAkwamPaginatedSection) continue;
+      if (isAkwamPaginatedSection) {
+        if (!fullSection) continue;
+        discoveredLastPage ??= _findLastPageNumber(html, pageUri);
+        if (discoveredLastPage != null && page >= discoveredLastPage) break;
+        if (pageItems.isEmpty) break;
+        continue;
+      }
       final next = _findNextPage(html, pageUri);
       if (next == null || visitedPages.contains(next.toString())) break;
       current = next;
@@ -308,6 +321,70 @@ class ContentCategoryImportService {
 
   static Uri? _validatedCandidate(Uri base, String href) {
     try { return _validatedUri(base.resolve(href).toString()); } catch (_) { return null; }
+  }
+
+  static int? _findLastPageNumber(String html, Uri base) {
+    final pages = <int>[];
+    for (final match in RegExp(r'<a\b[^>]*>', caseSensitive: false).allMatches(html)) {
+      final attrs = _attributes(match.group(0)!);
+      final href = attrs['href'] ?? '';
+      if (href.isEmpty) continue;
+      final uri = _validatedCandidate(base, href);
+      if (uri == null || uri.host != base.host) continue;
+      final queryPage = int.tryParse(uri.queryParameters['page'] ?? '');
+      if (queryPage != null && queryPage > 0 && queryPage <= maxPages) {
+        pages.add(queryPage);
+      }
+      final pathMatch = RegExp(r'/(?:page|p)/(\d+)/?
+    for (final match in RegExp(r'<a\b[^>]*>', caseSensitive: false).allMatches(html)) {
+      final attrs = _attributes(match.group(0)!);
+      final rel = (attrs['rel'] ?? '').toLowerCase();
+      final label = _clean(attrs['aria-label'] ?? attrs['title'] ?? '');
+      final href = attrs['href'] ?? '';
+      if (href.isEmpty) continue;
+      final isNext = rel.split(RegExp(r'\s+')).contains('next') ||
+          RegExp(r'^(next|التالي|التالية|›|»|→)$', caseSensitive: false).hasMatch(label);
+      if (!isNext) continue;
+      final uri = _validatedCandidate(base, href);
+      if (uri != null && uri.host == base.host &&
+          !ContentPageImportService.isRejectedContentPage(uri.toString())) return uri;
+    }
+    return null;
+  }
+
+  static Map<String, String> _attributes(String tag) {
+    final result = <String, String>{};
+    final pattern = RegExp(r'''([a-zA-Z_:][-a-zA-Z0-9_:.]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))''');
+    for (final match in pattern.allMatches(tag)) {
+      result[match.group(1)!.toLowerCase()] = match.group(2) ?? match.group(3) ?? match.group(4) ?? '';
+    }
+    return result;
+  }
+
+  static String _clean(dynamic value) {
+    if (value == null) return '';
+    return value.toString().replaceAll(RegExp(r'<[^>]*>'), ' ')
+        .replaceAll('&amp;', '&').replaceAll('&quot;', '"')
+        .replaceAll('&#39;', "'").replaceAll('&nbsp;', ' ')
+        .replaceAll(RegExp(r'\s+'), ' ').trim();
+  }
+
+  static String _first(dynamic first, dynamic second) {
+    final a = first?.toString().trim() ?? '';
+    return a.isNotEmpty ? a : second?.toString().trim() ?? '';
+  }
+
+
+}
+, caseSensitive: false)
+          .firstMatch(uri.path);
+      final pathPage = int.tryParse(pathMatch?.group(1) ?? '');
+      if (pathPage != null && pathPage > 0 && pathPage <= maxPages) {
+        pages.add(pathPage);
+      }
+    }
+    if (pages.isEmpty) return null;
+    return pages.reduce((a, b) => a > b ? a : b);
   }
 
   static Uri? _findNextPage(String html, Uri base) {
