@@ -564,17 +564,32 @@ class ShamTVBackgroundImportService {
                     yearsCompatible;
               }).toList();
         var sameVariantAlreadyImported = false;
+        Map<String, dynamic>? autoMergeSeries;
         if (exactTitleMatches.isNotEmpty) {
           if (detectedSeason == null) {
             sameVariantAlreadyImported = true;
           } else if (type == 'series') {
-            for (final record in exactTitleMatches) {
+            // Auto-attach a clearly identified new season only when there is
+            // exactly one matching series. Never guess between duplicate titles.
+            if (exactTitleMatches.length == 1) {
+              final candidate = exactTitleMatches.single;
               final existingSeasons = await AuthService.client.from('seasons')
-                  .select('id').eq('series_id', record['id'].toString())
+                  .select('id').eq('series_id', candidate['id'].toString())
                   .eq('season_number', detectedSeason).limit(1);
-              if (existingSeasons.isNotEmpty) {
+              if (existingSeasons.isEmpty) {
+                autoMergeSeries = candidate;
+              } else {
                 sameVariantAlreadyImported = true;
-                break;
+              }
+            } else {
+              for (final record in exactTitleMatches) {
+                final existingSeasons = await AuthService.client.from('seasons')
+                    .select('id').eq('series_id', record['id'].toString())
+                    .eq('season_number', detectedSeason).limit(1);
+                if (existingSeasons.isNotEmpty) {
+                  sameVariantAlreadyImported = true;
+                  break;
+                }
               }
             }
           } else {
@@ -604,9 +619,11 @@ class ShamTVBackgroundImportService {
                 }
             ], parentColumn: 'movie_id', parentId: existingId);
           } else {
+            final seasonNumber = detectedSeason ?? 1;
+            await _ensureSeriesSeason(existingId, seasonNumber);
             await _saveAkwamEpisodes(
               existingId, itemUrl, job['publish'] == true,
-              seasonNumber: detectedSeason ?? 1,
+              seasonNumber: seasonNumber,
             );
           }
           for (final packageId in packages) {
@@ -616,6 +633,36 @@ class ShamTVBackgroundImportService {
             if (found.isEmpty) {
               await AuthService.client.from('content_package_items').insert({
                 'package_id': packageId, 'content_type': type, 'content_id': existingId,
+              });
+            }
+          }
+          job['imported'] = (job['imported'] as int) + 1;
+        } else if (autoMergeSeries != null) {
+          final existingId = autoMergeSeries['id'].toString();
+          final seasonNumber = detectedSeason!;
+          await _ensureSeriesSeason(existingId, seasonNumber);
+          await _saveAkwamEpisodes(
+            existingId, itemUrl, job['publish'] == true,
+            seasonNumber: seasonNumber,
+          );
+          if (job['monitor_series'] == true) {
+            final uri = Uri.tryParse(itemUrl);
+            if (uri != null && (uri.scheme == 'http' || uri.scheme == 'https') && uri.host.isNotEmpty) {
+              await AuthService.client.from('series_source_monitors').upsert({
+                'series_id': existingId, 'source_url': uri.toString(), 'source_host': uri.host,
+                'season_number': seasonNumber,
+                'check_interval_minutes': job['series_monitor_interval'] ?? 60,
+                'is_active': true,
+              }, onConflict: 'series_id,source_url');
+            }
+          }
+          for (final packageId in packages) {
+            final found = await AuthService.client.from('content_package_items')
+                .select('id').eq('package_id', packageId)
+                .eq('content_type', 'series').eq('content_id', existingId).limit(1);
+            if (found.isEmpty) {
+              await AuthService.client.from('content_package_items').insert({
+                'package_id': packageId, 'content_type': 'series', 'content_id': existingId,
               });
             }
           }
@@ -699,9 +746,11 @@ class ShamTVBackgroundImportService {
                 }, onConflict: 'series_id,source_url');
               }
             }
+            final seasonNumber = detectedSeason ?? 1;
+            await _ensureSeriesSeason(id, seasonNumber);
             await _saveAkwamEpisodes(
               id, item['page_url']?.toString() ?? '', job['publish'] == true,
-              seasonNumber: detectedSeason ?? 1,
+              seasonNumber: seasonNumber,
             );
           }
           known.add({
@@ -829,17 +878,32 @@ class ShamTVBackgroundImportService {
     duplicate['resolved'] = true; duplicate['resolution'] = action; duplicate['resolved_at'] = DateTime.now().toIso8601String();
     job['pending_duplicates'] = pending; job['updated_at'] = DateTime.now().toIso8601String(); job['message'] = 'تم تحديث قرارات العناصر المكررة'; await _save(job);
   }
+  static Future<String> _ensureSeriesSeason(String seriesId, int seasonNumber) async {
+    final existing = await AuthService.client.from('seasons').select('id')
+        .eq('series_id', seriesId).eq('season_number', seasonNumber).maybeSingle();
+    if (existing != null) return existing['id'].toString();
+    try {
+      final inserted = await AuthService.client.from('seasons').insert({
+        'series_id': seriesId,
+        'season_number': seasonNumber,
+        'name': 'الموسم ' + seasonNumber.toString(),
+      }).select('id').single();
+      return inserted['id'].toString();
+    } catch (_) {
+      // A concurrent import may have created the same season first.
+      final raced = await AuthService.client.from('seasons').select('id')
+          .eq('series_id', seriesId).eq('season_number', seasonNumber).maybeSingle();
+      if (raced == null) rethrow;
+      return raced['id'].toString();
+    }
+  }
+
   static Future<void> _saveAkwamEpisodes(String seriesId, String pageUrl, bool publish, {int seasonNumber = 1}) async {
     final uri = Uri.tryParse(pageUrl);
     if (uri == null || (uri.host.toLowerCase() != 'akwam.ss' &&
         !uri.host.toLowerCase().endsWith('.akwam.ss'))) return;
     final episodes = await ContentPageImportService.inspectAkwamSeries(pageUrl);
-    final oldSeason = await AuthService.client.from('seasons').select('id')
-        .eq('series_id', seriesId).eq('season_number', seasonNumber).maybeSingle();
-    final seasonId = oldSeason?['id']?.toString() ??
-        (await AuthService.client.from('seasons').insert({
-          'series_id': seriesId, 'season_number': seasonNumber, 'name': 'الموسم ' + seasonNumber.toString(),
-        }).select('id').single())['id'].toString();
+    final seasonId = await _ensureSeriesSeason(seriesId, seasonNumber);
     for (final episode in episodes) {
       final number = int.tryParse(episode['episode_number']?.toString() ?? '');
       if (number == null || number < 1) continue;
