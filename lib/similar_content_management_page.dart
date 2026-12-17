@@ -63,7 +63,7 @@ class _SimilarContentManagementPageState extends State<SimilarContentManagementP
 
   int _recordSeasonNumber(Map<String,dynamic> record,int fallback){
     return _seasonNumbers[record['id']?.toString()??''] ??
-      _variantNumber('\${record['title']??''} \${record['source_page_url']??''}') ?? fallback;
+      _variantNumber('${record['title']??''} ${record['source_page_url']??''}') ?? fallback;
   }
 
   String _baseTitle(String value){
@@ -198,7 +198,7 @@ class _SimilarContentManagementPageState extends State<SimilarContentManagementP
         final primary=members.first;
         final title=_baseTitle(primary['title']?.toString()??'');
         created.add({
-          'id':DateTime.now().microsecondsSinceEpoch.toString()+'_\${created.length}',
+          'id':DateTime.now().microsecondsSinceEpoch.toString()+'_${created.length}',
           'content_type':_type,'merge_mode':'automatic',
           'title':title.isEmpty?primary['title']:title,
           'poster_url':primary['poster_url'],'primary_id':primary['id'].toString(),
@@ -210,7 +210,7 @@ class _SimilarContentManagementPageState extends State<SimilarContentManagementP
       }
       if(created.isEmpty)throw StateError('لم يتم إنشاء مجموعات جديدة؛ ربما أُضيفت السجلات إلى مجموعات أخرى.');
       await _persistGroups([...allGroups,...created]);
-      if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('تم إنشاء \${created.length} مجموعة تلقائياً مع الحفاظ على جميع البيانات.')));
+      if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('تم إنشاء ${created.length} مجموعة تلقائياً مع الحفاظ على جميع البيانات.')));
       await _load();
     }catch(e){
       if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('تعذر تنفيذ الدمج التلقائي: $e')));
@@ -227,7 +227,7 @@ class _SimilarContentManagementPageState extends State<SimilarContentManagementP
     }
     final approved=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(
       backgroundColor:_panel,title:const Text('فك الدمج التلقائي للجميع'),
-      content:Text('سيتم فك \${automatic.length} مجموعة تلقائية في قسم \${_type=='series'?'المسلسلات':'الأفلام'} فقط. المجموعات اليدوية والسجلات والبوسترات والحلقات والسيرفرات ستبقى محفوظة.'),
+      content:Text('سيتم فك ${automatic.length} مجموعة تلقائية في قسم ${_type=='series'?'المسلسلات':'الأفلام'} فقط. المجموعات اليدوية والسجلات والبوسترات والحلقات والسيرفرات ستبقى محفوظة.'),
       actions:[
         TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('إلغاء')),
         FilledButton(style:FilledButton.styleFrom(backgroundColor:Colors.deepOrange),onPressed:()=>Navigator.pop(ctx,true),child:const Text('فك دمج الجميع'))
@@ -239,7 +239,7 @@ class _SimilarContentManagementPageState extends State<SimilarContentManagementP
       final latest=await _loadAllGroups();final before=latest.length;
       latest.removeWhere((g)=>g['content_type']?.toString()==_type && g['merge_mode']?.toString()=='automatic');
       await _persistGroups(latest);await _load();
-      if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('تم فك \${before-latest.length} مجموعة تلقائية دون حذف أي بيانات.')));
+      if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('تم فك ${before-latest.length} مجموعة تلقائية دون حذف أي بيانات.')));
     }catch(e){
       if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('تعذر فك الدمج التلقائي: $e')));
     }finally{if(mounted)setState(()=>_saving=false);}
