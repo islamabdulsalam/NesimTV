@@ -424,8 +424,8 @@ class _AdminPackagesPageState extends State<AdminPackagesPage> {
                 FilledButton.icon(
                   onPressed: () async {
                     Navigator.pop(dialogContext);
-                    final added = await _addChannelToPackage(item);
-                    if (added && mounted) await _openChannelPackage(item);
+                    final added = await _addChannelToPackage(package);
+                    if (added && mounted) await _openChannelPackage(package);
                   },
                   icon: const Icon(Icons.add),
                   label: const Text('إضافة قناة'),
