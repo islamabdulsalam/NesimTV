@@ -141,6 +141,7 @@ class AppTheme {
 
   static const Map<String, String> playerColorLabels = {
     'background': 'خلفية المشغّل',
+    'primary': 'اللون الأساسي وعنوان المشغّل',
     'button': 'أزرار المشغّل والأيقونات',
     'text': 'لون الكتابة',
     'secondaryText': 'النص الثانوي ورسائل الحالة',
