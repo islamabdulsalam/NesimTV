@@ -20,6 +20,7 @@ class _ContentImportPageState extends State<ContentImportPage> {
   final pageCount = TextEditingController(text: '1');
   final Set<String> selectedCategories = {};
   String type = 'movie';
+  bool fetchAllPages = false;
   final Set<String> packageIds = {};
   List<Map<String, dynamic>> packages = [];
   List<Map<String, dynamic>> items = [];
@@ -295,7 +296,7 @@ class _ContentImportPageState extends State<ContentImportPage> {
     }
     if (category.text.trim().isNotEmpty) _addCategoriesFromInput();
     final requestedUrl = url.text.trim();
-    final requestedPages = int.tryParse(pageCount.text.trim()) ?? 1;
+    final requestedPages = fetchAllPages ? 0 : (int.tryParse(pageCount.text.trim()) ?? 1);
     final chosen = useScannedItems
         ? items
             .where((item) => selected.contains(item['page_url']?.toString()))
@@ -313,8 +314,8 @@ class _ContentImportPageState extends State<ContentImportPage> {
       message('أدخل رابط القسم للاستيراد المباشر', true);
       return;
     }
-    if (requestedPages < 1 || requestedPages > 100) {
-      message('عدد الصفحات يجب أن يكون بين 1 و100', true);
+    if (!fetchAllPages && (requestedPages < 1 || requestedPages > 100)) {
+      message('عدد الصفحات يجب أن يكون بين 1 و100، أو اختر جلب القسم بالكامل', true);
       return;
     }
     if (useScannedItems && chosen.isEmpty) {
@@ -372,7 +373,7 @@ class _ContentImportPageState extends State<ContentImportPage> {
   }
 
   bool get _preflightReady {
-    final requestedPages = int.tryParse(pageCount.text.trim()) ?? 1;
+    final requestedPages = fetchAllPages ? 0 : (int.tryParse(pageCount.text.trim()) ?? 1);
     return _scannedCategoryUrl == url.text.trim() &&
         _scannedContentType == type &&
         _scannedPageLimit == requestedPages &&
@@ -386,13 +387,13 @@ class _ContentImportPageState extends State<ContentImportPage> {
     }
     if (category.text.trim().isNotEmpty) _addCategoriesFromInput();
     final requestedUrl = url.text.trim();
-    final requestedPages = int.tryParse(pageCount.text.trim()) ?? 1;
+    final requestedPages = fetchAllPages ? 0 : (int.tryParse(pageCount.text.trim()) ?? 1);
     if (requestedUrl.isEmpty) {
       message('أدخل رابط صفحة القسم', true);
       return;
     }
-    if (requestedPages < 1 || requestedPages > 100) {
-      message('عدد الصفحات يجب أن يكون بين 1 و100', true);
+    if (!fetchAllPages && (requestedPages < 1 || requestedPages > 100)) {
+      message('عدد الصفحات يجب أن يكون بين 1 و100، أو اختر جلب القسم بالكامل', true);
       return;
     }
     try {
@@ -1215,7 +1216,25 @@ class _ContentImportPageState extends State<ContentImportPage> {
               TextField(controller: url, textDirection: TextDirection.ltr,
                 style: TextStyle(color: AppTheme.text),
                 decoration: const InputDecoration(labelText: 'رابط صفحة القسم', hintText: 'https://example.com/indian-movies')),
-              const SizedBox(height: 12),
+              const SizedBox(height: 8),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                value: fetchAllPages,
+                activeColor: accent,
+                title: const Text('جلب القسم بالكامل'),
+                subtitle: const Text('اكتشاف آخر صفحة ومتابعة الجلب حتى نهاية القسم'),
+                onChanged: scanning || importing
+                    ? null
+                    : (value) => setState(() {
+                          fetchAllPages = value;
+                          items = [];
+                          selected.clear();
+                          _scannedCategoryUrl = null;
+                          _scannedContentType = null;
+                          _scannedPageLimit = null;
+                        }),
+              ),
+              const SizedBox(height: 4),
               TextField(
                 controller: pageCount,
                 keyboardType: TextInputType.number,
@@ -1225,7 +1244,7 @@ class _ContentImportPageState extends State<ContentImportPage> {
                   labelText: 'عدد الصفحات المطلوب استيرادها',
                   hintText: 'مثلاً 20 أو 30 (من 1 إلى 100)',
                 ),
-                enabled: !importing,
+                enabled: !importing && !fetchAllPages,
               ),
               const SizedBox(height: 12),
               DropdownButtonFormField<String>(
