@@ -2210,36 +2210,51 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
 
       await Future.wait(loadedPackages.map((package) async {
         final packageId = package['id'].toString();
-        final links = widget.contentType == 'series'
-            ? await AuthService.client
+        // Fetch package links in bounded pages. Series packages may contain
+        // thousands of records; avoid one unbounded response and a giant IN filter.
+        final links = <Map<String, dynamic>>[];
+        if (widget.contentType == 'series') {
+          for (var linkOffset = 0;; linkOffset += 500) {
+            final page = await AuthService.client
                 .from('content_package_items')
                 .select('content_id')
                 .eq('package_id', packageId)
                 .eq('content_type', widget.contentType)
                 .order('id')
-            : await AuthService.client
-                .from('content_package_items')
-                .select('content_id')
-                .eq('package_id', packageId)
-                .eq('content_type', widget.contentType)
-                .order('id')
-                .range(0, _packagePageSize - 1);
+                .range(linkOffset, linkOffset + 499);
+            links.addAll(page.map((row) => Map<String, dynamic>.from(row)));
+            if (page.length < 500) break;
+          }
+        } else {
+          final page = await AuthService.client
+              .from('content_package_items')
+              .select('content_id')
+              .eq('package_id', packageId)
+              .eq('content_type', widget.contentType)
+              .order('id')
+              .range(0, _packagePageSize - 1);
+          links.addAll(page.map((row) => Map<String, dynamic>.from(row)));
+        }
         final ids = links
             .map((row) => row['content_id'].toString())
             .where((id) => id.isNotEmpty)
+            .toSet()
             .toList();
         var items = <Map<String, dynamic>>[];
-        if (ids.isNotEmpty) {
+        // Keep each PostgREST IN filter short instead of sending every series ID.
+        const contentBatchSize = 50;
+        for (var start = 0; start < ids.length; start += contentBatchSize) {
+          final end = (start + contentBatchSize < ids.length)
+              ? start + contentBatchSize
+              : ids.length;
           final contentRows = await AuthService.client
               .from(tableName)
               .select()
-              .inFilter('id', ids)
+              .inFilter('id', ids.sublist(start, end))
               .eq('is_published', true);
-          items = contentRows
-              .map((row) => Map<String, dynamic>.from(row))
-              .toList()
-            ..sort((a, b) => _seriesDisplayDate(b).compareTo(_seriesDisplayDate(a)));
+          items.addAll(contentRows.map((row) => Map<String, dynamic>.from(row)));
         }
+        items.sort((a, b) => _seriesDisplayDate(b).compareTo(_seriesDisplayDate(a)));
         if (widget.contentType == 'series') {
           _allPackageSeriesContents[packageId] = items;
           items = items.take(_packagePageSize).toList();
