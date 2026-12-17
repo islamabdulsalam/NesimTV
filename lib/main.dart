@@ -7776,16 +7776,18 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
         final moved = orderedLinks.removeAt(from);
         orderedLinks.insert(to, moved);
 
-        for (var orderIndex = 0; orderIndex < orderedLinks.length; orderIndex++) {
-          final saved = await AuthService.client
-              .from('content_package_items')
-              .update({'sort_order': orderIndex})
-              .eq('id', valueOf(orderedLinks[orderIndex]['id']))
-              .select('id,sort_order');
-          if (saved.length != 1 ||
-              (saved.first['sort_order'] as num?)?.toInt() != orderIndex) {
-            throw StateError('لم يتم حفظ ترتيب القناة رقم ${orderIndex + 1}');
-          }
+        final orderedItemIds = orderedLinks
+            .map((row) => valueOf(row['id']))
+            .toList();
+        final rpcResult = await AuthService.client.rpc(
+          'reorder_channel_package_items',
+          params: {
+            'p_package_id': _selectedLivePackageId,
+            'p_item_ids': orderedItemIds,
+          },
+        );
+        if (rpcResult != true) {
+          throw StateError('قاعدة البيانات لم تؤكد حفظ ترتيب القنوات');
         }
 
         final verifiedRows = await AuthService.client
