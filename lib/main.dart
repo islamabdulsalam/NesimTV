@@ -2214,7 +2214,9 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
               .eq('content_type', widget.contentType)
               .inFilter('content_id', memberIds);
           final linkedIds = links.map((link) => valueOf(link['content_id'])).toSet();
-          if (memberIds.any((id) => !linkedIds.contains(id))) continue;
+          // A merged group belongs here when at least one member is linked to this package.
+          // Keep all group members together so seasons/parts remain accessible.
+          if (!memberIds.any(linkedIds.contains)) continue;
         }
         final missingIds = memberIds.where((id) => !byId.containsKey(id)).toList();
         for (var start = 0; start < missingIds.length; start += 50) {
