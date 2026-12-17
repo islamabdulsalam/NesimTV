@@ -4313,9 +4313,10 @@ class _DetailsPageState extends State<DetailsPage> {
 
   Future<void> _loadEpisodesForSeason(Map<String, dynamic> season) async {
     final id = season['id']?.toString() ?? '';
-    if (id.isEmpty || _episodesBySeason.containsKey(id) || _loadingEpisodeSeasons.contains(id)) return;
+    if (id.isEmpty) return;
+    setState(() => selectedSeasonId = id);
+    if (_episodesBySeason.containsKey(id) || _loadingEpisodeSeasons.contains(id)) return;
     setState(() {
-      selectedSeasonId = id;
       _loadingEpisodeSeasons.add(id);
       _episodeSeasonErrors.remove(id);
     });
@@ -4796,7 +4797,10 @@ class _DetailsPageState extends State<DetailsPage> {
   }
 
   Widget _seriesEpisodesSection() {
-    final selected = seasons.where((season) => season['id']?.toString() == selectedSeasonId).firstOrNull;
+    Map<String, dynamic>? selected;
+    for (final season in seasons) {
+      if (season['id']?.toString() == selectedSeasonId) { selected = season; break; }
+    }
     final selectedId = selectedSeasonId ?? '';
     final episodes = _episodesBySeason[selectedId] ?? const <Map<String, dynamic>>[];
     final loadingEpisodes = _loadingEpisodeSeasons.contains(selectedId);
