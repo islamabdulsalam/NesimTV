@@ -2219,11 +2219,12 @@ class _AdminPageState extends State<AdminPage> {
   }) async {
     final table = section == 'series' ? 'series' : 'channels';
     final payload = Map<String, dynamic>.from(item);
+    final managesChannelServers = section == 'channels' &&
+        payload.containsKey('_channel_servers');
     final channelServers = section == 'channels'
         ? (payload.remove('_channel_servers') as List? ?? [])
             .whereType<Map>()
             .map((row) => Map<String, dynamic>.from(row))
-            .where((row) => (row['stream_url']?.toString() ?? '').trim().isNotEmpty)
             .toList()
         : <Map<String, dynamic>>[];
     final uri = id == null
@@ -2238,20 +2239,21 @@ class _AdminPageState extends State<AdminPage> {
       throw Exception(_readError(response));
     }
     final savedId = id ?? _returnedRowId(response.body);
-    if (section == 'channels' && savedId != null && channelServers.isNotEmpty) {
+    if (section == 'channels' && savedId != null && managesChannelServers) {
       final existingRows = await AuthService.client
           .from('playback_servers')
-          .select('stream_url')
+          .select('id')
           .eq('channel_id', savedId);
-      final knownUrls = existingRows
-          .map((row) => row['stream_url']?.toString().trim() ?? '')
-          .where((url) => url.isNotEmpty)
+      final existingIds = existingRows
+          .map((row) => row['id'].toString())
           .toSet();
-      final rows = <Map<String, dynamic>>[];
-      for (final draft in channelServers) {
-        final rawUrl = draft['stream_url']?.toString().trim() ?? '';
-        final cleanUrl = rawUrl.replaceFirst(RegExp(r'[.]mp4#$'), '.mp4');
-        if (cleanUrl.isEmpty || !knownUrls.add(cleanUrl)) continue;
+      final keptIds = <String>{};
+      final inserts = <Map<String, dynamic>>[];
+      for (var index = 0; index < channelServers.length; index++) {
+        final draft = channelServers[index];
+        final cleanUrl = (draft['stream_url']?.toString() ?? '')
+            .trim().replaceFirst(RegExp(r'[.]mp4#$', caseSensitive: false), '.mp4');
+        if (cleanUrl.isEmpty) continue;
         final parsed = Uri.tryParse(cleanUrl);
         if (parsed == null ||
             (parsed.scheme != 'http' && parsed.scheme != 'https') ||
@@ -2259,23 +2261,30 @@ class _AdminPageState extends State<AdminPage> {
             parsed.userInfo.isNotEmpty) {
           throw Exception('رابط السيرفر غير صالح؛ استخدم رابط HTTP أو HTTPS صحيحاً');
         }
-        final serverName = draft['server_name']?.toString().trim() ?? '';
-        rows.add({
-          'channel_id': savedId,
-          'server_name': serverName.isNotEmpty ? serverName : 'سيرفر ${rows.length + 1}',
+        final name = draft['server_name']?.toString().trim() ?? '';
+        final values = <String, dynamic>{
+          'server_name': name.isNotEmpty ? name : 'سيرفر ${index + 1}',
           'stream_url': cleanUrl,
-          'sort_order': existingRows.length + rows.length,
-          'is_active': true,
-        });
-      }
-      if (rows.isNotEmpty) {
-        final inserted = await AuthService.client
-            .from('playback_servers')
-            .insert(rows)
-            .select('id,channel_id,server_name,stream_url');
-        if (inserted.length != rows.length) {
-          throw Exception('لم يتم حفظ جميع سيرفرات القناة؛ تحقق من البيانات ثم أعد المحاولة');
+          'sort_order': index,
+          'is_active': draft['is_active'] != false,
+        };
+        final draftId = draft['id']?.toString();
+        if (draftId != null && existingIds.contains(draftId)) {
+          await AuthService.client.from('playback_servers')
+              .update(values).eq('id', draftId).eq('channel_id', savedId);
+          keptIds.add(draftId);
+        } else {
+          inserts.add({'channel_id': savedId, ...values});
         }
+      }
+      final removedIds = existingIds.difference(keptIds);
+      if (removedIds.isNotEmpty) {
+        await AuthService.client.from('playback_servers')
+            .delete().inFilter('id', removedIds.toList())
+            .eq('channel_id', savedId);
+      }
+      if (inserts.isNotEmpty) {
+        await AuthService.client.from('playback_servers').insert(inserts);
       }
     }
     if (section == 'series' && savedId != null) {
@@ -2534,9 +2543,26 @@ final tmdbController = TextEditingController(
     final pageUrlController = TextEditingController(text: existing?['source_page_url']?.toString() ?? '');
     bool pageImportLoading = false;
     bool isLive = existing?['is_live'] != false;
-    final channelServerDrafts = <Map<String, String>>[
-      if (existing == null && !isSeries) {'server_name': '', 'stream_url': ''},
-    ];
+    final channelServerDrafts = <Map<String, dynamic>>[];
+    if (!isSeries && existing != null) {
+      try {
+        final savedServers = await AuthService.client
+            .from('playback_servers')
+            .select('id,server_name,stream_url,sort_order,is_active')
+            .eq('channel_id', existing['id'].toString())
+            .order('sort_order');
+        channelServerDrafts.addAll(savedServers.map((row) =>
+            Map<String, dynamic>.from(row)));
+      } catch (e) {
+        showMessage('تعذر تحميل سيرفرات القناة: $e', isError: true);
+      }
+    }
+    if (!isSeries && channelServerDrafts.isEmpty) {
+      channelServerDrafts.add({
+        'server_name': '',
+        'stream_url': existing?['stream_url']?.toString() ?? '',
+      });
+    }
     List<Map<String, dynamic>> importedAkwamEpisodes = [];
     String? episodeImportWarning;
     String? episodeImportSummary;
@@ -2734,7 +2760,7 @@ final result = await showDialog<Map<String, dynamic>>(
                         title: Text('قناة بث مباشر', style: TextStyle(color: adminText)),
                         onChanged: (value) => setDialogState(() => isLive = value),
                       ),
-                      if (existing == null)
+                      if (!isSeries)
                         ExpansionTile(
                           initiallyExpanded: true,
                           tilePadding: EdgeInsets.zero,
@@ -2862,14 +2888,15 @@ final result = await showDialog<Map<String, dynamic>>(
                     data.addAll({
                       'stream_url': existing?['stream_url']?.toString() ?? '',
                       'is_live': isLive,
-                      if (existing == null)
-                        '_channel_servers': channelServerDrafts
-                            .map((draft) => {
-                              'server_name': draft['server_name'] ?? '',
-                              'stream_url': draft['stream_url'] ?? '',
-                            })
-                            .where((draft) => (draft['stream_url'] ?? '').trim().isNotEmpty)
-                            .toList(),
+                      '_channel_servers': channelServerDrafts
+                          .map((draft) => {
+                            if (draft['id'] != null) 'id': draft['id'],
+                            'server_name': draft['server_name']?.toString() ?? '',
+                            'stream_url': draft['stream_url']?.toString() ?? '',
+                            'is_active': draft['is_active'] != false,
+                          })
+                          .where((draft) => (draft['stream_url'] ?? '').toString().trim().isNotEmpty)
+                          .toList(),
                     });
                   }
                   Navigator.pop(dialogContext, data);
