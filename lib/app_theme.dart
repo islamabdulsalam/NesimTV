@@ -74,6 +74,23 @@ class AppTheme {
     'settings_packageBorder': '#555555',
 
 
+    // ألوان مستقلة ومفصلة للمشغّل.
+    'player_background': '#000000',
+    'player_button': '#E50914',
+    'player_text': '#FFFFFF',
+    'player_secondaryText': '#B3B3B3',
+    'player_border': '#333333',
+    'player_channelBackground': '#191919',
+    'player_channelSelected': '#E50914',
+    'player_channelText': '#FFFFFF',
+    'player_selectedText': '#FFFFFF',
+    'player_divider': '#444444',
+    'player_serverBackground': '#191919',
+    'player_serverSelected': '#E50914',
+    'player_serverText': '#FFFFFF',
+    'player_serverSelectedText': '#FFFFFF',
+    'player_progress': '#E50914',
+
     // ألوان مستقلة للشريط السفلي.
     'bottomNavigation_background': '#191919',
     'bottomNavigation_primary': '#E50914',
@@ -105,6 +122,7 @@ class AppTheme {
     'settings': 'الإعدادات',
     'bottomNavigation': 'الشريط السفلي',
     'packageMenu': 'القائمة المنسدلة للباقات',
+    'player': 'المشغّل',
   };
 
   static const Map<String, String> colorLabels = {
@@ -117,6 +135,25 @@ class AppTheme {
     'border': 'الحدود والفواصل',
     'badge': 'الشارات والليبل',
     'packageBorder': 'حواف أزرار الباقات',
+  };
+
+  static const Map<String, String> playerColorLabels = {
+    'background': 'خلفية المشغّل',
+    'button': 'أزرار المشغّل والأيقونات',
+    'text': 'لون الكتابة',
+    'secondaryText': 'النص الثانوي ورسائل الحالة',
+    'border': 'حدود القوائم',
+    'channelBackground': 'خلفية قائمة القنوات',
+    'channelSelected': 'خلفية القناة المحددة',
+    'channelText': 'لون أسماء القنوات',
+    'selectedText': 'لون كتابة العنصر المحدد',
+    'divider': 'الفواصل بين القنوات والسيرفرات',
+    'serverBackground': 'خلفية قائمة السيرفرات',
+    'serverSelected': 'خلفية السيرفر المحدد',
+    'serverText': 'لون أسماء السيرفرات',
+    'serverSelectedText': 'لون اسم السيرفر المحدد',
+    'progress': 'شريط التقدم والتحكم',
+
   };
 
   static const String settingsSuffix = 'sham_tv';
