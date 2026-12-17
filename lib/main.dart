@@ -6070,7 +6070,7 @@ class _ChannelsPackagesPageState extends State<ChannelsPackagesPage> {
   Widget build(BuildContext context) {
     if (widget.cinemaLaunch && (loading || starting)) {
       return const Scaffold(
-        backgroundColor: Colors.black,
+        backgroundColor: AppTheme.color('player_background'),
         body: Center(
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -9107,7 +9107,7 @@ void _toggleControlsLock() {
                                                   children: [
                                                     Text(_currentChannelTitle, maxLines: 1, overflow: TextOverflow.ellipsis,
                                                       style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.bold)),
-                                                    Text('SHAM TV PLAYER', style: TextStyle(color: AppTheme.color('player_button'), fontSize: 9, letterSpacing: 2, fontWeight: FontWeight.w700)),
+                                                    Text('SHAM TV PLAYER', style: TextStyle(color: AppTheme.color('player_primary'), fontSize: 9, letterSpacing: 2, fontWeight: FontWeight.w700)),
                                                   ],
                                                 ),
                                               ),
@@ -9224,8 +9224,8 @@ void _toggleControlsLock() {
                                                   child: Slider(
                                                     value: current.clamp(0.0, max).toDouble(),
                                                     max: max,
-                                                    activeColor: AppTheme.color('player_button'),
-                                                    inactiveColor: Colors.white24,
+                                                    activeColor: AppTheme.color('player_progress'),
+                                                    inactiveColor: AppTheme.color('player_border'),
                                                     onChangeStart: duration == Duration.zero
                                                         ? null
                                                         : (value) {
@@ -9358,7 +9358,7 @@ void _toggleControlsLock() {
                       child: IgnorePointer(
                         ignoring: !_channelListVisible || _liveChannelQueue.isEmpty,
                         child: Material(
-                          color: Color.fromRGBO(13, 13, 13, _channelListOpacity),
+                          color: AppTheme.color('player_channelBackground').withOpacity(_channelListOpacity),
                           elevation: 18,
                           child: SafeArea(
                             child: Column(
@@ -9430,7 +9430,7 @@ void _toggleControlsLock() {
                                               return Padding(
                                                 padding: const EdgeInsets.only(bottom: 6),
                                                 child: Material(
-                                                  color: activePackage ? AppTheme.color('player_button').withOpacity(0.22) : Colors.white.withOpacity(0.04),
+                                                  color: activePackage ? AppTheme.color('player_channelSelected').withOpacity(0.22) : AppTheme.color('player_channelBackground').withOpacity(0.65),
                                                   borderRadius: BorderRadius.circular(7),
                                                   child: InkWell(
                                                     onTap: () => _selectLivePackageInPlayer(packageId),
@@ -9467,7 +9467,7 @@ void _toggleControlsLock() {
                                         appText('قناة ${index + 1}', 'Channel ${index + 1}', 'Kanal ${index + 1}'),
                                       );
                                       return Material(
-                                        color: active ? AppTheme.color('player_button').withOpacity(0.16) : Colors.transparent,
+                                        color: active ? AppTheme.color('player_channelSelected').withOpacity(0.16) : Colors.transparent,
                                         child: InkWell(
                                           onTap: () => _selectLiveChannelFromList(channel),
                                           onLongPress: AuthService.isAdmin ? () => _showLiveChannelActionsFromList(channel) : null,
