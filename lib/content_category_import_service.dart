@@ -68,6 +68,7 @@ class ContentCategoryImportService {
         scanIncomplete = true;
         break;
       }
+      final candidateCountBeforePage = candidates.length;
       final pageItems = _extractCards(html, pageUri, itemLimit);
       for (final candidate in pageItems) {
         candidates.putIfAbsent(candidate['page_url'] as String, () => candidate);
@@ -77,7 +78,7 @@ class ContentCategoryImportService {
         if (!fullSection) continue;
         discoveredLastPage ??= _findLastPageNumber(html, pageUri);
         if (discoveredLastPage != null && page >= discoveredLastPage) break;
-        if (pageItems.isEmpty) break;
+        if (pageItems.isEmpty || candidates.length == candidateCountBeforePage) break;
         continue;
       }
       final next = _findNextPage(html, pageUri);
