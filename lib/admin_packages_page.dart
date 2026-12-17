@@ -420,12 +420,165 @@ class _AdminPackagesPageState extends State<AdminPackagesPage> {
             ),
             actions: [
               TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('إغلاق')),
+              if (widget.contentType == 'channel')
+                FilledButton.icon(
+                  onPressed: () async {
+                    Navigator.pop(dialogContext);
+                    final added = await _addChannelToPackage(item);
+                    if (added && mounted) await _openChannelPackage(item);
+                  },
+                  icon: const Icon(Icons.add),
+                  label: const Text('إضافة قناة'),
+                ),
             ],
           ),
         ),
       );
     } catch (e) {
       if (mounted) _message('تعذر فتح قنوات الباقة: $e', isError: true);
+    }
+  }
+
+  Future<bool> _addChannelToPackage(Map<String, dynamic> packageItem) async {
+    final packageId = packageItem['id']?.toString() ?? '';
+    if (packageId.isEmpty) return false;
+
+    try {
+      final existingLinks = await AuthService.client
+          .from('content_package_items')
+          .select('content_id,sort_order')
+          .eq('package_id', packageId)
+          .eq('content_type', 'channel')
+          .order('sort_order')
+          .order('id');
+      final existingIds = existingLinks
+          .map((row) => row['content_id']?.toString() ?? '')
+          .where((id) => id.isNotEmpty)
+          .toSet();
+
+      final available = <Map<String, dynamic>>[];
+      for (var offset = 0;; offset += 500) {
+        final page = await AuthService.client
+            .from('channels')
+            .select('id,name,logo_url')
+            .order('name')
+            .order('id')
+            .range(offset, offset + 499);
+        available.addAll(page
+            .map((row) => Map<String, dynamic>.from(row))
+            .where((channel) => !existingIds.contains(channel['id'].toString())));
+        if (page.length < 500) break;
+      }
+
+      if (!mounted) return false;
+      if (available.isEmpty) {
+        _message('كل القنوات الموجودة مضافة مسبقاً إلى هذه الباقة');
+        return false;
+      }
+
+      final searchController = TextEditingController();
+      final selected = await showDialog<Map<String, dynamic>>(
+        context: context,
+        builder: (dialogContext) => StatefulBuilder(
+          builder: (dialogContext, setDialogState) {
+            final query = searchController.text.trim().toLowerCase();
+            final filtered = available.where((channel) =>
+                (channel['name']?.toString() ?? '').toLowerCase().contains(query))
+                .toList();
+            return Directionality(
+              textDirection: TextDirection.rtl,
+              child: AlertDialog(
+                backgroundColor: packagePanel,
+                title: Text('إضافة قناة إلى ${packageItem['name'] ?? 'الباقة'}',
+                    style: TextStyle(color: packageGold)),
+                content: SizedBox(
+                  width: 520,
+                  height: 480,
+                  child: Column(
+                    children: [
+                      TextField(
+                        controller: searchController,
+                        autofocus: true,
+                        style: TextStyle(color: AppTheme.text),
+                        decoration: InputDecoration(
+                          hintText: 'ابحث عن اسم القناة',
+                          prefixIcon: Icon(Icons.search, color: packageGold),
+                        ),
+                        onChanged: (_) => setDialogState(() {}),
+                      ),
+                      const SizedBox(height: 10),
+                      Expanded(
+                        child: filtered.isEmpty
+                            ? Center(child: Text('لا توجد قنوات مطابقة',
+                                style: TextStyle(color: AppTheme.secondaryText)))
+                            : ListView.builder(
+                                itemCount: filtered.length,
+                                itemBuilder: (context, index) {
+                                  final channel = filtered[index];
+                                  return ListTile(
+                                    key: ValueKey(channel['id']),
+                                    title: Text(channel['name']?.toString() ?? 'قناة',
+                                        style: TextStyle(color: AppTheme.text)),
+                                    trailing: Icon(Icons.add_circle_outline,
+                                        color: packageGold),
+                                    onTap: () => Navigator.pop(dialogContext, channel),
+                                  );
+                                },
+                              ),
+                      ),
+                    ],
+                  ),
+                ),
+                actions: [
+                  TextButton(
+                    onPressed: () => Navigator.pop(dialogContext),
+                    child: Text('إلغاء',
+                        style: TextStyle(color: AppTheme.secondaryText)),
+                  ),
+                ],
+              ),
+            );
+          },
+        ),
+      );
+      searchController.dispose();
+      if (selected == null) return false;
+
+      final channelId = selected['id'].toString();
+      final duplicate = await AuthService.client
+          .from('content_package_items')
+          .select('id')
+          .eq('package_id', packageId)
+          .eq('content_type', 'channel')
+          .eq('content_id', channelId)
+          .limit(1);
+      if (duplicate.isNotEmpty) {
+        _message('هذه القناة موجودة مسبقاً في الباقة');
+        return false;
+      }
+
+      final maxOrder = existingLinks.fold<int>(-1, (current, row) {
+        final value = row['sort_order'];
+        final order = value is num ? value.toInt() : int.tryParse('$value') ?? -1;
+        return order > current ? order : current;
+      });
+      final inserted = await AuthService.client
+          .from('content_package_items')
+          .insert({
+            'package_id': packageId,
+            'content_type': 'channel',
+            'content_id': channelId,
+            'sort_order': maxOrder + 1,
+          })
+          .select('id,content_id,sort_order');
+      if (inserted.length != 1) {
+        throw Exception('لم يتم تأكيد إضافة القناة إلى الباقة');
+      }
+      if (mounted) _message('تمت إضافة قناة ${selected['name'] ?? ''} إلى الباقة');
+      return true;
+    } catch (e) {
+      if (mounted) _message('تعذرت إضافة القناة إلى الباقة: $e', isError: true);
+      return false;
     }
   }
 
