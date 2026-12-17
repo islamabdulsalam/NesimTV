@@ -6989,13 +6989,13 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
             children: [
               Padding(
                 padding: const EdgeInsets.all(14),
-                child: Text('جودة البث', style: TextStyle(color: gold, fontWeight: FontWeight.bold, fontSize: 15)),
+                child: Text('جودة البث', style: TextStyle(color: AppTheme.color('player_button'), fontWeight: FontWeight.bold, fontSize: 15)),
               ),
               ListTile(
                 dense: true,
                 title: Text(appText('تلقائي', 'Auto', 'Otomatik'), textAlign: TextAlign.center,
                   style: const TextStyle(color: Colors.white)),
-                trailing: player.state.track.video.id == 'auto' ? Icon(Icons.check_circle, color: gold) : null,
+                trailing: player.state.track.video.id == 'auto' ? Icon(Icons.check_circle, color: AppTheme.color('player_button')) : null,
                 onTap: () => Navigator.pop(sheetContext, 'auto'),
               ),
               for (final track in tracks)
@@ -7003,7 +7003,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
                   dense: true,
                   title: Text(_dashQualityLabel(track), textAlign: TextAlign.center,
                     style: const TextStyle(color: Colors.white)),
-                  trailing: player.state.track.video.id == track.id ? Icon(Icons.check_circle, color: gold) : null,
+                  trailing: player.state.track.video.id == track.id ? Icon(Icons.check_circle, color: AppTheme.color('player_button')) : null,
                   onTap: () => Navigator.pop(sheetContext, track),
                 ),
             ],
@@ -7439,20 +7439,20 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
             children: [
               Padding(
                 padding: const EdgeInsets.all(14),
-                child: Text('جودة البث', style: TextStyle(color: gold, fontWeight: FontWeight.bold, fontSize: 15)),
+                child: Text('جودة البث', style: TextStyle(color: AppTheme.color('player_button'), fontWeight: FontWeight.bold, fontSize: 15)),
               ),
               ListTile(
                 dense: true,
                 title: Text(appText('افتراضي المصدر', 'Source default', 'Kaynak varsayılanı'),
                   textAlign: TextAlign.center, style: const TextStyle(color: Colors.white)),
-                trailing: _selectedQualityVariant == null ? Icon(Icons.check_circle, color: gold) : null,
+                trailing: _selectedQualityVariant == null ? Icon(Icons.check_circle, color: AppTheme.color('player_button')) : null,
                 onTap: () => Navigator.pop(sheetContext, 'auto'),
               ),
               for (final quality in _qualityVariants)
                 ListTile(
                   dense: true,
                   title: Text(quality.label, textAlign: TextAlign.center, style: const TextStyle(color: Colors.white)),
-                  trailing: _selectedQualityVariant?.url == quality.url ? Icon(Icons.check_circle, color: gold) : null,
+                  trailing: _selectedQualityVariant?.url == quality.url ? Icon(Icons.check_circle, color: AppTheme.color('player_button')) : null,
                   onTap: () => Navigator.pop(sheetContext, quality),
                 ),
             ],
@@ -7629,11 +7629,11 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
     var packageId = _livePackages.any((p) => valueOf(p['id']) == _selectedLivePackageId) ? _selectedLivePackageId : valueOf(_livePackages.first['id']);
     final result = await showDialog<Map<String,String>>(context: context, builder: (dialogContext) => StatefulBuilder(
       builder: (dialogContext, setDialogState) => AlertDialog(
-        backgroundColor: const Color(0xFF191919), title: const Text('إضافة قناة جديدة', style: TextStyle(color: Colors.white)),
+        backgroundColor: AppTheme.color('player_panel'), title: const Text('إضافة قناة جديدة', style: TextStyle(color: Colors.white)),
         content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
           TextField(controller: nameController, style: const TextStyle(color: Colors.white), decoration: const InputDecoration(labelText: 'اسم القناة')),
           TextField(controller: urlController, style: const TextStyle(color: Colors.white), keyboardType: TextInputType.url, decoration: const InputDecoration(labelText: 'رابط البث')),
-          DropdownButtonFormField<String>(value: packageId, dropdownColor: const Color(0xFF252525), decoration: const InputDecoration(labelText: 'الباقة'),
+          DropdownButtonFormField<String>(value: packageId, dropdownColor: AppTheme.color('player_channelBackground'), decoration: const InputDecoration(labelText: 'الباقة'),
             items: _livePackages.map((p) => DropdownMenuItem(value: valueOf(p['id']), child: Text(valueOf(p['name']), style: const TextStyle(color: Colors.white)))).toList(),
             onChanged: (v) { if (v != null) setDialogState(() => packageId = v); }),
         ])),
@@ -7660,7 +7660,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
   Future<String?> _askLiveText(String title, String initial) async {
     final c = TextEditingController(text: initial);
     final result = await showDialog<String>(context: context, builder: (ctx) => AlertDialog(
-      backgroundColor: const Color(0xFF191919),
+      backgroundColor: AppTheme.color('player_panel'),
       title: Text(title, style: const TextStyle(color: Colors.white)),
       content: TextField(controller: c, autofocus: true, style: const TextStyle(color: Colors.white)),
       actions: [
@@ -7813,7 +7813,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
     final data = await showDialog<Map<String, dynamic>>(context: context, builder: (d) => StatefulBuilder(
       builder: (d, refresh) => Directionality(textDirection: TextDirection.rtl, child: AlertDialog(
         backgroundColor: AppTheme.color('player_serverBackground'),
-        title: Text(existing == null ? 'إضافة سيرفر' : 'تعديل السيرفر', style: TextStyle(color: gold)),
+        title: Text(existing == null ? 'إضافة سيرفر' : 'تعديل السيرفر', style: TextStyle(color: AppTheme.color('player_button'))),
         content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
           TextField(controller: name, decoration: const InputDecoration(labelText: 'اسم السيرفر')),
           TextField(controller: url, keyboardType: TextInputType.url, decoration: const InputDecoration(labelText: 'رابط التشغيل')),
@@ -7844,14 +7844,14 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
   Future<void> _showLiveChannelActions(int index) async {
     if (!AuthService.isAdmin || index < 0 || index >= _liveChannelQueue.length) return;
     final channel = _liveChannelQueue[index];
-    final action = await showModalBottomSheet<String>(context: context, backgroundColor: const Color(0xFF191919),
+    final action = await showModalBottomSheet<String>(context: context, backgroundColor: AppTheme.color('player_panel'),
       builder: (ctx) => SafeArea(child: Column(mainAxisSize: MainAxisSize.min, children: [
-        ListTile(leading: Icon(Icons.dns_rounded, color: gold), title: const Text('إدارة سيرفرات القناة', style: TextStyle(color: Colors.white)), onTap: () => Navigator.pop(ctx, 'servers')),
+        ListTile(leading: Icon(Icons.dns_rounded, color: AppTheme.color('player_button')), title: const Text('إدارة سيرفرات القناة', style: TextStyle(color: Colors.white)), onTap: () => Navigator.pop(ctx, 'servers')),
         ListTile(title: const Text('تغيير اسم القناة', style: TextStyle(color: Colors.white)), onTap: () => Navigator.pop(ctx, 'rename')),
         ListTile(title: const Text('نقل إلى باقة أخرى', style: TextStyle(color: Colors.white)), onTap: () => Navigator.pop(ctx, 'move')),
         ListTile(title: const Text('رفع القناة للأعلى', style: TextStyle(color: Colors.white)), onTap: () => Navigator.pop(ctx, 'up')),
         ListTile(title: const Text('تنزيل القناة للأسفل', style: TextStyle(color: Colors.white)), onTap: () => Navigator.pop(ctx, 'down')),
-        ListTile(leading: Icon(_hiddenLiveChannelIds.contains(valueOf(channel['id'])) ? Icons.visibility_rounded : Icons.visibility_off_rounded, color: gold), title: Text(_hiddenLiveChannelIds.contains(valueOf(channel['id'])) ? 'إظهار القناة للمستخدمين' : 'إخفاء القناة عن المستخدمين', style: const TextStyle(color: Colors.white)), onTap: () => Navigator.pop(ctx, 'toggle_hidden')),
+        ListTile(leading: Icon(_hiddenLiveChannelIds.contains(valueOf(channel['id'])) ? Icons.visibility_rounded : Icons.visibility_off_rounded, color: AppTheme.color('player_button')), title: Text(_hiddenLiveChannelIds.contains(valueOf(channel['id'])) ? 'إظهار القناة للمستخدمين' : 'إخفاء القناة عن المستخدمين', style: const TextStyle(color: Colors.white)), onTap: () => Navigator.pop(ctx, 'toggle_hidden')),
       ])));
     if (action == null || !mounted) return;
     final id = valueOf(channel['id']);
@@ -7872,7 +7872,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
           final choice = await showDialog<String>(
             context: context,
             builder: (ctx) => AlertDialog(
-              backgroundColor: const Color(0xFF191919),
+              backgroundColor: AppTheme.color('player_panel'),
               title: const Text('الاسم موجود مسبقاً', style: TextStyle(color: Colors.white)),
               content: Text('توجد قناة باسم «$name». كيف تريد المتابعة؟',
                   style: const TextStyle(color: Colors.white70)),
@@ -7903,7 +7903,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
         final targets = _livePackages.where((p) => valueOf(p['id']) != _selectedLivePackageId).toList();
         if (targets.isEmpty) { _message('لا توجد باقات أخرى'); return; }
         final target = await showDialog<Map<String,dynamic>>(context: context, builder: (ctx) => SimpleDialog(
-          backgroundColor: const Color(0xFF191919), title: const Text('اختر الباقة', style: TextStyle(color: Colors.white)),
+          backgroundColor: AppTheme.color('player_panel'), title: const Text('اختر الباقة', style: TextStyle(color: Colors.white)),
           children: targets.map((p) => SimpleDialogOption(onPressed: () => Navigator.pop(ctx,p),
             child: Text(valueOf(p['name']), style: const TextStyle(color: Colors.white)))).toList()));
         if (target == null) return;
@@ -7951,12 +7951,12 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
 
   Future<void> _showLivePackageActions(Map<String,dynamic> package) async {
     if (!AuthService.isAdmin) return;
-    final action = await showModalBottomSheet<String>(context: context, backgroundColor: const Color(0xFF191919),
+    final action = await showModalBottomSheet<String>(context: context, backgroundColor: AppTheme.color('player_panel'),
       builder: (ctx) => SafeArea(child: Column(mainAxisSize: MainAxisSize.min, children: [
         ListTile(title: const Text('تغيير اسم الباقة', style: TextStyle(color: Colors.white)), onTap: () => Navigator.pop(ctx,'rename')),
         ListTile(title: const Text('رفع الباقة للأعلى', style: TextStyle(color: Colors.white)), onTap: () => Navigator.pop(ctx,'up')),
         ListTile(title: const Text('تنزيل الباقة للأسفل', style: TextStyle(color: Colors.white)), onTap: () => Navigator.pop(ctx,'down')),
-        ListTile(leading: Icon(_hiddenLivePackageIds.contains(valueOf(package['id'])) ? Icons.visibility_rounded : Icons.visibility_off_rounded, color: gold), title: Text(_hiddenLivePackageIds.contains(valueOf(package['id'])) ? 'إظهار الباقة للمستخدمين' : 'إخفاء الباقة عن المستخدمين', style: const TextStyle(color: Colors.white)), onTap: () => Navigator.pop(ctx,'toggle_hidden')),
+        ListTile(leading: Icon(_hiddenLivePackageIds.contains(valueOf(package['id'])) ? Icons.visibility_rounded : Icons.visibility_off_rounded, color: AppTheme.color('player_button')), title: Text(_hiddenLivePackageIds.contains(valueOf(package['id'])) ? 'إظهار الباقة للمستخدمين' : 'إخفاء الباقة عن المستخدمين', style: const TextStyle(color: Colors.white)), onTap: () => Navigator.pop(ctx,'toggle_hidden')),
       ])));
     if (action == null || !mounted) return;
     final id = valueOf(package['id']);
@@ -8615,7 +8615,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
                         visualDensity: const VisualDensity(vertical: -3),
                         contentPadding: EdgeInsets.zero,
                         title: Text('${speed}x', textAlign: TextAlign.center,
-                          style: TextStyle(color: player.state.rate == speed ? gold : Colors.white, fontSize: 13)),
+                          style: TextStyle(color: player.state.rate == speed ? AppTheme.color('player_button') : Colors.white, fontSize: 13)),
                         onTap: () => Navigator.pop(sheetContext, speed),
                       ),
                   ],
@@ -8687,7 +8687,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
                   shrinkWrap: true,
                   children: [
                     ListTile(title: Text(appText('مسار الصوت', 'Audio Track', 'Ses Parçası'), textAlign: TextAlign.center,
-                      style: TextStyle(color: gold, fontSize: 14, fontWeight: FontWeight.bold))),
+                      style: TextStyle(color: AppTheme.color('player_button'), fontSize: 14, fontWeight: FontWeight.bold))),
                     for (int index = 0; index < tracks.length; index++)
                       ListTile(
                         dense: true,
@@ -8736,11 +8736,11 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
                   shrinkWrap: true,
                   children: [
                     ListTile(title: Text(appText('الترجمة', 'Subtitles', 'Altyazılar'), textAlign: TextAlign.center,
-                      style: TextStyle(color: gold, fontSize: 14, fontWeight: FontWeight.bold))),
+                      style: TextStyle(color: AppTheme.color('player_button'), fontSize: 14, fontWeight: FontWeight.bold))),
                     ListTile(
                       dense: true,
                       visualDensity: const VisualDensity(vertical: -2),
-                      leading: Icon(Icons.folder_open_rounded, color: gold, size: 18),
+                      leading: Icon(Icons.folder_open_rounded, color: AppTheme.color('player_button'), size: 18),
                       title: Text(appText('تحميل ترجمة من الجهاز', 'Load Subtitle File', 'Cihazdan Altyazı Yükle'), textAlign: TextAlign.center,
                         style: TextStyle(color: Colors.white, fontSize: 12)),
                       onTap: () => Navigator.pop(sheetContext, '__local_subtitle__'),
@@ -8748,7 +8748,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
                     ListTile(
                       dense: true,
                       visualDensity: const VisualDensity(vertical: -2),
-                      leading: Icon(Icons.link_rounded, color: gold, size: 18),
+                      leading: Icon(Icons.link_rounded, color: AppTheme.color('player_button'), size: 18),
                       title: Text(appText('إضافة ترجمة من رابط', 'Load Subtitle from URL', 'URL ile Altyazı Yükle'), textAlign: TextAlign.center,
                         style: TextStyle(color: Colors.white, fontSize: 12)),
                       onTap: () => Navigator.pop(sheetContext, '__url_subtitle__'),
@@ -8846,7 +8846,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
       final enteredUrl = await showDialog<String>(
         context: context,
         builder: (dialogContext) => AlertDialog(
-          backgroundColor: const Color(0xFF202020),
+          backgroundColor: AppTheme.color('player_channelBackground'),
           title: Text(
             appText('رابط ملف الترجمة', 'Subtitle URL', 'Altyazı URL\'si'),
             style: TextStyle(color: Colors.white),
@@ -8866,7 +8866,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
               child: Text(appText('إلغاء', 'Cancel', 'İptal')),
             ),
             FilledButton(
-              style: FilledButton.styleFrom(backgroundColor: gold),
+              style: FilledButton.styleFrom(backgroundColor: AppTheme.color('player_button')),
               onPressed: () => Navigator.pop(dialogContext, urlController.text.trim()),
               child: Text(appText('تحميل', 'Load', 'Yükle')),
             ),
@@ -8906,7 +8906,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
 
   void _message(String message) {
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(message), backgroundColor: const Color(0xFF292929)),
+      SnackBar(content: Text(message), backgroundColor: AppTheme.color('player_serverBackground')),
     );
   }
 
@@ -8965,7 +8965,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
       child: Tooltip(
         message: name,
         child: Material(
-          color: active ? gold : Colors.black.withOpacity(0.62),
+          color: active ? AppTheme.color('player_button') : Colors.black.withOpacity(0.62),
           shape: const CircleBorder(),
           child: InkWell(
             customBorder: const CircleBorder(),
@@ -9108,7 +9108,7 @@ void _toggleControlsLock() {
                         child: Column(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            CircularProgressIndicator(color: gold),
+                            CircularProgressIndicator(color: AppTheme.color('player_button')),
                             const SizedBox(height: 14),
                             Text(
                               loadingMessage ?? 'جاري تشغيل المحتوى…',
@@ -9151,7 +9151,7 @@ void _toggleControlsLock() {
                               shape: const StadiumBorder(),
                               child: TextButton.icon(
                                 onPressed: _toggleControlsLock,
-                                icon: Icon(Icons.lock_open_rounded, color: gold),
+                                icon: Icon(Icons.lock_open_rounded, color: AppTheme.color('player_button')),
                                 label: Text(appText('فتح القفل', 'Unlock', 'Kilidi Aç'),
                                     style: TextStyle(color: Colors.white)),
                               ),
@@ -9198,7 +9198,7 @@ void _toggleControlsLock() {
                                               },
                                               icon: Icon(
                                                 _channelListVisible ? Icons.menu_open_rounded : Icons.menu_rounded,
-                                                color: gold, size: 27,
+                                                color: AppTheme.color('player_button'), size: 27,
                                               ),
                                             ),
                                           ),
@@ -9245,7 +9245,7 @@ void _toggleControlsLock() {
                                                   children: [
                                                     Text(_currentChannelTitle, maxLines: 1, overflow: TextOverflow.ellipsis,
                                                       style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.bold)),
-                                                    Text('SHAM TV PLAYER', style: TextStyle(color: gold, fontSize: 9, letterSpacing: 2, fontWeight: FontWeight.w700)),
+                                                    Text('SHAM TV PLAYER', style: TextStyle(color: AppTheme.color('player_button'), fontSize: 9, letterSpacing: 2, fontWeight: FontWeight.w700)),
                                                   ],
                                                 ),
                                               ),
@@ -9253,7 +9253,7 @@ void _toggleControlsLock() {
                                                 IconButton(
                                                   tooltip: 'تعديل طبقات البث لهذه القناة',
                                                   onPressed: _editCurrentChannelOverlay,
-                                                  icon: Icon(Icons.layers_rounded, color: gold, size: 22),
+                                                  icon: Icon(Icons.layers_rounded, color: AppTheme.color('player_button'), size: 22),
                                                 ),
                                             ],
                                           ),
@@ -9362,7 +9362,7 @@ void _toggleControlsLock() {
                                                   child: Slider(
                                                     value: current.clamp(0.0, max).toDouble(),
                                                     max: max,
-                                                    activeColor: gold,
+                                                    activeColor: AppTheme.color('player_button'),
                                                     inactiveColor: Colors.white24,
                                                     onChangeStart: duration == Duration.zero
                                                         ? null
@@ -9505,7 +9505,7 @@ void _toggleControlsLock() {
                                   padding: const EdgeInsets.fromLTRB(14, 12, 10, 10),
                                   child: Row(
                                     children: [
-                                      Icon(Icons.live_tv_rounded, color: gold, size: 21),
+                                      Icon(Icons.live_tv_rounded, color: AppTheme.color('player_button'), size: 21),
                                       const SizedBox(width: 9),
                                       Expanded(
                                         child: Text(
@@ -9519,8 +9519,8 @@ void _toggleControlsLock() {
                                       ),
                                       if (AuthService.isAdmin)
                                         PopupMenuButton<String>(
-                                          tooltip: 'إضافة', color: const Color(0xFF202020),
-                                          icon: Icon(Icons.add_circle_outline_rounded, color: gold),
+                                          tooltip: 'إضافة', color: AppTheme.color('player_channelBackground'),
+                                          icon: Icon(Icons.add_circle_outline_rounded, color: AppTheme.color('player_button')),
                                           onSelected: (value) { if (value == 'package') _addLivePackageFromPlayer(); if (value == 'channel') _addLiveChannelFromPlayer(); },
                                           itemBuilder: (_) => const [
                                             PopupMenuItem(value: 'package', child: Text('إضافة باقة', style: TextStyle(color: Colors.white))),
@@ -9535,7 +9535,7 @@ void _toggleControlsLock() {
                                     ],
                                   ),
                                 ),
-                                Divider(height: 1, color: gold.withOpacity(0.35)),
+                                Divider(height: 1, color: AppTheme.color('player_button').withOpacity(0.35)),
                                 Padding(
                                   padding: const EdgeInsets.fromLTRB(10, 8, 10, 4),
                                   child: TextField(
@@ -9544,7 +9544,7 @@ void _toggleControlsLock() {
                                     decoration: InputDecoration(
                                       hintText: 'ابحث عن قناة ضمن جميع الباقات...',
                                       hintStyle: const TextStyle(color: Colors.white54, fontSize: 12),
-                                      prefixIcon: Icon(Icons.search_rounded, color: gold, size: 20),
+                                      prefixIcon: Icon(Icons.search_rounded, color: AppTheme.color('player_button'), size: 20),
                                       isDense: true,
                                       filled: true,
                                       fillColor: Colors.white.withOpacity(0.07 * _channelListOpacity),
@@ -9568,7 +9568,7 @@ void _toggleControlsLock() {
                                               return Padding(
                                                 padding: const EdgeInsets.only(bottom: 6),
                                                 child: Material(
-                                                  color: activePackage ? gold.withOpacity(0.22 * _channelListOpacity) : Colors.white.withOpacity(0.04 * _channelListOpacity),
+                                                  color: activePackage ? AppTheme.color('player_button').withOpacity(0.22 * _channelListOpacity) : Colors.white.withOpacity(0.04 * _channelListOpacity),
                                                   borderRadius: BorderRadius.circular(7),
                                                   child: InkWell(
                                                     onTap: () => _selectLivePackageInPlayer(packageId),
@@ -9578,7 +9578,7 @@ void _toggleControlsLock() {
                                                       child: Row(
                                                         children: [
                                                           Expanded(child: Text(package['name']?.toString() ?? 'باقة', maxLines: 2, overflow: TextOverflow.ellipsis,
-                                                            style: TextStyle(color: activePackage ? gold : Colors.white, fontSize: 11, fontWeight: activePackage ? FontWeight.bold : FontWeight.normal))),
+                                                            style: TextStyle(color: activePackage ? AppTheme.color('player_button') : Colors.white, fontSize: 11, fontWeight: activePackage ? FontWeight.bold : FontWeight.normal))),
                                                           if (AuthService.isAdmin && _hiddenLivePackageIds.contains(packageId))
                                                             const Icon(Icons.visibility_off_rounded, color: Colors.orangeAccent, size: 14),
                                                         ],
@@ -9591,7 +9591,7 @@ void _toggleControlsLock() {
                                           ),
                                         ),
                                       if (widget.liveTvCinemaMode)
-                                        VerticalDivider(width: 1, color: gold.withOpacity(0.3)),
+                                        VerticalDivider(width: 1, color: AppTheme.color('player_button').withOpacity(0.3)),
                                       Expanded(
                                         child: ListView.separated(
                                           padding: const EdgeInsets.symmetric(vertical: 2),
@@ -9605,7 +9605,7 @@ void _toggleControlsLock() {
                                         appText('قناة ${index + 1}', 'Channel ${index + 1}', 'Kanal ${index + 1}'),
                                       );
                                       return Material(
-                                        color: active ? gold.withOpacity(0.16 * _channelListOpacity) : Colors.transparent,
+                                        color: active ? AppTheme.color('player_button').withOpacity(0.16 * _channelListOpacity) : Colors.transparent,
                                         child: InkWell(
                                           onTap: () => _selectLiveChannelFromList(channel),
                                           onLongPress: AuthService.isAdmin ? () => _showLiveChannelActionsFromList(channel) : null,
@@ -9614,7 +9614,7 @@ void _toggleControlsLock() {
                                             child: Row(
                                               children: [
                                                 if (active)
-                                                  Icon(Icons.equalizer_rounded, color: gold, size: 19)
+                                                  Icon(Icons.equalizer_rounded, color: AppTheme.color('player_button'), size: 19)
                                                 else
                                                   const Icon(Icons.play_arrow_rounded, color: Colors.white54, size: 19),
                                                 const SizedBox(width: 10),
@@ -9624,7 +9624,7 @@ void _toggleControlsLock() {
                                                     maxLines: 1,
                                                     overflow: TextOverflow.ellipsis,
                                                     style: TextStyle(
-                                                      color: active ? gold : Colors.white,
+                                                      color: active ? AppTheme.color('player_button') : Colors.white,
                                                       fontSize: _channelListFontSize,
                                                       fontWeight: active ? FontWeight.bold : FontWeight.w500,
                                                     ),
@@ -9636,7 +9636,7 @@ void _toggleControlsLock() {
                                                   onPressed: () => _toggleLiveFavorite(channel),
                                                   icon: Icon(
                                                     _favoriteLiveChannelIds.contains(valueOf(channel['id'])) ? Icons.star_rounded : Icons.star_border_rounded,
-                                                    color: gold,
+                                                    color: AppTheme.color('player_button'),
                                                     size: 19,
                                                   ),
                                                 ),
@@ -9646,7 +9646,7 @@ void _toggleControlsLock() {
                                                   Container(
                                                     width: 6,
                                                     height: 6,
-                                                    decoration: BoxDecoration(color: gold, shape: BoxShape.circle),
+                                                    decoration: BoxDecoration(color: AppTheme.color('player_button'), shape: BoxShape.circle),
                                                   ),
                                               ],
                                             ),
@@ -9681,7 +9681,7 @@ void _toggleControlsLock() {
                                     decoration: BoxDecoration(
                                       color: const Color(0xFF171717),
                                       borderRadius: BorderRadius.circular(20),
-                                      border: Border.all(color: gold.withOpacity(0.75), width: 1.2),
+                                      border: Border.all(color: AppTheme.color('player_button').withOpacity(0.75), width: 1.2),
                                       boxShadow: const [
                                         BoxShadow(color: Colors.black54, blurRadius: 24, spreadRadius: 2),
                                       ],
@@ -9691,11 +9691,11 @@ void _toggleControlsLock() {
                                       child: Column(
                                         mainAxisSize: MainAxisSize.min,
                                         children: [
-                                          Icon(Icons.waving_hand_rounded, color: gold, size: 34),
+                                          Icon(Icons.waving_hand_rounded, color: AppTheme.color('player_button'), size: 34),
                                           const SizedBox(height: 10),
                                           Text(
                                             'أهلاً وسهلاً بكم',
-                                            style: TextStyle(color: gold, fontSize: 20, fontWeight: FontWeight.bold),
+                                            style: TextStyle(color: AppTheme.color('player_button'), fontSize: 20, fontWeight: FontWeight.bold),
                                           ),
                                           const SizedBox(height: 14),
                                           Text(
@@ -9707,7 +9707,7 @@ void _toggleControlsLock() {
                                           CheckboxListTile(
                                             contentPadding: EdgeInsets.zero,
                                             value: _welcomeDontShowAgain,
-                                            activeColor: gold,
+                                            activeColor: AppTheme.color('player_button'),
                                             checkColor: Colors.black,
                                             controlAffinity: ListTileControlAffinity.leading,
                                             title: const Text(
@@ -9721,7 +9721,7 @@ void _toggleControlsLock() {
                                             width: double.infinity,
                                             child: ElevatedButton(
                                               style: ElevatedButton.styleFrom(
-                                                backgroundColor: gold,
+                                                backgroundColor: AppTheme.color('player_button'),
                                                 foregroundColor: Colors.black,
                                                 padding: const EdgeInsets.symmetric(vertical: 12),
                                                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
@@ -9754,7 +9754,7 @@ void _toggleControlsLock() {
     bool filled = false,
   }) {
     return Material(
-      color: filled ? gold.withOpacity(0.95) : Colors.black.withOpacity(0.35),
+      color: filled ? AppTheme.color('player_button').withOpacity(0.95) : Colors.black.withOpacity(0.35),
       shape: const CircleBorder(),
       child: InkWell(
         customBorder: const CircleBorder(),
