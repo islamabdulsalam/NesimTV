@@ -36,11 +36,11 @@ class _SimilarContentManagementPageState extends State<SimilarContentManagementP
         .replaceAll('٦', '6').replaceAll('٧', '7').replaceAll('٨', '8')
         .replaceAll('٩', '9');
     return normalizedDigits.toLowerCase()
-        .replaceAll(RegExp(r'[\\u064B-\\u065F\\u0670]'), '')
+        .replaceAll(RegExp(r'[\u064B-\u065F\u0670]'), '')
         .replaceAll('أ', 'ا').replaceAll('إ', 'ا').replaceAll('آ', 'ا')
         .replaceAll('ى', 'ي').replaceAll('ة', 'ه').replaceAll('ـ', '')
-        .replaceAll(RegExp(r'(?:الموسم|موسم|season|الجزء|جزء|part)\\s*[-_:#.]?\\s*(?:الاول|الثاني|الثالث|الرابع|الخامس|السادس|السابع|الثامن|التاسع|العاشر|\\d{1,3})?|\\bs\\s*[-_:#.]?\\s*\\d{1,3}\\b'), '')
-        .replaceAll(RegExp(r'[^a-z0-9\\u0600-\\u06FF]+'), '');
+        .replaceAll(RegExp(r'(?:الموسم|موسم|season|الجزء|جزء|part)\s*[-_:#.]?\s*(?:الاول|الثاني|الثالث|الرابع|الخامس|السادس|السابع|الثامن|التاسع|العاشر|\d{1,3})?|\bs\s*[-_:#.]?\s*\d{1,3}\b'), '')
+        .replaceAll(RegExp(r'[^a-z0-9\u0600-\u06FF]+'), '');
   }
 
   int? _variantNumber(String value) {
