@@ -1064,9 +1064,76 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         category.contains('anime');
   }
 
+  Future<List<Map<String, dynamic>>> _applyHomeSimilarGroups(
+    List<Map<String, dynamic>> sourceItems,
+    String contentType,
+  ) async {
+    try {
+      final row = await AuthService.client.from('app_settings')
+          .select('setting_value')
+          .eq('setting_key', 'similar_content_groups').maybeSingle();
+      final raw = row?['setting_value'];
+      final value = raw is Map
+          ? Map<String, dynamic>.from(raw)
+          : raw is String && raw.trim().isNotEmpty
+              ? Map<String, dynamic>.from(jsonDecode(raw) as Map)
+              : <String, dynamic>{};
+      final groups = (value['groups'] as List? ?? const [])
+          .whereType<Map>()
+          .map((g) => Map<String, dynamic>.from(g))
+          .where((g) => g['content_type']?.toString() == contentType)
+          .toList();
+      if (groups.isEmpty) return sourceItems;
+      final byId = <String, Map<String, dynamic>>{
+        for (final item in sourceItems)
+          if (valueOf(item['id']).isNotEmpty) valueOf(item['id']): item,
+      };
+      final replacements = <int, Map<String, dynamic>>{};
+      final hidden = <String>{};
+      for (final group in groups) {
+        final members = (group['members'] as List? ?? const [])
+            .whereType<Map>().map((m) => Map<String, dynamic>.from(m)).toList()
+          ..sort((a, b) => ((a['order'] as num?)?.toInt() ?? 0)
+              .compareTo((b['order'] as num?)?.toInt() ?? 0));
+        if (members.length < 2) continue;
+        final ids = members.map((m) => valueOf(m['id'])).toList();
+        if (ids.any((id) => id.isEmpty || !byId.containsKey(id))) continue;
+        final records = <Map<String, dynamic>>[];
+        for (var i = 0; i < members.length; i++) {
+          final member = Map<String, dynamic>.from(byId[ids[i]]!);
+          member['_groupOrder'] = (members[i]['order'] as num?)?.toInt() ?? i + 1;
+          member['_groupLabel'] = valueOf(members[i]['label'],
+              contentType == 'series' ? 'الموسم ${i + 1}' : 'الجزء ${i + 1}');
+          records.add(member);
+        }
+        final primary = byId[valueOf(group['primary_id'])] ?? records.first;
+        final firstIndex = sourceItems.indexWhere((item) => ids.contains(valueOf(item['id'])));
+        if (firstIndex < 0) continue;
+        replacements[firstIndex] = {
+          ...primary,
+          'title': valueOf(group['title'], valueOf(primary['title'])),
+          'poster_url': valueOf(group['poster_url'], valueOf(primary['poster_url'])),
+          '_isSimilarGroup': true,
+          '_similarGroupType': contentType,
+          '_similarGroupMembers': records,
+          '_isSeries': contentType == 'series',
+        };
+        hidden.addAll(ids);
+      }
+      final result = <Map<String, dynamic>>[];
+      for (var i = 0; i < sourceItems.length; i++) {
+        if (replacements[i] != null) result.add(replacements[i]!);
+        if (!hidden.contains(valueOf(sourceItems[i]['id']))) result.add(sourceItems[i]);
+      }
+      return result;
+    } catch (_) {
+      return sourceItems;
+    }
+  }
+
   void loadData() {
-    movies = SupabaseService.getMovies(limit: 10);
-    series = SupabaseService.getSeries(limit: 10);
+    movies = SupabaseService.getMovies(limit: 10).then((items) => _applyHomeSimilarGroups(items, 'movie'));
+    series = SupabaseService.getSeries(limit: 10).then((items) => _applyHomeSimilarGroups(items, 'series'));
     anime = _loadAnimeFromPackages();
     channels = SupabaseService.getChannels();
     featuredItems = Future.wait([movies, series]).then((lists) {
