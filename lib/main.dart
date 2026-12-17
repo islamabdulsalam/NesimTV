@@ -4271,67 +4271,78 @@ class _DetailsPageState extends State<DetailsPage> {
   }
 
   Future<void> _loadSeasons() async {
-    setState(() { seasonsLoading = true; seasonsError = null; });
+    setState(() { seasonsLoading=true; seasonsError=null; });
     try {
-      final loaded = <Map<String, dynamic>>[];
-      if (widget.item['_isSimilarGroup'] == true &&
-          widget.item['_similarGroupType']?.toString() == 'series') {
-        final members = (widget.item['_similarGroupMembers'] as List? ?? const [])
-            .whereType<Map>()
-            .map((member) => Map<String, dynamic>.from(member))
-            .toList()
-          ..sort((a, b) => ((a['_groupOrder'] as num?)?.toInt() ?? 0)
-              .compareTo((b['_groupOrder'] as num?)?.toInt() ?? 0));
-        for (final member in members) {
-          final id = member['id']?.toString() ?? '';
-          if (id.isEmpty) continue;
-          final rows = await SupabaseService.getSeasons(id);
-          for (final row in rows) {
-            loaded.add({
-              ...row,
-              '_sourceSeries': member,
-              '_groupLabel': valueOf(member['_groupLabel'], valueOf(member['title'], 'المسلسل')),
+      final loaded=<Map<String,dynamic>>[];
+      if(widget.item['_isSimilarGroup']==true && widget.item['_similarGroupType']?.toString()=='series'){
+        final members=(widget.item['_similarGroupMembers'] as List? ?? const [])
+          .whereType<Map>().map((m)=>Map<String,dynamic>.from(m)).toList()
+          ..sort((x,y)=>((x['_groupOrder'] as num?)?.toInt()??0).compareTo((y['_groupOrder'] as num?)?.toInt()??0));
+        final bySeason=<String,Map<String,dynamic>>{};
+        for(final member in members){
+          final seriesId=member['id']?.toString()??'';if(seriesId.isEmpty)continue;
+          final rows=await SupabaseService.getSeasons(seriesId);
+          for(final row in rows){
+            final number=int.tryParse(row['season_number']?.toString()??'');
+            final key=number==null?'record:\${row['id']}':'season:$number';
+            final virtual=bySeason.putIfAbsent(key,()=> {
+              'id':number==null?'merged-\${row['id']}':'merged-season-$number',
+              'season_number':number,
+              'name':number==null?valueOf(row['name'],'الموسم'):'الموسم $number',
+              '_sourceSeasonRows':<Map<String,dynamic>>[]
             });
+            (virtual['_sourceSeasonRows'] as List).add({'season':Map<String,dynamic>.from(row),'series':member});
           }
         }
-      } else {
-        final id = widget.item['id']?.toString();
-        if (id == null || id.isEmpty) return;
+        loaded.addAll(bySeason.values);
+        loaded.sort((x,y){
+          final nx=int.tryParse(x['season_number']?.toString()??'')??999999;
+          final ny=int.tryParse(y['season_number']?.toString()??'')??999999;
+          if(nx!=ny)return nx.compareTo(ny);
+          return valueOf(x['id']).compareTo(valueOf(y['id']));
+        });
+      }else{
+        final id=widget.item['id']?.toString();if(id==null||id.isEmpty)return;
         loaded.addAll(await SupabaseService.getSeasons(id));
+        loaded.sort((x,y)=>(int.tryParse(x['season_number']?.toString()??'')??999999)
+          .compareTo(int.tryParse(y['season_number']?.toString()??'')??999999));
       }
-      if (!mounted) return;
-      setState(() {
-        seasons = loaded;
-        selectedSeasonId = loaded.isNotEmpty ? loaded.first['id']?.toString() : null;
-      });
-      if (loaded.isNotEmpty) await _loadEpisodesForSeason(loaded.first);
-    } catch (e) {
-      if (!mounted) return;
-      setState(() => seasonsError = e.toString());
-    } finally {
-      if (mounted) setState(() => seasonsLoading = false);
-    }
+      if(!mounted)return;
+      setState(() { seasons=loaded;selectedSeasonId=loaded.isNotEmpty?loaded.first['id']?.toString():null; });
+      if(loaded.isNotEmpty)await _loadEpisodesForSeason(loaded.first);
+    }catch(e){
+      if(!mounted)return;setState(() { seasonsError=e.toString(); });
+    }finally{if(mounted)setState(() { seasonsLoading=false; });}
   }
 
   Future<void> _loadEpisodesForSeason(Map<String, dynamic> season) async {
-    final id = season['id']?.toString() ?? '';
-    if (id.isEmpty) return;
-    setState(() => selectedSeasonId = id);
-    if (_episodesBySeason.containsKey(id) || _loadingEpisodeSeasons.contains(id)) return;
-    setState(() {
-      _loadingEpisodeSeasons.add(id);
-      _episodeSeasonErrors.remove(id);
-    });
-    try {
-      final rows = await SupabaseService.getEpisodes(id);
-      if (!mounted) return;
-      setState(() => _episodesBySeason[id] = rows);
-    } catch (e) {
-      if (!mounted) return;
-      setState(() => _episodeSeasonErrors[id] = e.toString());
-    } finally {
-      if (mounted) setState(() => _loadingEpisodeSeasons.remove(id));
-    }
+    final id=season['id']?.toString()??'';if(id.isEmpty)return;
+    setState(()=>selectedSeasonId=id);
+    if(_episodesBySeason.containsKey(id)||_loadingEpisodeSeasons.contains(id))return;
+    setState(() { _loadingEpisodeSeasons.add(id);_episodeSeasonErrors.remove(id); });
+    try{
+      final sources=(season['_sourceSeasonRows'] as List? ?? const [])
+        .whereType<Map>().map((s)=>Map<String,dynamic>.from(s)).toList();
+      final rows=<Map<String,dynamic>>[];
+      if(sources.isNotEmpty){
+        for(final source in sources){
+          final sourceSeason=Map<String,dynamic>.from(source['season'] as Map);
+          final sourceSeries=Map<String,dynamic>.from(source['series'] as Map);
+          final sourceId=sourceSeason['id']?.toString()??'';if(sourceId.isEmpty)continue;
+          final episodes=await SupabaseService.getEpisodes(sourceId);
+          for(final episode in episodes){rows.add({...episode,'_sourceSeries':sourceSeries,'_sourceSeasonId':sourceId});}
+        }
+        rows.sort((x,y){
+          final nx=int.tryParse(x['episode_number']?.toString()??'')??999999;
+          final ny=int.tryParse(y['episode_number']?.toString()??'')??999999;
+          if(nx!=ny)return nx.compareTo(ny);
+          return valueOf(x['created_at']).compareTo(valueOf(y['created_at']));
+        });
+      }else{rows.addAll(await SupabaseService.getEpisodes(id));}
+      if(!mounted)return;setState(() { _episodesBySeason[id]=rows; });
+    }catch(e){
+      if(!mounted)return;setState(() { _episodeSeasonErrors[id]=e.toString(); });
+    }finally{if(mounted)setState(() { _loadingEpisodeSeasons.remove(id); });}
   }
 
   Future<void> _playSeasonEpisode(
@@ -4340,9 +4351,11 @@ class _DetailsPageState extends State<DetailsPage> {
     int index,
     Map<String, dynamic> season,
   ) async {
-    final source = season['_sourceSeries'] is Map
-        ? Map<String, dynamic>.from(season['_sourceSeries'] as Map)
-        : widget.item;
+    final source = episode['_sourceSeries'] is Map
+        ? Map<String, dynamic>.from(episode['_sourceSeries'] as Map)
+        : season['_sourceSeries'] is Map
+            ? Map<String, dynamic>.from(season['_sourceSeries'] as Map)
+            : widget.item;
     final posterUrl = valueOf(source['poster_url'], valueOf(widget.item['poster_url']));
     final episodeRecord = Map<String, dynamic>.from(episode);
     if (valueOf(episodeRecord['poster_url']).isEmpty) episodeRecord['poster_url'] = posterUrl;
@@ -4853,7 +4866,6 @@ class _DetailsPageState extends State<DetailsPage> {
                         final active = id == selectedSeasonId;
                         final seasonName = valueOf(season['name'],
                           appText('الموسم ${season['season_number']}', 'Season ${season['season_number']}', 'Sezon ${season['season_number']}'));
-                        final groupLabel = valueOf(season['_groupLabel']);
                         return Material(
                           color: active ? gold.withOpacity(0.18) : Colors.white.withOpacity(0.035),
                           borderRadius: BorderRadius.circular(8),
@@ -4863,7 +4875,7 @@ class _DetailsPageState extends State<DetailsPage> {
                             child: Padding(
                               padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 12),
                               child: Text(
-                                groupLabel.isEmpty ? seasonName : '$groupLabel\n$seasonName',
+                                seasonName,
                                 textAlign: TextAlign.center,
                                 maxLines: 3,
                                 overflow: TextOverflow.ellipsis,
