@@ -7553,23 +7553,23 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
     if (!mounted) return;
     await showDialog<void>(context: context, builder: (ctx) => StatefulBuilder(
       builder: (ctx, refresh) => Directionality(textDirection: TextDirection.rtl, child: AlertDialog(
-        backgroundColor: const Color(0xFF191919),
-        title: Text('سيرفرات ' + valueOf(channel['name']), style: TextStyle(color: gold)),
+        backgroundColor: AppTheme.color('player_serverBackground'),
+        title: Text('سيرفرات ' + valueOf(channel['name']), style: TextStyle(color: AppTheme.color('player_button'))),
         content: SizedBox(width: 560, height: 440, child: servers.isEmpty
           ? const Center(child: Text('لا توجد سيرفرات محفوظة', style: TextStyle(color: Colors.white70)))
           : ListView.builder(itemCount: servers.length, itemBuilder: (ctx, i) {
               final server = servers[i];
               return ListTile(dense: true,
-                title: Text(valueOf(server['server_name']), style: const TextStyle(color: Colors.white)),
-                subtitle: Text(valueOf(server['stream_url']), maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white60, fontSize: 11)),
+                title: Text(valueOf(server['server_name']), style: TextStyle(color: AppTheme.color('player_serverText'))),
+                subtitle: Text(valueOf(server['stream_url']), maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(color: AppTheme.color('player_secondaryText'), fontSize: 11)),
                 trailing: Wrap(spacing: 0, children: [
-                  IconButton(tooltip: 'تعديل', icon: Icon(Icons.edit, color: gold), onPressed: () async {
+                  IconButton(tooltip: 'تعديل', icon: Icon(Icons.edit, color: AppTheme.color('player_button')), onPressed: () async {
                     final saved = await _editLiveChannelServer(channelId, existing: server);
                     if (saved != null) refresh(() { servers[i] = saved; servers.sort((a,b) => ((a['sort_order'] as num?)?.toInt() ?? 0).compareTo((b['sort_order'] as num?)?.toInt() ?? 0)); });
                   }),
                   IconButton(tooltip: 'حذف', icon: const Icon(Icons.delete_outline, color: Colors.redAccent), onPressed: () async {
                     final yes = await showDialog<bool>(context: ctx, builder: (d) => AlertDialog(
-                      backgroundColor: const Color(0xFF191919), title: const Text('حذف السيرفر؟'),
+                      backgroundColor: AppTheme.color('player_serverBackground'), title: const Text('حذف السيرفر؟'),
                       actions: [TextButton(onPressed: () => Navigator.pop(d, false), child: const Text('إلغاء')), TextButton(onPressed: () => Navigator.pop(d, true), child: const Text('حذف'))]));
                     if (yes != true) return;
                     try { await AuthService.client.from('playback_servers').delete().eq('id', valueOf(server['id'])).eq('channel_id', channelId); refresh(() => servers.removeWhere((s) => valueOf(s['id']) == valueOf(server['id']))); }
@@ -7583,7 +7583,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
           FilledButton.icon(onPressed: () async {
             final saved = await _editLiveChannelServer(channelId);
             if (saved != null) refresh(() { servers.add(saved); servers.sort((a,b) => ((a['sort_order'] as num?)?.toInt() ?? 0).compareTo((b['sort_order'] as num?)?.toInt() ?? 0)); });
-          }, icon: const Icon(Icons.add), label: const Text('إضافة سيرفر')),
+          }, icon: Icon(Icons.add, color: AppTheme.color('player_text')), label: const Text('إضافة سيرفر'), style: FilledButton.styleFrom(backgroundColor: AppTheme.color('player_button'), foregroundColor: AppTheme.color('player_text'))),
         ],
       )),
     ));
@@ -7604,7 +7604,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
     var active = existing?['is_active'] != false;
     final data = await showDialog<Map<String, dynamic>>(context: context, builder: (d) => StatefulBuilder(
       builder: (d, refresh) => Directionality(textDirection: TextDirection.rtl, child: AlertDialog(
-        backgroundColor: const Color(0xFF191919),
+        backgroundColor: AppTheme.color('player_serverBackground'),
         title: Text(existing == null ? 'إضافة سيرفر' : 'تعديل السيرفر', style: TextStyle(color: gold)),
         content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
           TextField(controller: name, decoration: const InputDecoration(labelText: 'اسم السيرفر')),
