@@ -4221,49 +4221,6 @@ class _DetailsPageState extends State<DetailsPage> {
     );
   }
 
-  Widget _recommendationsSection() {
-    final category = valueOf(widget.item['category']);
-    if (category.isEmpty) return const SizedBox.shrink();
-    final currentId = widget.item['id']?.toString() ?? '';
-    return FutureBuilder<List<List<Map<String, dynamic>>>>(
-      future: Future.wait([SupabaseService.getMovies(), SupabaseService.getSeries()]),
-      builder: (context, snapshot) {
-        if (!snapshot.hasData) return const SizedBox.shrink();
-        final related = <Map<String, dynamic>>[];
-        for (final list in snapshot.data!) {
-          related.addAll(list.where((item) => valueOf(item['category']) == category && item['id']?.toString() != currentId));
-        }
-        final unique = <String, Map<String, dynamic>>{};
-        for (final item in related) { unique[item['id'].toString()] = item; }
-        final items = unique.values.take(10).toList();
-        if (items.isEmpty) return const SizedBox.shrink();
-        return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          const SizedBox(height: 22),
-          Text(appText('قد يعجبك أيضاً', 'You May Also Like', 'Bunları da Beğenebilirsiniz'), style: TextStyle(color: gold, fontSize: 18, fontWeight: FontWeight.bold)),
-          const SizedBox(height: 10),
-          SizedBox(height: 195, child: ListView.builder(
-            reverse: true, scrollDirection: Axis.horizontal, itemCount: items.length,
-            itemBuilder: (context, index) {
-              final relatedItem = items[index];
-              final isSeriesItem = relatedItem.containsKey('_isSeries') ? relatedItem['_isSeries'] == true : snapshot.data![1].any((e) => e['id'] == relatedItem['id']);
-              final posterUrl = valueOf(relatedItem['poster_url']);
-              return GestureDetector(
-                onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => DetailsPage(item: relatedItem, isSeries: isSeriesItem))),
-                child: Container(width: 112, margin: const EdgeInsets.only(left: 10), child: Column(children: [
-                  Expanded(child: ClipRRect(borderRadius: BorderRadius.circular(9), child: posterUrl.isEmpty
-                    ? Container(color: panel, child: Icon(Icons.movie, color: gold))
-                    : Image.network(posterUrl, width: 112, fit: BoxFit.cover, errorBuilder: (_, __, ___) => Container(color: panel, child: Icon(Icons.movie, color: gold))))),
-                  const SizedBox(height: 6),
-                  Text(valueOf(relatedItem['title']), maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: Colors.white, fontSize: 12)),
-                ])),
-              );
-            },
-          )),
-        ]);
-      },
-    );
-  }
-
   Future<void> _loadSeasons() async {
     final id = widget.item['id']?.toString();
     if (id == null || id.isEmpty) return;
@@ -4702,7 +4659,6 @@ class _DetailsPageState extends State<DetailsPage> {
         Text('${appText('الممثلون', 'Cast', 'Oyuncular')}: $cast', style: TextStyle(color: Colors.white70, fontSize: 13, height: 1.5)),
       ],
       const SizedBox(height: 18),
-      _recommendationsSection(),
     ]);
   }
 
