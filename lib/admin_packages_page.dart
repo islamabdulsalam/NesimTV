@@ -294,14 +294,30 @@ class _AdminPackagesPageState extends State<AdminPackagesPage> {
 
       if (result == null) return;
 
-      // Persist each channel link and verify that RLS actually updated exactly one row.
-      // sort_order is not unique, so a temporary negative-order phase is unnecessary.
+      // Save in two phases so every row gets a unique temporary position first.
+      // This prevents intermediate rows from sharing the same sort_order while the
+      // final order is being written.
       final expectedIds = result.map((row) => row['id'].toString()).toList();
       if (expectedIds.toSet().length != expectedIds.length) {
         throw Exception('قائمة القنوات تحتوي على عناصر مكررة؛ ألغِ العملية وأعد فتح الترتيب');
       }
 
-      for (var index = 0; index < result.length; index++) {
+      for (var index = 0; index < expectedIds.length; index++) {
+        final updated = await AuthService.client
+            .from('content_package_items')
+            .update({'sort_order': -(index + 1)})
+            .eq('id', expectedIds[index])
+            .eq('package_id', packageId)
+            .eq('content_type', 'channel')
+            .select('id,sort_order');
+        if (updated.length != 1 ||
+            updated.first['id'].toString() != expectedIds[index] ||
+            (updated.first['sort_order'] as num?)?.toInt() != -(index + 1)) {
+          throw Exception('تعذر تجهيز ترتيب القناة رقم ${index + 1} للحفظ');
+        }
+      }
+
+      for (var index = 0; index < expectedIds.length; index++) {
         final updated = await AuthService.client
             .from('content_package_items')
             .update({'sort_order': index})
@@ -312,33 +328,26 @@ class _AdminPackagesPageState extends State<AdminPackagesPage> {
         if (updated.length != 1 ||
             updated.first['id'].toString() != expectedIds[index] ||
             (updated.first['sort_order'] as num?)?.toInt() != index) {
-          throw Exception(
-            'لم يتم حفظ ترتيب القناة رقم ${index + 1}. تحقق من صلاحيات الإدارة ثم أعد المحاولة.',
-          );
+          throw Exception('لم يتم حفظ ترتيب القناة رقم ${index + 1}؛ تحقق من صلاحيات الإدارة');
         }
       }
 
-      // Read every channel link back (paginated) and verify the full saved order.
-      final savedRows = <Map<String, dynamic>>[];
-      for (var offset = 0;; offset += 500) {
-        final page = await AuthService.client
-            .from('content_package_items')
-            .select('id,sort_order')
-            .eq('package_id', packageId)
-            .eq('content_type', 'channel')
-            .order('sort_order')
-            .order('id')
-            .range(offset, offset + 499);
-        savedRows.addAll(page.map((row) => Map<String, dynamic>.from(row)));
-        if (page.length < 500) break;
-      }
-      final savedIds = savedRows.map((row) => row['id'].toString()).toList();
-      if (savedIds.length != expectedIds.length ||
-          !List.generate(
-            expectedIds.length,
-            (index) => savedIds[index] == expectedIds[index],
-          ).every((matches) => matches)) {
-        throw Exception('لم يطابق الترتيب المحفوظ الترتيب المطلوب؛ لم يتم تأكيد الحفظ');
+      // Verify values by row ID, not by relying on the database's ORDER BY result.
+      final savedRows = await AuthService.client
+          .from('content_package_items')
+          .select('id,sort_order')
+          .eq('package_id', packageId)
+          .eq('content_type', 'channel')
+          .inFilter('id', expectedIds);
+      final savedOrderById = <String, int>{
+        for (final row in savedRows)
+          row['id'].toString(): (row['sort_order'] as num).toInt(),
+      };
+      if (savedRows.length != expectedIds.length ||
+          expectedIds.asMap().entries.any(
+            (entry) => savedOrderById[entry.value] != entry.key,
+          )) {
+        throw Exception('التحقق من ترتيب القنوات فشل؛ لم يتم تأكيد الحفظ');
       }
 
       if (mounted) _message('تم حفظ ترتيب القنوات والتحقق منه');
