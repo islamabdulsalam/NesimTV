@@ -1116,7 +1116,20 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               .compareTo((b['order'] as num?)?.toInt() ?? 0));
         if (members.length < 2) continue;
         final ids = members.map((m) => valueOf(m['id'])).toList();
-        if (ids.any((id) => id.isEmpty || !byId.containsKey(id))) continue;
+        if (ids.any((id) => id.isEmpty)) continue;
+        final missingIds = ids.where((id) => !byId.containsKey(id)).toList();
+        final table = contentType == 'movie' ? 'movies' : 'series';
+        for (var start = 0; start < missingIds.length; start += 50) {
+          final end = start + 50 < missingIds.length ? start + 50 : missingIds.length;
+          final rows = await AuthService.client.from(table).select()
+              .inFilter('id', missingIds.sublist(start, end))
+              .eq('is_published', true);
+          for (final row in rows) {
+            final record = Map<String, dynamic>.from(row);
+            byId[valueOf(record['id'])] = record;
+          }
+        }
+        if (ids.any((id) => !byId.containsKey(id))) continue;
         final records = <Map<String, dynamic>>[];
         for (var i = 0; i < members.length; i++) {
           final member = Map<String, dynamic>.from(byId[ids[i]]!);
@@ -2306,8 +2319,9 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
   }
 
   Future<List<Map<String, dynamic>>> _applySimilarContentGroups(
-    List<Map<String, dynamic>> sourceItems,
-  ) async {
+    List<Map<String, dynamic>> sourceItems, {
+    String? packageId,
+  }) async {
     if (widget.contentType != 'movie' && widget.contentType != 'series') {
       return sourceItems;
     }
@@ -2356,9 +2370,28 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
               .compareTo((b['order'] as num?)?.toInt() ?? 0));
         if (members.length < 2) continue;
         final memberIds = members.map((m) => valueOf(m['id'])).toList();
-        if (memberIds.any((id) => id.isEmpty || !byId.containsKey(id))) {
-          continue;
+        if (memberIds.any((id) => id.isEmpty)) continue;
+        if (packageId != null) {
+          final links = await AuthService.client.from('content_package_items')
+              .select('content_id')
+              .eq('package_id', packageId)
+              .eq('content_type', widget.contentType)
+              .inFilter('content_id', memberIds);
+          final linkedIds = links.map((link) => valueOf(link['content_id'])).toSet();
+          if (memberIds.any((id) => !linkedIds.contains(id))) continue;
         }
+        final missingIds = memberIds.where((id) => !byId.containsKey(id)).toList();
+        for (var start = 0; start < missingIds.length; start += 50) {
+          final end = start + 50 < missingIds.length ? start + 50 : missingIds.length;
+          final rows = await AuthService.client.from(tableName).select()
+              .inFilter('id', missingIds.sublist(start, end))
+              .eq('is_published', true);
+          for (final row in rows) {
+            final record = Map<String, dynamic>.from(row);
+            byId[valueOf(record['id'])] = record;
+          }
+        }
+        if (memberIds.any((id) => !byId.containsKey(id))) continue;
         final records = <Map<String, dynamic>>[];
         for (var i = 0; i < members.length; i++) {
           final record = Map<String, dynamic>.from(byId[memberIds[i]]!);
@@ -2440,7 +2473,7 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
       final seen = current.map((item) => valueOf(item['id'])).toSet();
       current.addAll(items.where((item) => !seen.contains(valueOf(item['id']))));
       current.sort((a, b) => _seriesDisplayDate(b).compareTo(_seriesDisplayDate(a)));
-      packageContents[packageId] = await _applySimilarContentGroups(current);
+      packageContents[packageId] = await _applySimilarContentGroups(current, packageId: packageId);
       _packageOffsets[packageId] = offset + links.length;
       _packageHasMore[packageId] = links.length == _packagePageSize;
     } catch (e) {
@@ -2578,7 +2611,7 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
           items.addAll(contentRows.map((row) => Map<String, dynamic>.from(row)));
         }
         items.sort((a, b) => _seriesDisplayDate(b).compareTo(_seriesDisplayDate(a)));
-        items = await _applySimilarContentGroups(items);
+        items = await _applySimilarContentGroups(items, packageId: packageId);
         if (widget.contentType == 'series') {
           _allPackageSeriesContents[packageId] = items;
           items = items.take(_packagePageSize).toList();
