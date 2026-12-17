@@ -61,9 +61,13 @@ class _SimilarContentManagementPageState extends State<SimilarContentManagementP
     return null;
   }
 
-  int _recordSeasonNumber(Map<String,dynamic> record,int fallback){
+  int? _explicitSeasonNumber(Map<String,dynamic> record){
     return _seasonNumbers[record['id']?.toString()??''] ??
-      _variantNumber('${record['title']??''} ${record['source_page_url']??''}') ?? fallback;
+      _variantNumber('${record['title']??''} ${record['source_page_url']??''}');
+  }
+
+  int _recordSeasonNumber(Map<String,dynamic> record,int fallback){
+    return _explicitSeasonNumber(record) ?? fallback;
   }
 
   String _baseTitle(String value){
@@ -147,7 +151,12 @@ class _SimilarContentManagementPageState extends State<SimilarContentManagementP
       if(key.isEmpty)continue;
       grouped.putIfAbsent(key,()=>[]).add(record);
     }
-    return grouped.values.where((items)=>items.length>1).toList();
+    return grouped.values.where((items) {
+      if(items.length<2)return false;
+      final actualSeasonNumbers=items.map(_explicitSeasonNumber).whereType<int>().toSet();
+      // Never auto-merge identical-title records unless distinct season/part numbers prove they belong together.
+      return actualSeasonNumbers.length>1;
+    }).toList();
   }
 
   String _autoGroupTitle(List<Map<String,dynamic>> records){
