@@ -4424,30 +4424,61 @@ class _DetailsPageState extends State<DetailsPage> {
     setState(() { seasonsLoading = true; seasonsError = null; });
     try {
       final loaded = <Map<String, dynamic>>[];
-      if (widget.item['_isSimilarGroup'] == true && widget.item['_similarGroupType']?.toString() == 'series') {
+      if (widget.item['_isSimilarGroup'] == true &&
+          widget.item['_similarGroupType']?.toString() == 'series') {
         final members = (widget.item['_similarGroupMembers'] as List? ?? const [])
             .whereType<Map>().map((m) => Map<String, dynamic>.from(m)).toList()
-          ..sort((a, b) => ((a['_groupOrder'] as num?)?.toInt() ?? 0).compareTo((b['_groupOrder'] as num?)?.toInt() ?? 0));
+          ..sort((a, b) => ((a['_groupOrder'] as num?)?.toInt() ?? 0)
+              .compareTo((b['_groupOrder'] as num?)?.toInt() ?? 0));
+        final bySeason = <String, Map<String, dynamic>>{};
         for (final member in members) {
-          final id = member['id']?.toString() ?? '';
-          if (id.isEmpty) continue;
-          final rows = await SupabaseService.getSeasons(id);
-          for (final row in rows) loaded.add({...row, '_sourceSeries': member,
-            '_groupLabel': valueOf(member['_groupLabel'], valueOf(member['title'], 'المسلسل'))});
+          final seriesId = member['id']?.toString() ?? '';
+          if (seriesId.isEmpty) continue;
+          final rows = await SupabaseService.getSeasons(seriesId);
+          for (final row in rows) {
+            final number = int.tryParse(row['season_number']?.toString() ?? '');
+            final key = number == null ? 'record:${row['id']}' : 'season:$number';
+            final virtualSeason = bySeason.putIfAbsent(key, () => {
+              'id': number == null ? 'merged-${row['id']}' : 'merged-season-$number',
+              'season_number': number,
+              'name': number == null ? valueOf(row['name'], 'الموسم') : 'الموسم $number',
+              '_sourceSeasonRows': <Map<String, dynamic>>[],
+            });
+            (virtualSeason['_sourceSeasonRows'] as List).add({
+              'season': Map<String, dynamic>.from(row),
+              'series': member,
+            });
+          }
         }
+        loaded.addAll(bySeason.values);
+        loaded.sort((a, b) {
+          final an = int.tryParse(a['season_number']?.toString() ?? '') ?? 999999;
+          final bn = int.tryParse(b['season_number']?.toString() ?? '') ?? 999999;
+          if (an != bn) return an.compareTo(bn);
+          return valueOf(a['id']).compareTo(valueOf(b['id']));
+        });
       } else {
         final id = widget.item['id']?.toString();
         if (id == null || id.isEmpty) return;
         loaded.addAll(await SupabaseService.getSeasons(id));
+        loaded.sort((a, b) =>
+            (int.tryParse(a['season_number']?.toString() ?? '') ?? 999999)
+                .compareTo(int.tryParse(b['season_number']?.toString() ?? '') ?? 999999));
       }
       if (!mounted) return;
-      setState(() { seasons = loaded; selectedSeasonId = loaded.isNotEmpty ? loaded.first['id']?.toString() : null; });
+      setState(() {
+        seasons = loaded;
+        selectedSeasonId = loaded.isNotEmpty ? loaded.first['id']?.toString() : null;
+      });
       if (loaded.isNotEmpty) await _loadEpisodesForSeason(loaded.first);
     } catch (e) {
       if (!mounted) return;
       setState(() => seasonsError = e.toString());
-    } finally { if (mounted) setState(() => seasonsLoading = false); }
+    } finally {
+      if (mounted) setState(() => seasonsLoading = false);
+    }
   }
+
 
   Future<void> _loadEpisodesForSeason(Map<String, dynamic> season) async {
     final id = season['id']?.toString() ?? '';
@@ -4459,18 +4490,51 @@ class _DetailsPageState extends State<DetailsPage> {
       _episodeSeasonErrors.remove(id);
     });
     try {
-      final rows = await SupabaseService.getEpisodes(id);
+      final sources = (season['_sourceSeasonRows'] as List? ?? const [])
+          .whereType<Map>().map((source) => Map<String, dynamic>.from(source)).toList();
+      final rows = <Map<String, dynamic>>[];
+      if (sources.isNotEmpty) {
+        for (final source in sources) {
+          final sourceSeason = Map<String, dynamic>.from(source['season'] as Map);
+          final sourceSeries = Map<String, dynamic>.from(source['series'] as Map);
+          final sourceId = sourceSeason['id']?.toString() ?? '';
+          if (sourceId.isEmpty) continue;
+          final episodes = await SupabaseService.getEpisodes(sourceId);
+          for (final episode in episodes) {
+            rows.add({
+              ...episode,
+              '_sourceSeries': sourceSeries,
+              '_sourceSeasonId': sourceId,
+            });
+          }
+        }
+        rows.sort((a, b) {
+          final an = int.tryParse(a['episode_number']?.toString() ?? '') ?? 999999;
+          final bn = int.tryParse(b['episode_number']?.toString() ?? '') ?? 999999;
+          if (an != bn) return an.compareTo(bn);
+          return valueOf(a['created_at']).compareTo(valueOf(b['created_at']));
+        });
+      } else {
+        rows.addAll(await SupabaseService.getEpisodes(id));
+      }
       if (!mounted) return;
       setState(() => _episodesBySeason[id] = rows);
     } catch (e) {
       if (!mounted) return;
       setState(() => _episodeSeasonErrors[id] = e.toString());
-    } finally { if (mounted) setState(() => _loadingEpisodeSeasons.remove(id)); }
+    } finally {
+      if (mounted) setState(() => _loadingEpisodeSeasons.remove(id));
+    }
   }
+
 
   Future<void> _playSeasonEpisode(Map<String, dynamic> episode, List<Map<String, dynamic>> episodes,
       int index, Map<String, dynamic> season) async {
-    final source = season['_sourceSeries'] is Map ? Map<String, dynamic>.from(season['_sourceSeries'] as Map) : widget.item;
+    final source = episode['_sourceSeries'] is Map
+        ? Map<String, dynamic>.from(episode['_sourceSeries'] as Map)
+        : season['_sourceSeries'] is Map
+            ? Map<String, dynamic>.from(season['_sourceSeries'] as Map)
+            : widget.item;
     final posterUrl = valueOf(source['poster_url'], valueOf(widget.item['poster_url']));
     final record = Map<String, dynamic>.from(episode);
     if (valueOf(record['poster_url']).isEmpty) record['poster_url'] = posterUrl;
