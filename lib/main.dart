@@ -43,8 +43,11 @@ bool _isPlayableChannelVideoServer(Map<String, dynamic> server) {
   final path = Uri.tryParse(rawUrl)?.path.toLowerCase() ?? '';
   // Edgenext may expose the audio rendition as a separate playlist row.
   // It is not a video fallback/server and would open with sound but no picture.
-  if (path.contains('/manifest/audio') ||
-      RegExp(r'/audio[0-9]*/[^/]*audio\.m3u8
+  if (path.contains('/manifest/audio')) return false;
+  return true;
+}
+
+DateTime _seriesDisplayDate(Map<String, dynamic> item) {
   final createdAt = DateTime.tryParse(item['created_at']?.toString() ?? '');
   final lastEpisodeAt =
       DateTime.tryParse(item['last_episode_at']?.toString() ?? '');
