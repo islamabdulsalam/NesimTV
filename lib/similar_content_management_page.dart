@@ -29,12 +29,19 @@ class _SimilarContentManagementPageState extends State<SimilarContentManagementP
     _load();
   }
 
-  String _normalize(String value) => value.toLowerCase()
-      .replaceAll(RegExp(r'[\u064B-\u065F\u0670]'), '')
-      .replaceAll('أ', 'ا').replaceAll('إ', 'ا').replaceAll('آ', 'ا')
-      .replaceAll('ى', 'ي').replaceAll('ـ', '')
-      .replaceAll(RegExp(r'(?:الموسم|موسم|season|الجزء|part)\s*[-:#]?\s*(?:الاول|الثاني|الثالث|الرابع|الخامس|السادس|السابع|الثامن|التاسع|العاشر|\d+)?'), '')
-      .replaceAll(RegExp(r'[^a-z0-9\u0600-\u06FF]+'), '');
+  String _normalize(String value) {
+    final normalizedDigits = value
+        .replaceAll('٠', '0').replaceAll('١', '1').replaceAll('٢', '2')
+        .replaceAll('٣', '3').replaceAll('٤', '4').replaceAll('٥', '5')
+        .replaceAll('٦', '6').replaceAll('٧', '7').replaceAll('٨', '8')
+        .replaceAll('٩', '9');
+    return normalizedDigits.toLowerCase()
+        .replaceAll(RegExp(r'[\\u064B-\\u065F\\u0670]'), '')
+        .replaceAll('أ', 'ا').replaceAll('إ', 'ا').replaceAll('آ', 'ا')
+        .replaceAll('ى', 'ي').replaceAll('ة', 'ه').replaceAll('ـ', '')
+        .replaceAll(RegExp(r'(?:الموسم|موسم|season|s|الجزء|جزء|part)\\s*[-_:#.]?\\s*(?:الاول|الثاني|الثالث|الرابع|الخامس|السادس|السابع|الثامن|التاسع|العاشر|\\d{1,3})?'), '')
+        .replaceAll(RegExp(r'[^a-z0-9\\u0600-\\u06FF]+'), '');
+  }
 
   int? _variantNumber(String value) {
     final text = value.toLowerCase()
@@ -217,6 +224,190 @@ class _SimilarContentManagementPageState extends State<SimilarContentManagementP
     }
   }
 
+  Future<void> _editGroup(Map<String, dynamic> group) async {
+    if (_saving) return;
+    final groupId = group['id']?.toString() ?? '';
+    final currentMembers = (group['members'] as List? ?? const [])
+        .whereType<Map>().map((m) => Map<String, dynamic>.from(m)).toList()
+      ..sort((a, b) => ((a['order'] as num?)?.toInt() ?? 0)
+          .compareTo((b['order'] as num?)?.toInt() ?? 0));
+    final byId = {for (final r in _records) r['id'].toString(): r};
+    final ordered = <Map<String, dynamic>>[
+      for (final m in currentMembers)
+        if (byId.containsKey(m['id']?.toString()))
+          Map<String, dynamic>.from(byId[m['id'].toString()]!),
+    ];
+    final selectedIds = ordered.map((r) => r['id'].toString()).toSet();
+    final nameController = TextEditingController(text: group['title']?.toString() ?? '');
+    var primaryId = group['primary_id']?.toString() ??
+        (ordered.isNotEmpty ? ordered.first['id'].toString() : '');
+    final result = await showDialog<Map<String, dynamic>>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(builder: (context, setDialogState) => AlertDialog(
+        backgroundColor: _panel,
+        title: Text('تعديل المجموعة وإضافة مواسم', style: TextStyle(color: _gold)),
+        content: SizedBox(
+          width: 520,
+          height: 560,
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            TextField(controller: nameController, style: const TextStyle(color: Colors.white),
+              decoration: const InputDecoration(labelText: 'اسم المسلسل أو الفيلم')),
+            const SizedBox(height: 8),
+            DropdownButtonFormField<String>(
+              value: ordered.any((r) => r['id'].toString() == primaryId)
+                  ? primaryId : (ordered.isNotEmpty ? ordered.first['id'].toString() : null),
+              dropdownColor: _panel,
+              decoration: const InputDecoration(labelText: 'العنصر الرئيسي'),
+              items: ordered.map((r) => DropdownMenuItem<String>(
+                value: r['id'].toString(),
+                child: Text(r['title']?.toString() ?? '', overflow: TextOverflow.ellipsis),
+              )).toList(),
+              onChanged: (v) { if (v != null) setDialogState(() => primaryId = v); },
+            ),
+            const SizedBox(height: 8),
+            Text('العناصر داخل المجموعة — اسحب لتغيير الترتيب', style: TextStyle(color: _gold)),
+            Expanded(child: ReorderableListView(
+              onReorder: (oldIndex, newIndex) {
+                setDialogState(() {
+                  if (newIndex > oldIndex) newIndex--;
+                  final item = ordered.removeAt(oldIndex);
+                  ordered.insert(newIndex, item);
+                });
+              },
+              children: [
+                for (var i = 0; i < ordered.length; i++)
+                  ListTile(
+                    key: ValueKey('ordered-${ordered[i]['id']}'),
+                    dense: true,
+                    leading: CircleAvatar(radius: 13, child: Text('${i + 1}', style: const TextStyle(fontSize: 12))),
+                    title: Text(ordered[i]['title']?.toString() ?? '',
+                        maxLines: 1, overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(color: Colors.white)),
+                    trailing: IconButton(
+                      icon: const Icon(Icons.remove_circle_outline, color: Colors.redAccent),
+                      onPressed: () => setDialogState(() {
+                        final removed = ordered.removeAt(i);
+                        selectedIds.remove(removed['id'].toString());
+                        if (primaryId == removed['id'].toString()) {
+                          primaryId = ordered.isNotEmpty ? ordered.first['id'].toString() : '';
+                        }
+                      }),
+                    ),
+                  ),
+              ],
+            )),
+            const Divider(color: Colors.white24),
+            Text('إضافة سجلات أو مواسم أخرى', style: TextStyle(color: _gold)),
+            SizedBox(
+              height: 145,
+              child: ListView(
+                children: [
+                  for (final record in _records)
+                    if (!selectedIds.contains(record['id'].toString()))
+                      CheckboxListTile(
+                        dense: true,
+                        value: false,
+                        title: Text(record['title']?.toString() ?? '',
+                            style: const TextStyle(color: Colors.white), maxLines: 1,
+                            overflow: TextOverflow.ellipsis),
+                        subtitle: Text(_memberLabel(record, ordered.length + 1),
+                            style: const TextStyle(color: Colors.white54)),
+                        onChanged: (checked) {
+                          if (checked != true) return;
+                          setDialogState(() {
+                            ordered.add(Map<String, dynamic>.from(record));
+                            selectedIds.add(record['id'].toString());
+                            if (primaryId.isEmpty) primaryId = record['id'].toString();
+                          });
+                        },
+                        controlAffinity: ListTileControlAffinity.leading,
+                      ),
+                ],
+              ),
+            ),
+          ]),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('إلغاء')),
+          FilledButton(
+            onPressed: ordered.length < 2 || nameController.text.trim().isEmpty
+                ? null
+                : () => Navigator.pop(dialogContext, {
+                    'title': nameController.text.trim(),
+                    'primary_id': primaryId,
+                    'ordered': List<Map<String, dynamic>>.from(ordered),
+                  }),
+            child: const Text('حفظ المجموعة'),
+          ),
+        ],
+      )),
+    );
+    nameController.dispose();
+    if (result == null) return;
+    setState(() => _saving = true);
+    try {
+      final orderedRecords = (result['ordered'] as List).cast<Map<String, dynamic>>();
+      final ids = orderedRecords.map((r) => r['id'].toString()).toSet();
+      final allGroups = await _loadAllGroups();
+
+      // Absorb every entire existing group touched by a selected member.
+      var changed = true;
+      while (changed) {
+        changed = false;
+        for (final existing in allGroups) {
+          if (existing['id']?.toString() == groupId ||
+              existing['content_type']?.toString() != _type) continue;
+          final existingMembers = (existing['members'] as List? ?? const [])
+              .whereType<Map>().map((m) => m['id']?.toString() ?? '').toSet();
+          if (existingMembers.any(ids.contains)) {
+            for (final id in existingMembers) {
+              if (ids.add(id)) {
+                final record = byId[id];
+                if (record != null) orderedRecords.add(Map<String, dynamic>.from(record));
+                changed = true;
+              }
+            }
+          }
+        }
+      }
+      if (orderedRecords.length < 2) throw Exception('يجب أن تحتوي المجموعة على عنصرين على الأقل');
+      final primary = orderedRecords.firstWhere(
+          (r) => r['id'].toString() == result['primary_id'],
+          orElse: () => orderedRecords.first);
+      final updatedGroup = <String, dynamic>{
+        'id': groupId.isEmpty ? DateTime.now().microsecondsSinceEpoch.toString() : groupId,
+        'content_type': _type,
+        'title': result['title'],
+        'poster_url': primary['poster_url'],
+        'primary_id': primary['id'].toString(),
+        'members': [
+          for (var i = 0; i < orderedRecords.length; i++)
+            {'id': orderedRecords[i]['id'].toString(), 'order': i + 1,
+             'label': _memberLabel(orderedRecords[i], i + 1)},
+        ],
+      };
+      allGroups.removeWhere((existing) {
+        if (existing['id']?.toString() == groupId) return true;
+        if (existing['content_type']?.toString() != _type) return false;
+        final memberIds = (existing['members'] as List? ?? const [])
+            .whereType<Map>().map((m) => m['id']?.toString() ?? '').toSet();
+        return memberIds.any(ids.contains);
+      });
+      allGroups.add(updatedGroup);
+      await _persistGroups(allGroups);
+      if (mounted) {
+        setState(() { _selected.clear(); _saving = false; });
+        ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('تم تحديث المجموعة وضم المواسم دون حذف أي بيانات')));
+      }
+      await _load();
+    } catch (e) {
+      if (mounted) setState(() => _saving = false);
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('تعذر تحديث المجموعة: $e')));
+    }
+  }
+
   String _memberLabel(Map<String, dynamic> record, int order) {
     if (_type == 'series') {
       final number = _seasonNumbers[record['id']?.toString() ?? ''] ?? _variantNumber('${record['title'] ?? ''} ${record['source_page_url'] ?? ''}') ?? order;
@@ -308,10 +499,28 @@ class _SimilarContentManagementPageState extends State<SimilarContentManagementP
                       Text('المجموعات المدمجة', style: TextStyle(color: _gold, fontWeight: FontWeight.bold)),
                       const SizedBox(height: 8),
                       for (final group in _groups)
-                        Card(color: _panel, child: ListTile(
-                          title: Text(group['title']?.toString() ?? '', style: const TextStyle(color: Colors.white)),
-                          subtitle: Text('${(group['members'] as List? ?? const []).length} عناصر مرتبة', style: const TextStyle(color: Colors.white60)),
-                          trailing: IconButton(onPressed: _saving ? null : () => _unmerge(group), icon: const Icon(Icons.call_split, color: Colors.orangeAccent), tooltip: 'فك الدمج'),
+                        Card(color: _panel, child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                          child: Column(children: [
+                            ListTile(
+                              title: Text(group['title']?.toString() ?? '',
+                                  style: const TextStyle(color: Colors.white)),
+                              subtitle: Text('${(group['members'] as List? ?? const []).length} مواسم / أجزاء ضمن مجموعة واحدة',
+                                  style: const TextStyle(color: Colors.white60)),
+                            ),
+                            Row(children: [
+                              Expanded(child: TextButton.icon(
+                                onPressed: _saving ? null : () => _editGroup(group),
+                                icon: const Icon(Icons.edit),
+                                label: const Text('تعديل وإضافة مواسم / أجزاء'),
+                              )),
+                              IconButton(
+                                onPressed: _saving ? null : () => _unmerge(group),
+                                icon: const Icon(Icons.call_split, color: Colors.orangeAccent),
+                                tooltip: 'فك الدمج',
+                              ),
+                            ]),
+                          ]),
                         )),
                       const Divider(color: Colors.white24),
                     ],
