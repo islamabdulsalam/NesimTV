@@ -190,6 +190,7 @@ class _SimilarContentManagementPageState extends State<SimilarContentManagementP
       )),
     );
     nameController.dispose();
+    searchController.dispose();
     if (result == null) return;
     setState(() => _saving = true);
     try {
@@ -239,6 +240,7 @@ class _SimilarContentManagementPageState extends State<SimilarContentManagementP
     ];
     final selectedIds = ordered.map((r) => r['id'].toString()).toSet();
     final nameController = TextEditingController(text: group['title']?.toString() ?? '');
+    final searchController = TextEditingController();
     var primaryId = group['primary_id']?.toString() ??
         (ordered.isNotEmpty ? ordered.first['id'].toString() : '');
     final result = await showDialog<Map<String, dynamic>>(
@@ -298,12 +300,25 @@ class _SimilarContentManagementPageState extends State<SimilarContentManagementP
             )),
             const Divider(color: Colors.white24),
             Text('إضافة سجلات أو مواسم أخرى', style: TextStyle(color: _gold)),
+            TextField(
+              controller: searchController,
+              style: const TextStyle(color: Colors.white),
+              decoration: const InputDecoration(
+                isDense: true,
+                prefixIcon: Icon(Icons.search),
+                hintText: 'ابحث عن مسلسل أو موسم لإضافته',
+              ),
+              onChanged: (_) => setDialogState(() {}),
+            ),
             SizedBox(
               height: 145,
               child: ListView(
                 children: [
                   for (final record in _records)
-                    if (!selectedIds.contains(record['id'].toString()))
+                    if (!selectedIds.contains(record['id'].toString()) &&
+                        (searchController.text.trim().isEmpty ||
+                         _normalize(record['title']?.toString() ?? '')
+                             .contains(_normalize(searchController.text))))
                       CheckboxListTile(
                         dense: true,
                         value: false,
