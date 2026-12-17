@@ -4162,12 +4162,16 @@ class _DetailsPageState extends State<DetailsPage> {
   Map<String, dynamic> ratingSummary = {'average': 0.0, 'count': 0, 'likes': 0, 'dislikes': 0};
   List<Map<String, dynamic>> seasons = [];
   String? seasonsError;
+  String? selectedSeasonId;
+  final Map<String, List<Map<String, dynamic>>> _episodesBySeason = {};
+  final Set<String> _loadingEpisodeSeasons = {};
+  final Map<String, String> _episodeSeasonErrors = {};
 
   @override
   void initState() {
     super.initState();
     _loadFavoriteState();
-    if (widget.isSeries && widget.item['_isSimilarGroup'] != true) _loadSeasons();
+    if (widget.isSeries) _loadSeasons();
   }
 
   Future<void> _loadFavoriteState() async {
@@ -4265,19 +4269,98 @@ class _DetailsPageState extends State<DetailsPage> {
   }
 
   Future<void> _loadSeasons() async {
-    final id = widget.item['id']?.toString();
-    if (id == null || id.isEmpty) return;
     setState(() { seasonsLoading = true; seasonsError = null; });
     try {
-      final rows = await SupabaseService.getSeasons(id);
+      final loaded = <Map<String, dynamic>>[];
+      if (widget.item['_isSimilarGroup'] == true &&
+          widget.item['_similarGroupType']?.toString() == 'series') {
+        final members = (widget.item['_similarGroupMembers'] as List? ?? const [])
+            .whereType<Map>()
+            .map((member) => Map<String, dynamic>.from(member))
+            .toList()
+          ..sort((a, b) => ((a['_groupOrder'] as num?)?.toInt() ?? 0)
+              .compareTo((b['_groupOrder'] as num?)?.toInt() ?? 0));
+        for (final member in members) {
+          final id = member['id']?.toString() ?? '';
+          if (id.isEmpty) continue;
+          final rows = await SupabaseService.getSeasons(id);
+          for (final row in rows) {
+            loaded.add({
+              ...row,
+              '_sourceSeries': member,
+              '_groupLabel': valueOf(member['_groupLabel'], valueOf(member['title'], 'المسلسل')),
+            });
+          }
+        }
+      } else {
+        final id = widget.item['id']?.toString();
+        if (id == null || id.isEmpty) return;
+        loaded.addAll(await SupabaseService.getSeasons(id));
+      }
       if (!mounted) return;
-      setState(() => seasons = rows);
+      setState(() {
+        seasons = loaded;
+        selectedSeasonId = loaded.isNotEmpty ? loaded.first['id']?.toString() : null;
+      });
+      if (loaded.isNotEmpty) await _loadEpisodesForSeason(loaded.first);
     } catch (e) {
       if (!mounted) return;
       setState(() => seasonsError = e.toString());
     } finally {
       if (mounted) setState(() => seasonsLoading = false);
     }
+  }
+
+  Future<void> _loadEpisodesForSeason(Map<String, dynamic> season) async {
+    final id = season['id']?.toString() ?? '';
+    if (id.isEmpty || _episodesBySeason.containsKey(id) || _loadingEpisodeSeasons.contains(id)) return;
+    setState(() {
+      selectedSeasonId = id;
+      _loadingEpisodeSeasons.add(id);
+      _episodeSeasonErrors.remove(id);
+    });
+    try {
+      final rows = await SupabaseService.getEpisodes(id);
+      if (!mounted) return;
+      setState(() => _episodesBySeason[id] = rows);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _episodeSeasonErrors[id] = e.toString());
+    } finally {
+      if (mounted) setState(() => _loadingEpisodeSeasons.remove(id));
+    }
+  }
+
+  Future<void> _playSeasonEpisode(
+    Map<String, dynamic> episode,
+    List<Map<String, dynamic>> episodes,
+    int index,
+    Map<String, dynamic> season,
+  ) async {
+    final source = season['_sourceSeries'] is Map
+        ? Map<String, dynamic>.from(season['_sourceSeries'] as Map)
+        : widget.item;
+    final posterUrl = valueOf(source['poster_url'], valueOf(widget.item['poster_url']));
+    final episodeRecord = Map<String, dynamic>.from(episode);
+    if (valueOf(episodeRecord['poster_url']).isEmpty) episodeRecord['poster_url'] = posterUrl;
+    final episodeTitle = valueOf(
+      episodeRecord['title'],
+      'الحلقة ${episodeRecord['episode_number'] ?? index + 1}',
+    );
+    await saveWatchRecord(
+      contentType: 'episode',
+      item: episodeRecord,
+      title: episodeTitle,
+      fallbackPoster: posterUrl,
+    );
+    await _chooseAndPlay(
+      contentType: 'episode',
+      contentId: episode['id'].toString(),
+      title: episodeTitle,
+      legacyUrl: episode['stream_url']?.toString(),
+      episodeQueue: episodes,
+      episodeIndex: index,
+    );
   }
 
   Future<void> _chooseAndPlay({
@@ -4713,72 +4796,140 @@ class _DetailsPageState extends State<DetailsPage> {
   }
 
   Widget _seriesEpisodesSection() {
+    final selected = seasons.where((season) => season['id']?.toString() == selectedSeasonId).firstOrNull;
+    final selectedId = selectedSeasonId ?? '';
+    final episodes = _episodesBySeason[selectedId] ?? const <Map<String, dynamic>>[];
+    final loadingEpisodes = _loadingEpisodeSeasons.contains(selectedId);
+    final episodeError = _episodeSeasonErrors[selectedId];
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Row(children: [
         Container(width: 4, height: 22, decoration: BoxDecoration(color: gold, borderRadius: BorderRadius.circular(4))),
         const SizedBox(width: 9),
-        Text(appText('المواسم', 'Seasons', 'Sezonlar'),
+        Text(appText('المواسم والحلقات', 'Seasons & Episodes', 'Sezonlar ve Bölümler'),
           style: TextStyle(color: Colors.white, fontSize: 19, fontWeight: FontWeight.bold)),
       ]),
-      const SizedBox(height: 14),
+      const SizedBox(height: 12),
       if (seasonsLoading)
-        Center(child: Padding(padding: const EdgeInsets.all(18), child: CircularProgressIndicator(color: gold)))
+        SizedBox(height: 260, child: Center(child: CircularProgressIndicator(color: gold)))
       else if (seasonsError != null)
         Text('تعذر تحميل المواسم: $seasonsError', style: const TextStyle(color: Colors.redAccent))
       else if (seasons.isEmpty)
         Text(appText('لا توجد مواسم منشورة حالياً', 'No seasons published yet', 'Henüz sezon yayınlanmadı'),
           style: const TextStyle(color: Colors.white70))
       else
-        Wrap(spacing: 8, runSpacing: 8, children: [
-          for (final season in seasons)
-            ActionChip(
-              label: Text(valueOf(season['name'],
-                appText('الموسم ${season['season_number']}', 'Season ${season['season_number']}', 'Sezon ${season['season_number']}'))),
-              onPressed: () => _openSeasonEpisodes(season),
-              backgroundColor: const Color(0xFF292929),
-              labelStyle: const TextStyle(color: Colors.white, fontSize: 12),
-              side: BorderSide.none,
-            ),
-        ]),
+        Container(
+          height: 390,
+          decoration: BoxDecoration(
+            color: panel,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: Colors.white10),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: Row(
+            children: [
+              SizedBox(
+                width: 132,
+                child: Column(children: [
+                  Padding(
+                    padding: const EdgeInsets.all(10),
+                    child: Text(appText('المواسم', 'Seasons', 'Sezonlar'),
+                      style: TextStyle(color: gold, fontWeight: FontWeight.bold)),
+                  ),
+                  const Divider(height: 1, color: Colors.white12),
+                  Expanded(
+                    child: ListView.separated(
+                      padding: const EdgeInsets.all(7),
+                      itemCount: seasons.length,
+                      separatorBuilder: (_, __) => const SizedBox(height: 6),
+                      itemBuilder: (context, index) {
+                        final season = seasons[index];
+                        final id = season['id']?.toString() ?? '';
+                        final active = id == selectedSeasonId;
+                        final seasonName = valueOf(season['name'],
+                          appText('الموسم ${season['season_number']}', 'Season ${season['season_number']}', 'Sezon ${season['season_number']}'));
+                        final groupLabel = valueOf(season['_groupLabel']);
+                        return Material(
+                          color: active ? gold.withOpacity(0.18) : Colors.white.withOpacity(0.035),
+                          borderRadius: BorderRadius.circular(8),
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(8),
+                            onTap: () => _loadEpisodesForSeason(season),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 12),
+                              child: Text(
+                                groupLabel.isEmpty ? seasonName : '$groupLabel\n$seasonName',
+                                textAlign: TextAlign.center,
+                                maxLines: 3,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(color: active ? gold : Colors.white,
+                                  fontSize: 12, fontWeight: active ? FontWeight.bold : FontWeight.normal),
+                              ),
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                ]),
+              ),
+              const VerticalDivider(width: 1, color: Colors.white12),
+              Expanded(
+                child: Column(children: [
+                  Padding(
+                    padding: const EdgeInsets.all(10),
+                    child: Text(
+                      selected == null ? appText('الحلقات', 'Episodes', 'Bölümler') :
+                        valueOf(selected['name'], appText('الموسم ${selected['season_number']}', 'Season ${selected['season_number']}', 'Sezon ${selected['season_number']}')),
+                      maxLines: 1, overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
+                    ),
+                  ),
+                  const Divider(height: 1, color: Colors.white12),
+                  Expanded(
+                    child: loadingEpisodes
+                      ? Center(child: CircularProgressIndicator(color: gold))
+                      : episodeError != null
+                        ? Center(child: Padding(padding: const EdgeInsets.all(10),
+                            child: Text('تعذر تحميل الحلقات', style: TextStyle(color: Colors.redAccent))))
+                        : episodes.isEmpty
+                          ? Center(child: Text(selected == null ? appText('اختر موسماً', 'Select a season', 'Sezon seçin') :
+                              appText('لا توجد حلقات منشورة', 'No published episodes', 'Yayınlanmış bölüm yok'),
+                              style: const TextStyle(color: Colors.white60)))
+                          : ListView.separated(
+                              padding: const EdgeInsets.all(8),
+                              itemCount: episodes.length,
+                              separatorBuilder: (_, __) => const SizedBox(height: 6),
+                              itemBuilder: (context, index) {
+                                final episode = episodes[index];
+                                final number = episode['episode_number']?.toString() ?? '${index + 1}';
+                                final episodeTitle = valueOf(episode['title'], 'الحلقة $number');
+                                return Material(
+                                  color: Colors.white.withOpacity(0.045),
+                                  borderRadius: BorderRadius.circular(8),
+                                  child: InkWell(
+                                    borderRadius: BorderRadius.circular(8),
+                                    onTap: () => _playSeasonEpisode(episode, episodes, index, selected!),
+                                    child: Padding(
+                                      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 11),
+                                      child: Row(children: [
+                                        Icon(Icons.play_circle_outline, color: gold, size: 21),
+                                        const SizedBox(width: 7),
+                                        Expanded(child: Text(episodeTitle, maxLines: 2,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(color: Colors.white, fontSize: 12))),
+                                      ]),
+                                    ),
+                                  ),
+                                );
+                              },
+                            ),
+                  ),
+                ]),
+              ),
+            ],
+          ),
+        ),
     ]);
-  }
-
-  Future<void> _openSeasonEpisodes(Map<String, dynamic> season) async {
-    final seasonId = season['id']?.toString() ?? '';
-    if (seasonId.isEmpty) return;
-    final seriesTitle = valueOf(widget.item['title'], appText('مسلسل', 'Series', 'Dizi'));
-    final posterUrl = valueOf(widget.item['poster_url']);
-    await Navigator.push(context, MaterialPageRoute(
-      builder: (_) => SeasonEpisodesPage(
-        seriesTitle: seriesTitle,
-        season: season,
-        episodesFuture: SupabaseService.getEpisodes(seasonId),
-        onPlayEpisode: (episode, episodes, index) async {
-          final episodeRecord = Map<String, dynamic>.from(episode);
-          if (valueOf(episodeRecord['poster_url']).isEmpty) {
-            episodeRecord['poster_url'] = posterUrl;
-          }
-          final episodeTitle = valueOf(
-            episodeRecord['title'],
-            'الحلقة ${episodeRecord['episode_number'] ?? index + 1}',
-          );
-          await saveWatchRecord(
-            contentType: 'episode',
-            item: episodeRecord,
-            title: episodeTitle,
-            fallbackPoster: posterUrl,
-          );
-          await _chooseAndPlay(
-            contentType: 'episode',
-            contentId: episode['id'].toString(),
-            title: episodeTitle,
-            legacyUrl: episode['stream_url']?.toString(),
-            episodeQueue: episodes,
-            episodeIndex: index,
-          );
-        },
-      ),
-    ));
   }
 
   @override
@@ -4818,7 +4969,7 @@ class _DetailsPageState extends State<DetailsPage> {
                 if (item['_isSimilarGroup'] == true) ...[
                   information,
                   const SizedBox(height: 20),
-                  _similarGroupMembersSection(),
+                  if (isSeries) _seriesEpisodesSection() else _similarGroupMembersSection(),
                 ] else ...[
                   if (!isSeries) ...[
                     _moviePlaySection(item, title, isChannel: isChannel),
