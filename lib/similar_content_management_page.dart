@@ -30,33 +30,48 @@ class _SimilarContentManagementPageState extends State<SimilarContentManagementP
   }
 
   String _normalize(String value) {
-    final normalizedDigits = value
-        .replaceAll('٠', '0').replaceAll('١', '1').replaceAll('٢', '2')
-        .replaceAll('٣', '3').replaceAll('٤', '4').replaceAll('٥', '5')
-        .replaceAll('٦', '6').replaceAll('٧', '7').replaceAll('٨', '8')
-        .replaceAll('٩', '9');
-    return normalizedDigits.toLowerCase()
-        .replaceAll(RegExp(r'[\u064B-\u065F\u0670]'), '')
-        .replaceAll('أ', 'ا').replaceAll('إ', 'ا').replaceAll('آ', 'ا')
-        .replaceAll('ى', 'ي').replaceAll('ة', 'ه').replaceAll('ـ', '')
-        .replaceAll(RegExp(r'(?:الموسم|موسم|season|الجزء|جزء|part)\s*[-_:#.]?\s*(?:الاول|الثاني|الثالث|الرابع|الخامس|السادس|السابع|الثامن|التاسع|العاشر|\d{1,3})?|\bs\s*[-_:#.]?\s*\d{1,3}\b'), '')
-        .replaceAll(RegExp(r'[^a-z0-9\u0600-\u06FF]+'), '');
+    final digits = value.replaceAll('٠','0').replaceAll('١','1').replaceAll('٢','2')
+      .replaceAll('٣','3').replaceAll('٤','4').replaceAll('٥','5').replaceAll('٦','6')
+      .replaceAll('٧','7').replaceAll('٨','8').replaceAll('٩','9');
+    return digits.toLowerCase().replaceAll(RegExp(r'[\u064B-\u065F\u0670]'),'')
+      .replaceAll('أ','ا').replaceAll('إ','ا').replaceAll('آ','ا')
+      .replaceAll('ى','ي').replaceAll('ة','ه').replaceAll('ـ','')
+      .replaceAll(RegExp(r'[\s._-]*(?:الموسم|موسم|season|sezon|الجزء|جزء|part)\s*[-_:#.]?\s*(?:الاول|الثاني|الثالث|الرابع|الخامس|السادس|السابع|الثامن|التاسع|العاشر|\d{1,3})',caseSensitive:false),'')
+      .replaceAll(RegExp(r'\bS\s*[-_.#]?\s*\d{1,3}\b',caseSensitive:false),'')
+      .replaceAll(RegExp(r'\b\d{1,3}\s*\.?\s*(?:season|sezon)\b',caseSensitive:false),'')
+      .replaceAll(RegExp(r'[^a-z0-9\u0600-\u06FF]+'),'');
   }
 
   int? _variantNumber(String value) {
-    final text = value.toLowerCase()
-      .replaceAll('أ', 'ا').replaceAll('إ', 'ا').replaceAll('آ', 'ا')
-      .replaceAll('١', '1').replaceAll('٢', '2').replaceAll('٣', '3')
-      .replaceAll('٤', '4').replaceAll('٥', '5').replaceAll('٦', '6')
-      .replaceAll('٧', '7').replaceAll('٨', '8').replaceAll('٩', '9')
-      .replaceAll('٠', '0');
-    final match = RegExp(r'(?:الموسم|موسم|season|الجزء|part)\s*[-:#]?\s*(\d{1,2}|الاول|الثاني|الثالث|الرابع|الخامس|السادس|السابع|الثامن|التاسع|العاشر)').firstMatch(text);
-    if (match == null) return null;
-    final raw = match.group(1) ?? '';
-    final parsed = int.tryParse(raw);
-    if (parsed != null) return parsed;
-    const ordinals = {'الاول':1,'الثاني':2,'الثالث':3,'الرابع':4,'الخامس':5,'السادس':6,'السابع':7,'الثامن':8,'التاسع':9,'العاشر':10};
-    return ordinals[raw];
+    final text=value.toLowerCase().replaceAll('أ','ا').replaceAll('إ','ا').replaceAll('آ','ا')
+      .replaceAll('١','1').replaceAll('٢','2').replaceAll('٣','3').replaceAll('٤','4')
+      .replaceAll('٥','5').replaceAll('٦','6').replaceAll('٧','7').replaceAll('٨','8')
+      .replaceAll('٩','9').replaceAll('٠','0');
+    final patterns=[
+      RegExp(r'(?:الموسم|موسم|season|sezon|الجزء|جزء|part)\s*[-:#.]?\s*(\d{1,3}|الاول|الثاني|الثالث|الرابع|الخامس|السادس|السابع|الثامن|التاسع|العاشر)'),
+      RegExp(r'\bS\s*[-_.#]?\s*(\d{1,3})\b'),
+      RegExp(r'\b(\d{1,3})\s*\.?\s*(?:season|sezon)\b')
+    ];
+    const ordinals={'الاول':1,'الثاني':2,'الثالث':3,'الرابع':4,'الخامس':5,'السادس':6,'السابع':7,'الثامن':8,'التاسع':9,'العاشر':10};
+    for(final pattern in patterns){
+      final match=pattern.firstMatch(text); if(match==null)continue;
+      final raw=match.group(1)??''; final number=int.tryParse(raw);
+      if(number!=null)return number; if(ordinals[raw]!=null)return ordinals[raw];
+    }
+    return null;
+  }
+
+  int _recordSeasonNumber(Map<String,dynamic> record,int fallback){
+    return _seasonNumbers[record['id']?.toString()??''] ??
+      _variantNumber('${record['title']??''} ${record['source_page_url']??''}') ?? fallback;
+  }
+
+  String _baseTitle(String value){
+    var title=value.trim();
+    title=title.replaceAll(RegExp(r'[\s._-]*(?:الموسم|موسم|season|sezon|الجزء|جزء|part)\s*[-_:#.]?\s*(?:الاول|الثاني|الثالث|الرابع|الخامس|السادس|السابع|الثامن|التاسع|العاشر|\d{1,3})',caseSensitive:false),'');
+    title=title.replaceAll(RegExp(r'\bS\s*[-_.#]?\s*\d{1,3}\b',caseSensitive:false),'');
+    title=title.replaceAll(RegExp(r'\b\d{1,3}\s*\.?\s*(?:season|sezon)\b',caseSensitive:false),'');
+    return title.replaceAll(RegExp(r'[\s\-_.:|]+$'),'').trim();
   }
 
   Future<void> _load() async {
@@ -120,183 +135,115 @@ class _SimilarContentManagementPageState extends State<SimilarContentManagementP
   }
 
 
-  List<List<Map<String, dynamic>>> get _autoGroupCandidates {
-    final grouped = <String, List<Map<String, dynamic>>>{};
-    for (final record in _records) {
-      final key = _normalize(record['title']?.toString() ?? '');
-      if (key.isEmpty) continue;
-      grouped.putIfAbsent(key, () => []).add(record);
+  List<List<Map<String,dynamic>>> get _autoGroupCandidates {
+    final groupedIds=_groups.expand((group)=>(group['members'] as List? ?? const [])
+      .whereType<Map>().map((member)=>member['id']?.toString()??''))
+      .where((id)=>id.isNotEmpty).toSet();
+    final grouped=<String,List<Map<String,dynamic>>>{};
+    for(final record in _records){
+      final id=record['id']?.toString()??'';
+      if(id.isEmpty||groupedIds.contains(id))continue;
+      final key=_normalize(record['title']?.toString()??'');
+      if(key.isEmpty)continue;
+      grouped.putIfAbsent(key,()=>[]).add(record);
     }
-    return grouped.values.where((items) => items.length > 1).toList();
+    return grouped.values.where((items)=>items.length>1).toList();
   }
 
-
-  String _autoGroupTitle(List<Map<String, dynamic>> records) {
-    final ids = records.map((r) => r['id'].toString()).toSet();
-    for (final group in _groups) {
-      final memberIds = (group['members'] as List? ?? const [])
-          .whereType<Map>().map((m) => m['id']?.toString() ?? '').toSet();
-      if (memberIds.any(ids.contains) &&
-          (group['title']?.toString().trim().isNotEmpty ?? false)) {
-        return group['title'].toString();
-      }
-    }
-    return records.first['title']?.toString() ?? 'مجموعة جديدة';
+  String _autoGroupTitle(List<Map<String,dynamic>> records){
+    final title=_baseTitle(records.first['title']?.toString()??'');
+    return title.isEmpty?'مجموعة جديدة':title;
   }
 
   Future<void> _autoGroupSimilarContent() async {
-    if (_saving) return;
-    final candidates = _autoGroupCandidates;
-    if (candidates.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('ما في سجلات متشابهة كافية للجمع التلقائي')),
-      );
+    if(_saving)return;
+    final candidates=_autoGroupCandidates;
+    if(candidates.isEmpty){
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('لا توجد مجموعات جديدة مؤهلة للدمج التلقائي')));
       return;
     }
-    final approved = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: _panel,
-        title: Text('مراجعة الجمع التلقائي', style: TextStyle(color: _gold)),
-        content: SizedBox(
-          width: 480,
-          height: 420,
-          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            const Text(
-              'سيتم جمع السجلات المتشابهة بالاسم في مجموعة واحدة لكل عنوان. لن تُحذف السجلات أو الحلقات أو السيرفرات.',
-              style: TextStyle(color: Colors.white70),
-            ),
-            const SizedBox(height: 12),
-            Expanded(child: ListView(children: [
-              for (final items in candidates)
-                Card(
-                  color: const Color(0xFF292929),
-                  child: ListTile(
-                    title: Text(_autoGroupTitle(items),
-                        style: const TextStyle(color: Colors.white)),
-                    subtitle: Text(
-                      items.map((r) => r['title']?.toString() ?? '').join(' • '),
-                      style: const TextStyle(color: Colors.white60),
-                    ),
-                    trailing: Text(items.length.toString(),
-                        style: TextStyle(color: _gold, fontWeight: FontWeight.bold)),
-                  ),
-                ),
-            ])),
-          ]),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('مراجعة لاحقاً')),
-          FilledButton.icon(
-            onPressed: () => Navigator.pop(ctx, true),
-            icon: const Icon(Icons.auto_awesome),
-            label: const Text('تأكيد جمع المجموعات'),
-          ),
-        ],
-      ),
-    );
-    if (approved != true) return;
-
-    setState(() => _saving = true);
-    try {
-      final allGroups = await _loadAllGroups();
-      final candidateIds = candidates.expand((items) => items)
-          .map((r) => r['id'].toString()).toSet();
-      final updated = <Map<String, dynamic>>[
-        ...allGroups.where((g) {
-          if (g['content_type']?.toString() != _type) return true;
-          final memberIds = (g['members'] as List? ?? const [])
-              .whereType<Map>().map((m) => m['id']?.toString() ?? '').toSet();
-          return !memberIds.any(candidateIds.contains);
-        }),
-      ];
-      final recordsById = {for (final r in _records) r['id'].toString(): r};
-
-      for (final candidate in candidates) {
-        final ids = candidate.map((r) => r['id'].toString()).toSet();
-        final touchedGroups = <Map<String, dynamic>>[];
-        var expanded = true;
-        while (expanded) {
-          expanded = false;
-          for (final old in allGroups) {
-            if (old['content_type']?.toString() != _type ||
-                touchedGroups.any((g) => g['id']?.toString() == old['id']?.toString())) {
-              continue;
-            }
-            final oldIds = (old['members'] as List? ?? const [])
-                .whereType<Map>().map((m) => m['id']?.toString() ?? '').toSet();
-            if (oldIds.any(ids.contains)) {
-              touchedGroups.add(old);
-              for (final id in oldIds) {
-                if (ids.add(id)) expanded = true;
-              }
-            }
-          }
-        }
-
-        final members = <Map<String, dynamic>>[];
-        for (final id in ids) {
-          final record = recordsById[id];
-          if (record != null) members.add(record);
-        }
-        if (members.length < 2) continue;
-        members.sort((a, b) {
-          final an = _variantNumber(a['title']?.toString() ?? '');
-          final bn = _variantNumber(b['title']?.toString() ?? '');
-          if (an != null && bn != null && an != bn) return an.compareTo(bn);
-          if (an != null && bn == null) return -1;
-          if (an == null && bn != null) return 1;
-          return (a['created_at']?.toString() ?? '')
-              .compareTo(b['created_at']?.toString() ?? '');
+    final approved=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(
+      backgroundColor:_panel,title:Text('مراجعة الدمج التلقائي',style:TextStyle(color:_gold)),
+      content:SizedBox(width:480,height:420,child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+        const Text('سيتم جمع السجلات المتطابقة بعد إزالة رقم الموسم من الاسم. المجموعات اليدوية الموجودة لن تتغير، ولن تُحذف أي سجلات أو حلقات أو سيرفرات.',style:TextStyle(color:Colors.white70)),
+        const SizedBox(height:12),Expanded(child:ListView(children:[
+          for(final items in candidates) Card(color:const Color(0xFF292929),child:ListTile(
+            title:Text(_baseTitle(items.first['title']?.toString()??''),style:const TextStyle(color:Colors.white)),
+            subtitle:Text(items.map((r)=>r['title']?.toString()??'').join(' • '),style:const TextStyle(color:Colors.white60)),
+            trailing:Text(items.length.toString(),style:TextStyle(color:_gold,fontWeight:FontWeight.bold)),
+          ))
+        ]))
+      ])),
+      actions:[
+        TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('إلغاء')),
+        FilledButton.icon(onPressed:()=>Navigator.pop(ctx,true),icon:const Icon(Icons.auto_awesome),label:const Text('تأكيد دمج الجميع'))
+      ]
+    ));
+    if(approved!=true)return;
+    setState(()=>_saving=true);
+    try{
+      final allGroups=await _loadAllGroups();
+      final alreadyGrouped=allGroups.where((g)=>g['content_type']?.toString()==_type)
+        .expand((g)=>(g['members'] as List? ?? const []).whereType<Map>().map((m)=>m['id']?.toString()??''))
+        .where((id)=>id.isNotEmpty).toSet();
+      final created=<Map<String,dynamic>>[];
+      for(final candidate in candidates){
+        final members=candidate.where((r)=>!alreadyGrouped.contains(r['id']?.toString())).toList();
+        if(members.length<2)continue;
+        members.sort((x,y){
+          final nx=_recordSeasonNumber(x,999999),ny=_recordSeasonNumber(y,999999);
+          if(nx!=ny)return nx.compareTo(ny);
+          return (x['created_at']?.toString()??'').compareTo(y['created_at']?.toString()??'');
         });
-
-        final oldPrimary = touchedGroups
-            .map((g) => g['primary_id']?.toString() ?? '')
-            .firstWhere((id) => ids.contains(id), orElse: () => '');
-        final primaryId = ids.contains(oldPrimary)
-            ? oldPrimary : members.first['id'].toString();
-        final primary = members.firstWhere((r) => r['id'].toString() == primaryId);
-        final oldGroup = touchedGroups.isNotEmpty ? touchedGroups.first : null;
-        updated.add({
-          'id': oldGroup?['id']?.toString() ??
-              DateTime.now().microsecondsSinceEpoch.toString(),
-          'content_type': _type,
-          'title': _autoGroupTitle(candidate),
-          'poster_url': primary['poster_url'],
-          'primary_id': primaryId,
-          'members': [
-            for (var i = 0; i < members.length; i++)
-              {
-                'id': members[i]['id'].toString(),
-                'order': i + 1,
-                'label': _memberLabel(members[i], i + 1),
-              },
-          ],
+        final primary=members.first;
+        final title=_baseTitle(primary['title']?.toString()??'');
+        created.add({
+          'id':DateTime.now().microsecondsSinceEpoch.toString()+'_${created.length}',
+          'content_type':_type,'merge_mode':'automatic',
+          'title':title.isEmpty?primary['title']:title,
+          'poster_url':primary['poster_url'],'primary_id':primary['id'].toString(),
+          'members':[for(var i=0;i<members.length;i++){
+            'id':members[i]['id'].toString(),'order':i+1,'label':_memberLabel(members[i],i+1)
+          }]
         });
+        alreadyGrouped.addAll(members.map((r)=>r['id'].toString()));
       }
-
-      await _persistGroups(updated);
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(
-            'تم الجمع التلقائي لـ ' + candidates.length.toString() +
-            ' مجموعة، دون حذف أي سجل أو حلقة أو سيرفر',
-          )),
-        );
-      }
+      if(created.isEmpty)throw StateError('لم يتم إنشاء مجموعات جديدة؛ ربما أُضيفت السجلات إلى مجموعات أخرى.');
+      await _persistGroups([...allGroups,...created]);
+      if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('تم إنشاء ${created.length} مجموعة تلقائياً مع الحفاظ على جميع البيانات.')));
       await _load();
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('تعذر تنفيذ الجمع التلقائي: ' + e.toString())),
-        );
-      }
-    } finally {
-      if (mounted) setState(() => _saving = false);
-    }
+    }catch(e){
+      if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('تعذر تنفيذ الدمج التلقائي: $e')));
+    }finally{if(mounted)setState(()=>_saving=false);}
   }
 
+  Future<void> _unmergeAllAutomaticGroups() async {
+    if(_saving)return;
+    final all=await _loadAllGroups();
+    final automatic=all.where((g)=>g['content_type']?.toString()==_type && g['merge_mode']?.toString()=='automatic').toList();
+    if(automatic.isEmpty){
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('لا توجد مجموعات دمج تلقائي لفكها.')));
+      return;
+    }
+    final approved=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(
+      backgroundColor:_panel,title:const Text('فك الدمج التلقائي للجميع'),
+      content:Text('سيتم فك ${automatic.length} مجموعة تلقائية في قسم ${_type=='series'?'المسلسلات':'الأفلام'} فقط. المجموعات اليدوية والسجلات والبوسترات والحلقات والسيرفرات ستبقى محفوظة.'),
+      actions:[
+        TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('إلغاء')),
+        FilledButton(style:FilledButton.styleFrom(backgroundColor:Colors.deepOrange),onPressed:()=>Navigator.pop(ctx,true),child:const Text('فك دمج الجميع'))
+      ]
+    ));
+    if(approved!=true)return;
+    setState(()=>_saving=true);
+    try{
+      final latest=await _loadAllGroups();final before=latest.length;
+      latest.removeWhere((g)=>g['content_type']?.toString()==_type && g['merge_mode']?.toString()=='automatic');
+      await _persistGroups(latest);await _load();
+      if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('تم فك ${before-latest.length} مجموعة تلقائية دون حذف أي بيانات.')));
+    }catch(e){
+      if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('تعذر فك الدمج التلقائي: $e')));
+    }finally{if(mounted)setState(()=>_saving=false);}
+  }
   Future<void> _persistGroups(List<Map<String, dynamic>> next) async {
     await AuthService.client.from('app_settings').upsert({
       'setting_key': _settingKey,
@@ -376,6 +323,7 @@ class _SimilarContentManagementPageState extends State<SimilarContentManagementP
       final group = <String, dynamic>{
         'id': DateTime.now().microsecondsSinceEpoch.toString(),
         'content_type': _type,
+        'merge_mode': 'manual',
         'title': result['title'],
         'poster_url': primary['poster_url'],
         'primary_id': result['primary_id'],
@@ -570,6 +518,7 @@ class _SimilarContentManagementPageState extends State<SimilarContentManagementP
       final updatedGroup = <String, dynamic>{
         'id': groupId.isEmpty ? DateTime.now().microsecondsSinceEpoch.toString() : groupId,
         'content_type': _type,
+        'merge_mode': 'manual',
         'title': result['title'],
         'poster_url': primary['poster_url'],
         'primary_id': primary['id'].toString(),
@@ -603,7 +552,7 @@ class _SimilarContentManagementPageState extends State<SimilarContentManagementP
 
   String _memberLabel(Map<String, dynamic> record, int order) {
     if (_type == 'series') {
-      final number = _seasonNumbers[record['id']?.toString() ?? ''] ?? _variantNumber('${record['title'] ?? ''} ${record['source_page_url'] ?? ''}') ?? order;
+      final number = _recordSeasonNumber(record, order);
       return 'الموسم $number';
     }
     final number = _variantNumber('${record['title'] ?? ''} ${record['source_page_url'] ?? ''}') ?? order;
@@ -686,10 +635,7 @@ class _SimilarContentManagementPageState extends State<SimilarContentManagementP
                     )),
                     const SizedBox(height: 7),
                     SizedBox(width: double.infinity, child: OutlinedButton.icon(
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: Colors.deepOrangeAccent,
-                        side: const BorderSide(color: Colors.deepOrangeAccent),
-                      ),
+                      style: OutlinedButton.styleFrom(foregroundColor: Colors.deepOrangeAccent,side: const BorderSide(color: Colors.deepOrangeAccent)),
                       onPressed: _saving ? null : _unmergeAllAutomaticGroups,
                       icon: const Icon(Icons.call_split),
                       label: const Text('فك الدمج التلقائي للجميع'),
