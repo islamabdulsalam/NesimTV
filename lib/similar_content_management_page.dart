@@ -678,14 +678,23 @@ class _SimilarContentManagementPageState extends State<SimilarContentManagementP
                 ),
                 Padding(
                   padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
-                  child: SizedBox(
-                    width: double.infinity,
-                    child: OutlinedButton.icon(
+                  child: Column(children: [
+                    SizedBox(width: double.infinity, child: OutlinedButton.icon(
                       onPressed: _saving ? null : _autoGroupSimilarContent,
                       icon: const Icon(Icons.auto_awesome),
-                      label: const Text('الجمع التلقائي للمحتويات المتشابهة'),
-                    ),
-                  ),
+                      label: const Text('الدمج التلقائي لجميع المتشابهات'),
+                    )),
+                    const SizedBox(height: 7),
+                    SizedBox(width: double.infinity, child: OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: Colors.deepOrangeAccent,
+                        side: const BorderSide(color: Colors.deepOrangeAccent),
+                      ),
+                      onPressed: _saving ? null : _unmergeAllAutomaticGroups,
+                      icon: const Icon(Icons.call_split),
+                      label: const Text('فك الدمج التلقائي للجميع'),
+                    )),
+                  ]),
                 ),
                 if (_selected.length > 1)
                   Padding(
