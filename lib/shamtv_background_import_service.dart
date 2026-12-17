@@ -200,7 +200,7 @@ class ShamTVBackgroundImportService {
     if ((items.isEmpty && categoryUrl.trim().isEmpty) || (!scanOnly && packageIds.isEmpty)) {
       throw Exception('أدخل رابط القسم واختر باقة واحدة على الأقل');
     }
-    if (pageLimit < 1 || pageLimit > 100) throw Exception('عدد الصفحات يجب أن يكون بين 1 و100');
+    if (pageLimit != 0 && (pageLimit < 1 || pageLimit > 100)) throw Exception('عدد الصفحات يجب أن يكون بين 1 و100، أو اختر جلب القسم بالكامل');
     await initialize();
     final notificationPermission = await Permission.notification.request();
     if (!notificationPermission.isGranted) {
