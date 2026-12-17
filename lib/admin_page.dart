@@ -1108,6 +1108,9 @@ class _AdminPageState extends State<AdminPage> {
   Widget themePaletteSection() {
     final sections = <String, String>{'global': 'الألوان العامة', ...AppTheme.sectionLabels};
     final prefix = selectedThemeSection == 'global' ? '' : '${selectedThemeSection}_';
+    final colorEntries = selectedThemeSection == 'player'
+        ? AppTheme.playerColorLabels.entries
+        : AppTheme.colorLabels.entries;
     return Card(
       color: adminPanel,
       child: Padding(
@@ -1150,7 +1153,7 @@ class _AdminPageState extends State<AdminPage> {
               },
             ),
             const SizedBox(height: 14),
-            for (final entry in AppTheme.colorLabels.entries)
+            for (final entry in colorEntries)
               Padding(
                 padding: const EdgeInsets.only(bottom: 10),
                 child: InkWell(
@@ -1229,7 +1232,9 @@ class _AdminPageState extends State<AdminPage> {
               onPressed: themeSaving ? null : () async {
                 final keys = selectedThemeSection == 'global'
                     ? AppTheme.colorLabels.keys
-                    : AppTheme.colorLabels.keys.map((key) => '${selectedThemeSection}_$key');
+                    : selectedThemeSection == 'player'
+                        ? AppTheme.playerColorLabels.keys.map((key) => 'player_$key')
+                        : AppTheme.colorLabels.keys.map((key) => '${selectedThemeSection}_$key');
                 for (final key in keys) {
                   themeColorControllers[key]?.text = AppTheme.defaults[key]!;
                 }
