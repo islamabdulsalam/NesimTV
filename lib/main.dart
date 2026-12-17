@@ -4976,7 +4976,7 @@ class _DetailsPageState extends State<DetailsPage> {
                     final ep = episodes[index]; final number = ep['episode_number']?.toString() ?? '${index + 1}';
                     return Material(color: Colors.white.withOpacity(0.045), borderRadius: BorderRadius.circular(8),
                       child: InkWell(borderRadius: BorderRadius.circular(8),
-                        onTap: selected == null ? null : () => _playSeasonEpisode(ep, episodes, index, selected),
+                        onTap: selected == null ? null : () => _playSeasonEpisode(ep, episodes, index, selected!),
                         child: Padding(padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
                           child: Row(children: [Icon(Icons.play_circle_outline, color: gold, size: 20), const SizedBox(width: 6),
                             Expanded(child: Text(valueOf(ep['title'], 'الحلقة $number'), maxLines: 2, overflow: TextOverflow.ellipsis,
