@@ -663,8 +663,15 @@ class _SimilarContentManagementPageState extends State<SimilarContentManagementP
     setState(() => _saving = true);
     try {
       final allGroups = await _loadAllGroups();
+      final candidateIds = candidates.expand((items) => items)
+          .map((r) => r['id'].toString()).toSet();
       final updated = <Map<String, dynamic>>[
-        ...allGroups.where((g) => g['content_type']?.toString() != _type),
+        ...allGroups.where((g) {
+          if (g['content_type']?.toString() != _type) return true;
+          final memberIds = (g['members'] as List? ?? const [])
+              .whereType<Map>().map((m) => m['id']?.toString() ?? '').toSet();
+          return !memberIds.any(candidateIds.contains);
+        }),
       ];
       final recordsById = {for (final r in _records) r['id'].toString(): r};
 
