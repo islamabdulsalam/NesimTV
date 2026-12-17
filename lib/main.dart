@@ -5849,9 +5849,24 @@ class _ChannelsPackagesPageState extends State<ChannelsPackagesPage> {
       final id = channel['id']?.toString() ?? '';
       var servers = id.isEmpty ? <Map<String, dynamic>>[] :
           await SupabaseService.getPlaybackServers(contentType: 'channel', contentId: id);
-      var url = servers.isNotEmpty
-          ? valueOf(servers.first['stream_url'])
-          : valueOf(channel['stream_url']);
+      servers = servers
+          .where((server) => server['is_active'] != false &&
+              valueOf(server['stream_url']).trim().isNotEmpty)
+          .map((server) => Map<String, dynamic>.from(server))
+          .toList();
+      if (servers.isEmpty && valueOf(channel['stream_url']).trim().isNotEmpty) {
+        servers.add({
+          'server_name': 'البث الأساسي',
+          'stream_url': valueOf(channel['stream_url']).trim(),
+          'is_active': true,
+        });
+      }
+      var selectedServerIndex = servers.indexWhere((server) =>
+          StreamSourceDetector.isDirectMediaUrl(valueOf(server['stream_url']).trim()));
+      if (selectedServerIndex < 0 && servers.isNotEmpty) selectedServerIndex = 0;
+      var url = selectedServerIndex >= 0
+          ? valueOf(servers[selectedServerIndex]['stream_url'])
+          : '';
 
       // Aloula issues time-limited HLS URLs. Resolve a fresh player URL at tap time.
       final aloulaIndex = servers.indexWhere((server) =>
@@ -5868,6 +5883,7 @@ class _ChannelsPackagesPageState extends State<ChannelsPackagesPage> {
           };
           refreshedServers.insert(0, aloulaServer);
           servers = refreshedServers;
+          selectedServerIndex = 0;
           url = freshUrl;
         } catch (error) {
           // Keep another source as a fallback when the same channel has one.
@@ -5905,6 +5921,7 @@ class _ChannelsPackagesPageState extends State<ChannelsPackagesPage> {
             url: url,
             title: valueOf(channel['name'], appText('قناة', 'Channel', 'Kanal')),
             servers: servers,
+            initialServerIndex: selectedServerIndex < 0 ? 0 : selectedServerIndex,
             progressKey: 'channel-$id',
             contentType: 'channel',
             contentId: id,
@@ -7722,18 +7739,67 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
       } else {
         final next = action == 'up' ? index - 1 : index + 1;
         if (next < 0 || next >= _liveChannelQueue.length) return;
-        final other = _liveChannelQueue[next];
-        final rows = await AuthService.client.from('content_package_items').select('id,content_id,sort_order')
-          .eq('content_type','channel').eq('package_id',_selectedLivePackageId)
-          .inFilter('content_id',[id,valueOf(other['id'])]);
-        if (rows.length != 2) throw StateError('تعذر قراءة ترتيب القنوات');
-        final a = rows.firstWhere((r) => valueOf(r['content_id']) == id);
-        final b = rows.firstWhere((r) => valueOf(r['content_id']) == valueOf(other['id']));
-        await AuthService.client.from('content_package_items').update({'sort_order':b['sort_order']}).eq('id',a['id']);
-        await AuthService.client.from('content_package_items').update({'sort_order':a['sort_order']}).eq('id',b['id']);
-        final updated = List<Map<String,dynamic>>.from(_liveChannelQueue);
-        updated[index] = other; updated[next] = channel;
-        if (mounted) setState(() => _liveChannelQueue = updated);
+
+        // Re-read the package links as the single source of truth, then save a
+        // compact, unique order so equal sort_order values cannot reorder by id.
+        final rows = await AuthService.client
+            .from('content_package_items')
+            .select('id,content_id,sort_order')
+            .eq('content_type', 'channel')
+            .eq('package_id', _selectedLivePackageId)
+            .order('sort_order')
+            .order('id');
+        final orderedLinks = rows
+            .map((row) => Map<String, dynamic>.from(row))
+            .toList();
+        final from = orderedLinks.indexWhere((row) => valueOf(row['content_id']) == id);
+        final toId = valueOf(_liveChannelQueue[next]['id']);
+        final to = orderedLinks.indexWhere((row) => valueOf(row['content_id']) == toId);
+        if (from < 0 || to < 0) throw StateError('تعذر تحديد ترتيب القنوات داخل الباقة');
+        final moved = orderedLinks.removeAt(from);
+        orderedLinks.insert(to, moved);
+
+        for (var orderIndex = 0; orderIndex < orderedLinks.length; orderIndex++) {
+          final saved = await AuthService.client
+              .from('content_package_items')
+              .update({'sort_order': orderIndex})
+              .eq('id', valueOf(orderedLinks[orderIndex]['id']))
+              .select('id,sort_order');
+          if (saved.length != 1 ||
+              (saved.first['sort_order'] as num?)?.toInt() != orderIndex) {
+            throw StateError('لم يتم حفظ ترتيب القناة رقم ${orderIndex + 1}');
+          }
+        }
+
+        final verifiedRows = await AuthService.client
+            .from('content_package_items')
+            .select('content_id,sort_order')
+            .eq('content_type', 'channel')
+            .eq('package_id', _selectedLivePackageId)
+            .order('sort_order')
+            .order('id');
+        final verifiedIds = verifiedRows.map((row) => valueOf(row['content_id'])).toList();
+        final expectedIds = orderedLinks.map((row) => valueOf(row['content_id'])).toList();
+        if (verifiedIds.length != expectedIds.length ||
+            List.generate(verifiedIds.length, (i) => verifiedIds[i] == expectedIds[i]).contains(false)) {
+          throw StateError('ترتيب الباقة المحفوظ لا يطابق الترتيب المطلوب');
+        }
+
+        final channelById = <String, Map<String, dynamic>>{
+          for (final item in (_livePackageChannels[_selectedLivePackageId] ?? _liveChannelQueue))
+            valueOf(item['id']): Map<String, dynamic>.from(item),
+        };
+        final orderedChannels = expectedIds
+            .where(channelById.containsKey)
+            .map((channelId) => channelById[channelId]!)
+            .toList();
+        if (mounted) {
+          setState(() {
+            _liveChannelQueue = orderedChannels;
+            _livePackageChannels[_selectedLivePackageId] = orderedChannels;
+          });
+        }
+        _message('تم حفظ ترتيب الباقة والتحقق منه'); 
         return;
       }
       if (mounted) setState(() {});
@@ -8757,7 +8823,9 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
       child: Tooltip(
         message: name,
         child: Material(
-          color: active ? AppTheme.color('player_button') : Colors.black.withOpacity(0.62),
+          color: active
+              ? AppTheme.color('player_serverSelected')
+              : AppTheme.color('player_serverBackground'),
           shape: const CircleBorder(),
           child: InkWell(
             customBorder: const CircleBorder(),
@@ -8773,7 +8841,9 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
                     child: Text(name.trim().isEmpty ? 'S${index + 1}' : name.trim().toUpperCase(),
                       maxLines: 1,
                       style: TextStyle(
-                        color: active ? Colors.black : Colors.white,
+                        color: active
+                            ? AppTheme.color('player_serverSelectedText')
+                            : AppTheme.color('player_serverText'),
                         fontSize: 12,
                         fontWeight: FontWeight.bold,
                       ),
@@ -9327,7 +9397,7 @@ void _toggleControlsLock() {
                                     ],
                                   ),
                                 ),
-                                Divider(height: 1, color: AppTheme.color('player_button').withOpacity(0.35)),
+                                Divider(height: 1, color: AppTheme.color('player_divider')),
                                 Padding(
                                   padding: const EdgeInsets.fromLTRB(10, 8, 10, 4),
                                   child: TextField(
@@ -9370,7 +9440,7 @@ void _toggleControlsLock() {
                                                       child: Row(
                                                         children: [
                                                           Expanded(child: Text(package['name']?.toString() ?? 'باقة', maxLines: 2, overflow: TextOverflow.ellipsis,
-                                                            style: TextStyle(color: activePackage ? AppTheme.color('player_button') : Colors.white, fontSize: 11, fontWeight: activePackage ? FontWeight.bold : FontWeight.normal))),
+                                                            style: TextStyle(color: activePackage ? AppTheme.color('player_selectedText') : AppTheme.color('player_channelText'), fontSize: 11, fontWeight: activePackage ? FontWeight.bold : FontWeight.normal))),
                                                           if (AuthService.isAdmin && _hiddenLivePackageIds.contains(packageId))
                                                             const Icon(Icons.visibility_off_rounded, color: Colors.orangeAccent, size: 14),
                                                         ],
@@ -9383,7 +9453,7 @@ void _toggleControlsLock() {
                                           ),
                                         ),
                                       if (widget.liveTvCinemaMode)
-                                        VerticalDivider(width: 1, color: AppTheme.color('player_button').withOpacity(0.3)),
+                                        VerticalDivider(width: 1, color: AppTheme.color('player_divider')),
                                       Expanded(
                                         child: ListView.separated(
                                           padding: const EdgeInsets.symmetric(vertical: 2),
@@ -9416,7 +9486,7 @@ void _toggleControlsLock() {
                                                     maxLines: 1,
                                                     overflow: TextOverflow.ellipsis,
                                                     style: TextStyle(
-                                                      color: active ? AppTheme.color('player_button') : Colors.white,
+                                                      color: active ? AppTheme.color('player_selectedText') : AppTheme.color('player_channelText'),
                                                       fontSize: _channelListFontSize,
                                                       fontWeight: active ? FontWeight.bold : FontWeight.w500,
                                                     ),
@@ -9546,7 +9616,9 @@ void _toggleControlsLock() {
     bool filled = false,
   }) {
     return Material(
-      color: filled ? AppTheme.color('player_button').withOpacity(0.95) : Colors.black.withOpacity(0.35),
+      color: filled
+          ? AppTheme.color('player_button').withOpacity(0.95)
+          : AppTheme.color('player_panel').withOpacity(0.88),
       shape: const CircleBorder(),
       child: InkWell(
         customBorder: const CircleBorder(),
@@ -9554,7 +9626,7 @@ void _toggleControlsLock() {
         child: SizedBox(
           width: size + 12,
           height: size + 12,
-          child: Icon(icon, color: filled ? Colors.black : Colors.white, size: size),
+          child: Icon(icon, color: AppTheme.color('player_text'), size: size),
         ),
       ),
     );
