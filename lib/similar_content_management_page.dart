@@ -75,7 +75,10 @@ class _SimilarContentManagementPageState extends State<SimilarContentManagementP
   }
 
   String _baseTitle(String value){
-    var title=value.trim();
+    var title=value.trim().replaceAll('أ','ا').replaceAll('إ','ا').replaceAll('آ','ا')
+      .replaceAll('١','1').replaceAll('٢','2').replaceAll('٣','3').replaceAll('٤','4')
+      .replaceAll('٥','5').replaceAll('٦','6').replaceAll('٧','7').replaceAll('٨','8')
+      .replaceAll('٩','9').replaceAll('٠','0');
     title=title.replaceAll(RegExp(r'[\s._-]*(?:الموسم|موسم|season|sezon|الجزء|جزء|part)\s*[-_:#.]?\s*(?:الاول|الاولى|الثاني|الثانية|الثالث|الثالثة|الرابع|الرابعة|الخامس|الخامسة|السادس|السادسة|السابع|السابعة|الثامن|الثامنة|التاسع|التاسعة|العاشر|العاشرة|first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|\d{1,3})',caseSensitive:false),'');
     title=title.replaceAll(RegExp(r'\bS\s*[-_.#]?\s*\d{1,3}\b',caseSensitive:false),'');
     title=title.replaceAll(RegExp(r'\b\d{1,3}\s*\.?\s*(?:season|sezon)\b',caseSensitive:false),'');
