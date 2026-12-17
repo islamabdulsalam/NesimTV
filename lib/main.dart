@@ -2238,6 +2238,98 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
     return _searchCatalogFuture!;
   }
 
+  Future<List<Map<String, dynamic>>> _applySimilarContentGroups(
+    List<Map<String, dynamic>> sourceItems,
+  ) async {
+    if (widget.contentType != 'movie' && widget.contentType != 'series') {
+      return sourceItems;
+    }
+    try {
+      final row = await AuthService.client
+          .from('app_settings')
+          .select('setting_value')
+          .eq('setting_key', 'similar_content_groups')
+          .maybeSingle();
+      final raw = row?['setting_value'];
+      final value = raw is Map
+          ? Map<String, dynamic>.from(raw)
+          : raw is String && raw.trim().isNotEmpty
+              ? Map<String, dynamic>.from(jsonDecode(raw) as Map)
+              : <String, dynamic>{};
+      final groups = (value['groups'] as List? ?? const [])
+          .whereType<Map>()
+          .map((group) => Map<String, dynamic>.from(group))
+          .where((group) => group['content_type']?.toString() == widget.contentType)
+          .toList();
+      if (groups.isEmpty) return sourceItems;
+
+      final flatItems = <Map<String, dynamic>>[];
+      for (final item in sourceItems) {
+        if (item['_isSimilarGroup'] == true) {
+          flatItems.addAll((item['_similarGroupMembers'] as List? ?? const [])
+              .whereType<Map>()
+              .map((member) => Map<String, dynamic>.from(member)));
+        } else {
+          flatItems.add(Map<String, dynamic>.from(item));
+        }
+      }
+      final byId = <String, Map<String, dynamic>>{
+        for (final item in flatItems)
+          if (valueOf(item['id']).isNotEmpty) valueOf(item['id']): item,
+      };
+      final replacements = <int, Map<String, dynamic>>{};
+      final hiddenIds = <String>{};
+
+      for (final group in groups) {
+        final members = (group['members'] as List? ?? const [])
+            .whereType<Map>()
+            .map((member) => Map<String, dynamic>.from(member))
+            .toList()
+          ..sort((a, b) => ((a['order'] as num?)?.toInt() ?? 0)
+              .compareTo((b['order'] as num?)?.toInt() ?? 0));
+        if (members.length < 2) continue;
+        final memberIds = members.map((m) => valueOf(m['id'])).toList();
+        if (memberIds.any((id) => id.isEmpty || !byId.containsKey(id))) {
+          continue;
+        }
+        final records = <Map<String, dynamic>>[];
+        for (var i = 0; i < members.length; i++) {
+          final record = Map<String, dynamic>.from(byId[memberIds[i]]!);
+          record['_groupOrder'] = (members[i]['order'] as num?)?.toInt() ?? i + 1;
+          record['_groupLabel'] = valueOf(members[i]['label'],
+              widget.contentType == 'series' ? 'الموسم ${i + 1}' : 'الجزء ${i + 1}');
+          records.add(record);
+        }
+        final primaryId = valueOf(group['primary_id']);
+        final primary = byId[primaryId] ?? records.first;
+        final firstIndex = flatItems.indexWhere((item) => memberIds.contains(valueOf(item['id'])));
+        if (firstIndex < 0) continue;
+        replacements[firstIndex] = {
+          ...primary,
+          'title': valueOf(group['title'], valueOf(primary['title'])),
+          'poster_url': valueOf(group['poster_url'], valueOf(primary['poster_url'])),
+          '_isSimilarGroup': true,
+          '_similarGroupType': widget.contentType,
+          '_similarGroupMembers': records,
+          '_isSeries': widget.contentType == 'series',
+        };
+        hiddenIds.addAll(memberIds);
+      }
+
+      final result = <Map<String, dynamic>>[];
+      for (var i = 0; i < flatItems.length; i++) {
+        final replacement = replacements[i];
+        if (replacement != null) result.add(replacement);
+        if (!hiddenIds.contains(valueOf(flatItems[i]['id']))) {
+          result.add(flatItems[i]);
+        }
+      }
+      return result;
+    } catch (_) {
+      return sourceItems;
+    }
+  }
+
   Future<void> _loadMorePackage(String packageId) async {
     if (_packageLoadingMore[packageId] == true ||
         _packageHasMore[packageId] != true) return;
@@ -2281,7 +2373,7 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
       final seen = current.map((item) => valueOf(item['id'])).toSet();
       current.addAll(items.where((item) => !seen.contains(valueOf(item['id']))));
       current.sort((a, b) => _seriesDisplayDate(b).compareTo(_seriesDisplayDate(a)));
-      packageContents[packageId] = current;
+      packageContents[packageId] = await _applySimilarContentGroups(current);
       _packageOffsets[packageId] = offset + links.length;
       _packageHasMore[packageId] = links.length == _packagePageSize;
     } catch (e) {
@@ -2419,6 +2511,7 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
           items.addAll(contentRows.map((row) => Map<String, dynamic>.from(row)));
         }
         items.sort((a, b) => _seriesDisplayDate(b).compareTo(_seriesDisplayDate(a)));
+        items = await _applySimilarContentGroups(items);
         if (widget.contentType == 'series') {
           _allPackageSeriesContents[packageId] = items;
           items = items.take(_packagePageSize).toList();
