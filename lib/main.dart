@@ -1109,6 +1109,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       };
       final replacements = <int, Map<String, dynamic>>{};
       final hidden = <String>{};
+      final claimedIds = <String>{};
       for (final group in groups) {
         final members = (group['members'] as List? ?? const [])
             .whereType<Map>().map((m) => Map<String, dynamic>.from(m)).toList()
@@ -1116,7 +1117,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               .compareTo((b['order'] as num?)?.toInt() ?? 0));
         if (members.length < 2) continue;
         final ids = members.map((m) => valueOf(m['id'])).toList();
-        if (ids.any((id) => id.isEmpty)) continue;
+        if (ids.any((id) => id.isEmpty) || ids.toSet().length != ids.length) continue;
+        if (ids.any(claimedIds.contains)) continue;
         final missingIds = ids.where((id) => !byId.containsKey(id)).toList();
         final table = contentType == 'movie' ? 'movies' : 'series';
         for (var start = 0; start < missingIds.length; start += 50) {
@@ -1138,7 +1140,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               contentType == 'series' ? 'الموسم ${i + 1}' : 'الجزء ${i + 1}');
           records.add(member);
         }
-        final primary = byId[valueOf(group['primary_id'])] ?? records.first;
+        final primaryId = valueOf(group['primary_id']);
+        final primary = records.firstWhere((record) => valueOf(record['id']) == primaryId,
+            orElse: () => records.first);
         final firstIndex = sourceItems.indexWhere((item) => ids.contains(valueOf(item['id'])));
         if (firstIndex < 0) continue;
         replacements[firstIndex] = {
@@ -1151,6 +1155,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           '_isSeries': contentType == 'series',
         };
         hidden.addAll(ids);
+        claimedIds.addAll(ids);
       }
       final result = <Map<String, dynamic>>[];
       for (var i = 0; i < sourceItems.length; i++) {
@@ -2360,6 +2365,7 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
       };
       final replacements = <int, Map<String, dynamic>>{};
       final hiddenIds = <String>{};
+      final claimedIds = <String>{};
 
       for (final group in groups) {
         final members = (group['members'] as List? ?? const [])
@@ -2370,7 +2376,8 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
               .compareTo((b['order'] as num?)?.toInt() ?? 0));
         if (members.length < 2) continue;
         final memberIds = members.map((m) => valueOf(m['id'])).toList();
-        if (memberIds.any((id) => id.isEmpty)) continue;
+        if (memberIds.any((id) => id.isEmpty) || memberIds.toSet().length != memberIds.length) continue;
+        if (memberIds.any(claimedIds.contains)) continue;
         if (packageId != null) {
           final links = await AuthService.client.from('content_package_items')
               .select('content_id')
@@ -2403,7 +2410,8 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
           records.add(record);
         }
         final primaryId = valueOf(group['primary_id']);
-        final primary = byId[primaryId] ?? records.first;
+        final primary = records.firstWhere((record) => valueOf(record['id']) == primaryId,
+            orElse: () => records.first);
         final firstIndex = flatItems.indexWhere((item) => memberIds.contains(valueOf(item['id'])));
         if (firstIndex < 0) continue;
         replacements[firstIndex] = {
@@ -2416,6 +2424,7 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
           '_isSeries': widget.contentType == 'series',
         };
         hiddenIds.addAll(memberIds);
+        claimedIds.addAll(memberIds);
       }
 
       final result = <Map<String, dynamic>>[];
@@ -4430,28 +4439,36 @@ class _DetailsPageState extends State<DetailsPage> {
             .whereType<Map>().map((m) => Map<String, dynamic>.from(m)).toList()
           ..sort((a, b) => ((a['_groupOrder'] as num?)?.toInt() ?? 0)
               .compareTo((b['_groupOrder'] as num?)?.toInt() ?? 0));
-        final bySeason = <String, Map<String, dynamic>>{};
+        // Preserve each source season independently. Grouping by season_number
+        // merged every season-1 row and mixed the episodes/servers from distinct records.
         for (final member in members) {
           final seriesId = member['id']?.toString() ?? '';
           if (seriesId.isEmpty) continue;
           final rows = await SupabaseService.getSeasons(seriesId);
+          final memberOrder = (member['_groupOrder'] as num?)?.toInt() ?? loaded.length + 1;
+          final memberLabel = valueOf(member['_groupLabel'], 'الموسم $memberOrder');
           for (final row in rows) {
+            final sourceSeasonId = valueOf(row['id']);
+            if (sourceSeasonId.isEmpty) continue;
             final number = int.tryParse(row['season_number']?.toString() ?? '');
-            final key = number == null ? 'record:${row['id']}' : 'season:$number';
-            final virtualSeason = bySeason.putIfAbsent(key, () => {
-              'id': number == null ? 'merged-${row['id']}' : 'merged-season-$number',
-              'season_number': number,
-              'name': number == null ? valueOf(row['name'], 'الموسم') : 'الموسم $number',
-              '_sourceSeasonRows': <Map<String, dynamic>>[],
-            });
-            (virtualSeason['_sourceSeasonRows'] as List).add({
-              'season': Map<String, dynamic>.from(row),
-              'series': member,
+            final rowName = valueOf(row['name'], number == null ? 'الموسم' : 'الموسم $number');
+            final label = rows.length == 1 ? memberLabel : '$memberLabel • $rowName';
+            loaded.add({
+              'id': 'merged-$seriesId-$sourceSeasonId',
+              'season_number': memberOrder,
+              'name': label,
+              '_groupOrder': memberOrder,
+              '_sourceSeasonRows': [{
+                'season': Map<String, dynamic>.from(row),
+                'series': member,
+              }],
             });
           }
         }
-        loaded.addAll(bySeason.values);
         loaded.sort((a, b) {
+          final ao = (a['_groupOrder'] as num?)?.toInt() ?? 999999;
+          final bo = (b['_groupOrder'] as num?)?.toInt() ?? 999999;
+          if (ao != bo) return ao.compareTo(bo);
           final an = int.tryParse(a['season_number']?.toString() ?? '') ?? 999999;
           final bn = int.tryParse(b['season_number']?.toString() ?? '') ?? 999999;
           if (an != bn) return an.compareTo(bn);
