@@ -4284,9 +4284,9 @@ class _DetailsPageState extends State<DetailsPage> {
           final rows=await SupabaseService.getSeasons(seriesId);
           for(final row in rows){
             final number=int.tryParse(row['season_number']?.toString()??'');
-            final key=number==null?'record:\${row['id']}':'season:$number';
+            final key=number==null?'record:${row['id']}':'season:$number';
             final virtual=bySeason.putIfAbsent(key,()=> {
-              'id':number==null?'merged-\${row['id']}':'merged-season-$number',
+              'id':number==null?'merged-${row['id']}':'merged-season-$number',
               'season_number':number,
               'name':number==null?valueOf(row['name'],'الموسم'):'الموسم $number',
               '_sourceSeasonRows':<Map<String,dynamic>>[]
