@@ -326,24 +326,30 @@ class ContentCategoryImportService {
 
   static int? _findLastPageNumber(String html, Uri base) {
     final pages = <int>[];
-    for (final match in RegExp(r'<a\b[^>]*>', caseSensitive: false).allMatches(html)) {
+    for (final match in RegExp(r'<a\\b[^>]*>', caseSensitive: false).allMatches(html)) {
       final attrs = _attributes(match.group(0)!);
       final href = attrs['href'] ?? '';
       if (href.isEmpty) continue;
       final uri = _validatedCandidate(base, href);
       if (uri == null || uri.host != base.host) continue;
       final queryPage = int.tryParse(uri.queryParameters['page'] ?? '');
-      if (queryPage != null && queryPage > 0 && queryPage <= maxPages) {
-        pages.add(queryPage);
-      }
-      final pathMatch = RegExp(r'/(?:page|p)/(\d+)/?
-    for (final match in RegExp(r'<a\b[^>]*>', caseSensitive: false).allMatches(html)) {
+      if (queryPage != null && queryPage > 0 && queryPage <= maxPages) pages.add(queryPage);
+      final pathMatch = RegExp(r'/(?:page|p)/(\\d+)/?$', caseSensitive: false).firstMatch(uri.path);
+      final pathPage = int.tryParse(pathMatch?.group(1) ?? '');
+      if (pathPage != null && pathPage > 0 && pathPage <= maxPages) pages.add(pathPage);
+    }
+    if (pages.isEmpty) return null;
+    return pages.reduce((a, b) => a > b ? a : b);
+  }
+
+  static Uri? _findNextPage(String html, Uri base) {
+    for (final match in RegExp(r'<a\\b[^>]*>', caseSensitive: false).allMatches(html)) {
       final attrs = _attributes(match.group(0)!);
       final rel = (attrs['rel'] ?? '').toLowerCase();
       final label = _clean(attrs['aria-label'] ?? attrs['title'] ?? '');
       final href = attrs['href'] ?? '';
       if (href.isEmpty) continue;
-      final isNext = rel.split(RegExp(r'\s+')).contains('next') ||
+      final isNext = rel.split(RegExp(r'\\s+')).contains('next') ||
           RegExp(r'^(next|التالي|التالية|›|»|→)$', caseSensitive: false).hasMatch(label);
       if (!isNext) continue;
       final uri = _validatedCandidate(base, href);
@@ -352,7 +358,6 @@ class ContentCategoryImportService {
     }
     return null;
   }
-
   static Map<String, String> _attributes(String tag) {
     final result = <String, String>{};
     final pattern = RegExp(r'''([a-zA-Z_:][-a-zA-Z0-9_:.]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))''');
