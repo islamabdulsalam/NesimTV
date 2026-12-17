@@ -8107,7 +8107,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
       );
       final servers = loadedServers
           .map((server) => Map<String, dynamic>.from(server))
-          .where((server) => valueOf(server['stream_url']).trim().isNotEmpty)
+          .where(_isPlayableChannelVideoServer)
           .toList();
 
       // Keep every active server (including dynamic HLS/PHP endpoints); do not
@@ -14367,7 +14367,8 @@ class _AccountPageState extends State<AccountPage> {
                             contentId: channelId,
                           );
                           final servers = loaded
-                              .where((server) => server['is_active'] != false)
+                              .where((server) => server['is_active'] != false &&
+                                  _isPlayableChannelVideoServer(server))
                               .map((server) => Map<String, dynamic>.from(server))
                               .toList();
                           if (servers.isEmpty && valueOf(channel['stream_url']).trim().isNotEmpty) {
