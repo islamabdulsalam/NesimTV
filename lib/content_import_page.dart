@@ -187,6 +187,7 @@ class _ContentImportPageState extends State<ContentImportPage> {
         _scannedCategoryUrl = savedUrl;
         _scannedContentType = savedType;
         _scannedPageLimit = (scan['page_limit'] as num?)?.toInt();
+        fetchAllPages = _scannedPageLimit == 0;
         previewExpanded = restored.isNotEmpty;
       }
     });
