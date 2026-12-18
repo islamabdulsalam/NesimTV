@@ -7807,10 +7807,15 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
         final targetId = valueOf(target['id']);
         final targetChannels = _livePackageChannels[targetId] ?? <Map<String,dynamic>>[];
         if (targetChannels.any((c) => valueOf(c['id']) == id)) { _message('القناة موجودة في الباقة مسبقاً'); return; }
+        final targetLinks = await AuthService.client.from('content_package_items')
+            .select('sort_order').eq('content_type', 'channel').eq('package_id', targetId)
+            .order('sort_order', ascending: false).limit(1);
+        final nextTargetOrder = targetLinks.isEmpty ? 1 :
+            ((targetLinks.first['sort_order'] as num?)?.toInt() ?? 0) + 1;
         await AuthService.client.from('content_package_items').delete()
           .eq('content_type','channel').eq('package_id',_selectedLivePackageId).eq('content_id',id);
         await AuthService.client.from('content_package_items').insert({
-          'content_type':'channel','package_id':targetId,'content_id':id,'sort_order':targetChannels.length,
+          'content_type':'channel','package_id':targetId,'content_id':id,'sort_order':nextTargetOrder,
         });
         _livePackageChannels[_selectedLivePackageId]?.removeWhere((c) => valueOf(c['id']) == id);
         _livePackageChannels.putIfAbsent(targetId, () => <Map<String,dynamic>>[]).add(Map<String,dynamic>.from(channel));
