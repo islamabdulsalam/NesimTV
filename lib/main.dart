@@ -142,7 +142,7 @@ String valueOf(dynamic value, [String fallback = '']) {
 String _serverDisplayName(Map<String, dynamic> server, int index) {
   final name = valueOf(server['server_name']).trim();
   final isGeneric = name.isEmpty ||
-      RegExp(r'^(?:السيرفر|سيرفر|server)(?:\\s*\\d+)?$', caseSensitive: false)
+      RegExp(r'^(?:السيرفر|سيرفر|server)(?:\s*\d+)?$', caseSensitive: false)
           .hasMatch(name);
   if (!isGeneric) return name;
   final order = server['sort_order'] is num
