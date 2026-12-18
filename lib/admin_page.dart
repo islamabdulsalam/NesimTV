@@ -3790,7 +3790,7 @@ final result = await showDialog<Map<String, dynamic>>(
   String _adminServerDisplayName(Map<String, dynamic> server) {
     final name = server['server_name']?.toString().trim() ?? '';
     final generic = name.isEmpty ||
-        RegExp(r'^(?:السيرفر|سيرفر|server)(?:\\s*\\d+)?$', caseSensitive: false)
+        RegExp(r'^(?:السيرفر|سيرفر|server)(?:\s*\d+)?$', caseSensitive: false)
             .hasMatch(name);
     if (!generic) return name;
     final order = server['sort_order'] is num
