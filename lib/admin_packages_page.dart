@@ -651,7 +651,7 @@ class _AdminPackagesPageState extends State<AdminPackagesPage> {
     final requestHeaders = existing?['request_headers'] is Map
         ? Map<String, dynamic>.from(existing!['request_headers'] as Map)
         : <String, dynamic>{};
-    final headersText = TextEditingController(text: requestHeaders.entries.map((entry) => '${entry.key}: ${entry.value}').join('\\n'));
+    final headersText = TextEditingController(text: requestHeaders.entries.map((entry) => '${entry.key}: ${entry.value}').join('\n'));
     bool active = existing?['is_active'] != false;
     final data = await showDialog<Map<String, dynamic>>(
       context: context,
@@ -686,7 +686,7 @@ class _AdminPackagesPageState extends State<AdminPackagesPage> {
                   return;
                 }
                 requestHeaders.clear();
-                for (final line in headersText.text.split(RegExp(r'\\r?\\n'))) {
+                for (final line in headersText.text.split(RegExp(r'\r?\n'))) {
                   final separator = line.indexOf(':');
                   if (separator <= 0) continue;
                   final key = line.substring(0, separator).trim();
