@@ -574,7 +574,7 @@ class _AdminPackagesPageState extends State<AdminPackagesPage> {
                       return Card(
                         color: packageBg,
                         child: ListTile(
-                          title: Text(server['server_name']?.toString().trim().isNotEmpty == true ? server['server_name'].toString() : 'S${index + 1}', style: TextStyle(color: AppTheme.text)),
+                          title: Text(server['server_name']?.toString().trim().isNotEmpty == true ? server['server_name'].toString() : 'S${(server['sort_order'] as num?)?.toInt() ?? index + 1}', style: TextStyle(color: AppTheme.text)),
                           subtitle: Text(server['stream_url']?.toString() ?? '', maxLines: 2, overflow: TextOverflow.ellipsis,
                             style: TextStyle(color: AppTheme.secondaryText, fontSize: 11)),
                           leading: Icon(server['is_active'] == true ? Icons.check_circle : Icons.pause_circle,
