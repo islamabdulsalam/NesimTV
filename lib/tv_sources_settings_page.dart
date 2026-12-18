@@ -985,6 +985,12 @@ class _TvSourcesSettingsPageState extends State<TvSourcesSettingsPage> {
           channelId = inserted['id'].toString();
         }
 
+        final lastServerRows = await AuthService.client.from('playback_servers')
+            .select('sort_order').eq('channel_id', channelId)
+            .order('sort_order', ascending: false).limit(1);
+        var nextChannelServerOrder = lastServerRows.isEmpty ? 1 :
+            ((lastServerRows.first['sort_order'] as num?)?.toInt() ?? 0) + 1;
+
         for (var index = 0; index < pageEntries.length; index++) {
           final entry = pageEntries[index];
           final streamUrl = entry['url'].toString();
@@ -1009,10 +1015,9 @@ class _TvSourcesSettingsPageState extends State<TvSourcesSettingsPage> {
           }
           await AuthService.client.from('playback_servers').insert({
             'channel_id': channelId,
-            'server_name': (source['name']?.toString() ?? 'موقع ويب') +
-                ' • ${channelName} • سيرفر ${index + 1}',
+            'server_name': 'S$nextChannelServerOrder',
             'stream_url': streamUrl,
-            'sort_order': index,
+            'sort_order': nextChannelServerOrder,
             'is_active': true,
             'source_id': sourceId,
             'source_seen_at': DateTime.now().toUtc().toIso8601String(),
@@ -1024,6 +1029,7 @@ class _TvSourcesSettingsPageState extends State<TvSourcesSettingsPage> {
             'origin': entry['origin']?.toString(),
           });
           addedServers++;
+          nextChannelServerOrder++;
         }
 
         if (packageId != null && packageId.isNotEmpty) {
