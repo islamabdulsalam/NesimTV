@@ -87,6 +87,7 @@ class _TvSourcesSettingsPageState extends State<TvSourcesSettingsPage> {
       setState(() {
         _sources = rows.map((row) => Map<String, dynamic>.from(row)).toList();
         _channelPackages = channelPackages;
+        _connectorRegistry = AuthService.client.from('tv_source_connectors').select('source_code,display_name,last_status').order('source_code').then((rows) => rows.map((row) => Map<String, dynamic>.from(row)).toList());
       });
       try {
         final accessToken = AuthService.client.auth.currentSession?.accessToken;
@@ -1595,6 +1596,32 @@ class _TvSourcesSettingsPageState extends State<TvSourcesSettingsPage> {
     ],
   );
 
+  Widget _connectorRegistryTab() => FutureBuilder<List<Map<String, dynamic>>>(
+    future: _connectorRegistry,
+    builder: (context, snapshot) {
+      if (snapshot.hasError) {
+        return Center(child: Text('تعذر قراءة سجل المصادر', style: TextStyle(color: AppTheme.text)));
+      }
+      if (!snapshot.hasData) {
+        return Center(child: CircularProgressIndicator(color: AppTheme.primary));
+      }
+      final rows = snapshot.data!;
+      return ListView(padding: const EdgeInsets.all(14), children: [
+        Text('مصادر التطبيقات — سجل الإدارة', style: TextStyle(color: AppTheme.primary, fontWeight: FontWeight.bold)),
+        const SizedBox(height: 8),
+        Text('عرض حالة المصادر فقط. لا يتوفر التفعيل أو الجلب قبل تجهيز واختبار الموصلات.', style: TextStyle(color: AppTheme.secondaryText)),
+        if (rows.isEmpty) const Text('لا توجد مصادر مسجلة'),
+        ...rows.map((row) => Card(color: AppTheme.panel, child: ListTile(
+          leading: Icon(Icons.live_tv, color: AppTheme.primary),
+          title: Text("${row['source_code']} — ${row['display_name']}", style: TextStyle(color: AppTheme.text)),
+          subtitle: Text(row['last_status'] == 'not_configured' ? 'غير مهيأ' : row['last_status'].toString(), style: TextStyle(color: AppTheme.secondaryText)),
+        ))),
+      ]);
+    },
+  );
+
+  Future<List<Map<String, dynamic>>>? _connectorRegistry;
+
   @override
   Widget build(BuildContext context) {
     final websiteSources = _sources.where((s) => s['is_builtin'] != true && _isWebsiteSource(s)).toList();
@@ -1635,12 +1662,15 @@ class _TvSourcesSettingsPageState extends State<TvSourcesSettingsPage> {
                     _sectionTab('M3U وXtream', Icons.playlist_play, 1),
                     const SizedBox(width: 7),
                     _sectionTab('مصادر مدمجة', Icons.library_books_outlined, 2),
+                    const SizedBox(width: 7),
+                    _sectionTab('التطبيقات', Icons.live_tv, 3),
                   ]),
                 ),
                 Expanded(child: IndexedStack(index: _selectedTab, children: [
                   _websiteSourcesTab(websiteSources),
                   _otherSourcesTab(customSources),
                   _builtInSourcesTab(builtinSources),
+                  _connectorRegistryTab(),
                 ])),
               ]),
       ),
