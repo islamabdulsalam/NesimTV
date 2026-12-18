@@ -3867,7 +3867,8 @@ final result = await showDialog<Map<String, dynamic>>(
     final order = server['sort_order'] is num
         ? (server['sort_order'] as num).toInt()
         : 0;
-    return 'S${order + 1}';
+    final displayOrder = server['channel_id'] != null ? (order < 1 ? 1 : order) : order + 1;
+    return 'S$displayOrder';
   }
 
   Future<void> _editPlaybackServer({
