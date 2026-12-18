@@ -1,4 +1,7 @@
 import 'dart:convert';
+import 'package:http/http.dart' as http;
+import 'http_tv_catalog_adapter.dart';
+import 'tv_source_repository.dart';
 import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
@@ -1596,6 +1599,48 @@ class _TvSourcesSettingsPageState extends State<TvSourcesSettingsPage> {
     ],
   );
 
+  final _appCatalog = TvSourceRepository();
+  final Set<String> _appCatalogBusy = {};
+
+  Future<void> _testAppCatalog(String code) async {
+    if (_appCatalogBusy.contains(code)) return;
+    String endpoint = '';
+    final accepted = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('فحص مصدر $code'),
+        content: TextField(
+          keyboardType: TextInputType.url,
+          onChanged: (value) => endpoint = value.trim(),
+          decoration: const InputDecoration(labelText: 'رابط JSON المصرح به (HTTPS)'),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('فحص')),
+        ],
+      ),
+    );
+    if (accepted != true || !mounted) return;
+    final error = _validateHttpsUrl(endpoint);
+    if (error != null) { _message(error, error: true); return; }
+    setState(() => _appCatalogBusy.add(code));
+    final client = http.Client();
+    try {
+      _appCatalog.register(HttpTvCatalogAdapter(source: code, endpoint: Uri.parse(endpoint), client: client));
+      _appCatalog.setEnabled(code, true);
+      await _appCatalog.refresh(code);
+      final failure = _appCatalog.aggregator.errors[code];
+      if (mounted) _message(failure == null
+          ? 'تم جلب ${_appCatalog.channels(source: code).length} قناة للمعاينة'
+          : 'تعذر الجلب: $failure', error: failure != null);
+    } catch (e) {
+      if (mounted) _message('تعذر الجلب: $e', error: true);
+    } finally {
+      client.close();
+      if (mounted) setState(() => _appCatalogBusy.remove(code));
+    }
+  }
+
   Widget _connectorRegistryTab() => FutureBuilder<List<Map<String, dynamic>>>(
     future: _connectorRegistry,
     builder: (context, snapshot) {
@@ -1609,12 +1654,21 @@ class _TvSourcesSettingsPageState extends State<TvSourcesSettingsPage> {
       return ListView(padding: const EdgeInsets.all(14), children: [
         Text('مصادر التطبيقات — سجل الإدارة', style: TextStyle(color: AppTheme.primary, fontWeight: FontWeight.bold)),
         const SizedBox(height: 8),
-        Text('عرض حالة المصادر فقط. لا يتوفر التفعيل أو الجلب قبل تجهيز واختبار الموصلات.', style: TextStyle(color: AppTheme.secondaryText)),
+        Text('فحص واجهات JSON المصرح بها ومعاينة القنوات مؤقتاً دون تعديل القنوات المحفوظة.', style: TextStyle(color: AppTheme.secondaryText)),
         if (rows.isEmpty) const Text('لا توجد مصادر مسجلة'),
+        ..._appCatalog.channels().map((group) => ListTile(
+          title: Text(group.entries.first.name),
+          subtitle: Text('${group.packages.join(" / ")} — ${group.servers.length} سيرفر'),
+        )),
         ...rows.map((row) => Card(color: AppTheme.panel, child: ListTile(
           leading: Icon(Icons.live_tv, color: AppTheme.primary),
           title: Text("${row['source_code']} — ${row['display_name']}", style: TextStyle(color: AppTheme.text)),
           subtitle: Text(row['last_status'] == 'not_configured' ? 'غير مهيأ' : row['last_status'].toString(), style: TextStyle(color: AppTheme.secondaryText)),
+          trailing: TextButton(
+            onPressed: _appCatalogBusy.contains(row['source_code'].toString()) ? null
+                : () => _testAppCatalog(row['source_code'].toString()),
+            child: const Text('فحص'),
+          ),
         ))),
       ]);
     },
