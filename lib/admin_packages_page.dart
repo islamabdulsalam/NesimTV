@@ -339,10 +339,11 @@ class _AdminPackagesPageState extends State<AdminPackagesPage> {
         .order('sort_order')
         .order('id');
       final ids = links.map((row) => row['content_id'].toString()).toList();
+      final orderByChannelId = {for (final link in links) link['content_id'].toString(): link['sort_order']};
       final channelRows = ids.isEmpty ? <dynamic>[] : await AuthService.client
         .from('channels').select('id,name,stream_url').inFilter('id', ids);
       final byId = {for (final row in channelRows) row['id'].toString(): Map<String, dynamic>.from(row)};
-      final channels = ids.where(byId.containsKey).map((id) => byId[id]!).toList();
+      final channels = ids.where(byId.containsKey).map((id) => <String, dynamic>{...byId[id]!, '_package_sort_order': orderByChannelId[id]}).toList();
       if (!mounted) return;
       await showDialog<void>(
         context: context,
@@ -364,7 +365,7 @@ class _AdminPackagesPageState extends State<AdminPackagesPage> {
                         color: packageBg,
                         child: ListTile(
                           title: Text(channel['name']?.toString() ?? 'قناة', style: TextStyle(color: AppTheme.text)),
-                          subtitle: Text('ترتيب القناة: ${index + 1}', style: TextStyle(color: AppTheme.secondaryText, fontSize: 11)),
+                          subtitle: Text('ترتيب القناة: ${channel['_package_sort_order'] ?? index + 1}', style: TextStyle(color: AppTheme.secondaryText, fontSize: 11)),
                           trailing: IconButton(
                             tooltip: 'تعديل سيرفرات القناة',
                             icon: Icon(Icons.edit_outlined, color: packageGold),
