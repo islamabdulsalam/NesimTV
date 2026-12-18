@@ -3604,7 +3604,7 @@ final result = await showDialog<Map<String, dynamic>>(
     }
     return [
       _newServerDraft(
-        name: 'السيرفر الأساسي',
+        name: type == 'channel' ? '' : 'السيرفر الأساسي',
         url: legacyUrl?.trim() ?? '',
       ),
     ];
@@ -3796,7 +3796,7 @@ final result = await showDialog<Map<String, dynamic>>(
         foreignKey: contentId,
         'server_name': name.isEmpty ? 'S${index + 1}' : name,
         'stream_url': url,
-        'sort_order': index,
+        'sort_order': type == 'channel' ? index + 1 : index,
         'is_active': draft['active'] == true,
         'user_agent': (draft['user_agent'] as TextEditingController).text.trim(),
         'referer': (draft['referer'] as TextEditingController).text.trim(),
@@ -3835,15 +3835,28 @@ final result = await showDialog<Map<String, dynamic>>(
     required String contentId,
     Map<String, dynamic>? existing,
   }) async {
-    final name = TextEditingController(
-      text: existing?['server_name']?.toString() ?? '',
-    );
-    final url = TextEditingController(
-      text: existing?['stream_url']?.toString() ?? '',
-    );
-    final order = TextEditingController(
-      text: existing?['sort_order']?.toString() ?? '0',
-    );
+    var defaultOrder = (existing?['sort_order'] as num?)?.toInt() ?? 0;
+    if (type == 'channel' && existing == null) {
+      final latest = await AuthService.client.from('playback_servers')
+          .select('sort_order').eq('channel_id', contentId)
+          .order('sort_order', ascending: false).limit(1);
+      defaultOrder = latest.isEmpty ? 1 :
+          ((latest.first['sort_order'] as num?)?.toInt() ?? 0) + 1;
+    } else if (type == 'channel' && defaultOrder < 1) {
+      defaultOrder = 1;
+    }
+    final name = TextEditingController(text: existing?['server_name']?.toString() ?? '');
+    final url = TextEditingController(text: existing?['stream_url']?.toString() ?? '');
+    final order = TextEditingController(text: '$defaultOrder');
+    final userAgent = TextEditingController(text: existing?['user_agent']?.toString() ?? '');
+    final referer = TextEditingController(text: existing?['referer']?.toString() ?? '');
+    final origin = TextEditingController(text: existing?['origin']?.toString() ?? '');
+    final cookie = TextEditingController(text: existing?['cookie']?.toString() ?? '');
+    final drmKey = TextEditingController(text: existing?['drm_key']?.toString() ?? '');
+    final licenseUrl = TextEditingController(text: existing?['license_url']?.toString() ?? '');
+    final requestHeaders = existing?['request_headers'] is Map
+        ? Map<String, dynamic>.from(existing!['request_headers'] as Map)
+        : <String, dynamic>{};
     bool active = existing?['is_active'] != false;
 
     final data = await showDialog<Map<String, dynamic>>(
@@ -3853,43 +3866,58 @@ final result = await showDialog<Map<String, dynamic>>(
           textDirection: TextDirection.rtl,
           child: AlertDialog(
             backgroundColor: adminPanel,
-            title: Text(
-              existing == null ? 'إضافة سيرفر' : 'تعديل السيرفر',
-              style: TextStyle(color: adminGold),
-            ),
+            title: Text(existing == null ? 'إضافة سيرفر' : 'تعديل السيرفر',
+                style: TextStyle(color: adminGold)),
             content: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  adminField(name, 'اسم السيرفر', required: type != 'channel'),
-                  adminField(url, 'رابط التشغيل', required: true),
-                  adminField(order, 'ترتيب العرض', keyboard: TextInputType.number),
-                  SwitchListTile(
-                    value: active,
-                    activeColor: adminGold,
-                    title: Text('السيرفر فعال', style: TextStyle(color: adminText)),
-                    onChanged: (v) => setDialogState(() => active = v),
-                  ),
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                adminField(name, 'اسم السيرفر', required: type != 'channel'),
+                adminField(url, 'رابط التشغيل', required: true),
+                adminField(order, 'رقم الترتيب', keyboard: TextInputType.number),
+                if (type == 'channel') ...[
+                  adminField(userAgent, 'User-Agent'),
+                  adminField(referer, 'Referer'),
+                  adminField(origin, 'Origin'),
+                  adminField(cookie, 'Cookie', maxLines: 2),
+                  adminField(drmKey, 'DRM Key', maxLines: 2),
+                  adminField(licenseUrl, 'DRM License URL'),
                 ],
-              ),
+                SwitchListTile(
+                  value: active, activeColor: adminGold,
+                  title: Text('السيرفر فعال', style: TextStyle(color: adminText)),
+                  onChanged: (v) => setDialogState(() => active = v),
+                ),
+              ]),
             ),
             actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(dialogContext),
-                child: Text('إلغاء', style: TextStyle(color: adminSecondaryText)),
-              ),
+              TextButton(onPressed: () => Navigator.pop(dialogContext),
+                child: Text('إلغاء', style: TextStyle(color: adminSecondaryText))),
               FilledButton(
                 style: FilledButton.styleFrom(backgroundColor: adminGold, foregroundColor: adminText),
                 onPressed: () {
-                  if ((type != 'channel' && name.text.trim().isEmpty) || url.text.trim().isEmpty) {
-                    showMessage(type == 'channel' ? 'أدخل رابط التشغيل' : 'أدخل اسم السيرفر ورابط التشغيل', isError: true);
+                  final orderValue = int.tryParse(order.text.trim());
+                  if ((type != 'channel' && name.text.trim().isEmpty) ||
+                      url.text.trim().isEmpty ||
+                      orderValue == null ||
+                      (type == 'channel' && orderValue < 1)) {
+                    showMessage(type == 'channel'
+                        ? 'أدخل رابطاً صحيحاً ورقم ترتيب يبدأ من 1'
+                        : 'أدخل اسم السيرفر ورابطه ورقم ترتيبه', isError: true);
                     return;
                   }
                   Navigator.pop(dialogContext, {
-                    'server_name': name.text.trim(),
+                    'server_name': name.text.trim().isEmpty ? 'S$orderValue' : name.text.trim(),
                     'stream_url': url.text.trim(),
-                    'sort_order': int.tryParse(order.text.trim()) ?? 0,
+                    'sort_order': type == 'channel' ? orderValue : orderValue,
                     'is_active': active,
+                    if (type == 'channel') ...{
+                      'user_agent': userAgent.text.trim(),
+                      'referer': referer.text.trim(),
+                      'origin': origin.text.trim(),
+                      'cookie': cookie.text.trim(),
+                      'drm_key': drmKey.text.trim(),
+                      'license_url': licenseUrl.text.trim(),
+                      'request_headers': requestHeaders,
+                    },
                   });
                 },
                 child: const Text('حفظ'),
@@ -3899,20 +3927,15 @@ final result = await showDialog<Map<String, dynamic>>(
         ),
       ),
     );
-    name.dispose();
-    url.dispose();
-    order.dispose();
+    name.dispose(); url.dispose(); order.dispose();
+    userAgent.dispose(); referer.dispose(); origin.dispose(); cookie.dispose();
+    drmKey.dispose(); licenseUrl.dispose();
     if (data == null) return;
-
     final row = <String, dynamic>{...data};
     if (type == 'movie') row['movie_id'] = contentId;
     if (type == 'episode') row['episode_id'] = contentId;
     if (type == 'channel') row['channel_id'] = contentId;
-    await _extraSave(
-      'playback_servers',
-      row,
-      id: existing?['id']?.toString(),
-    );
+    await _extraSave('playback_servers', row, id: existing?['id']?.toString());
   }
 
 
