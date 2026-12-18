@@ -138,7 +138,7 @@ String _serverDisplayName(Map<String, dynamic> server, int index) {
   final order = server['sort_order'] is num
       ? (server['sort_order'] as num).toInt()
       : index;
-  return 'S${order + 1}';
+  return 'S${server['channel_id'] != null ? (order < 1 ? 1 : order) : order + 1}';
 }
 
 String appText(String arabic, String english, String turkish) {
@@ -7696,7 +7696,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
       final channel = Map<String,dynamic>.from(row), targetId = result['packageId']!;
       final current = _livePackageChannels[targetId] ?? <Map<String,dynamic>>[];
       await AuthService.client.from('content_package_items').insert({'content_type':'channel','package_id':targetId,'content_id':channel['id'],'sort_order':current.length});
-      await AuthService.client.from('playback_servers').insert({'channel_id':channel['id'],'server_name':'السيرفر 1','stream_url':result['url'],'sort_order':0,'is_active':true,'request_headers':<String,dynamic>{}});
+      await AuthService.client.from('playback_servers').insert({'channel_id':channel['id'],'server_name':'S1','stream_url':result['url'],'sort_order':1,'is_active':true,'request_headers':<String,dynamic>{}});
       if (!mounted) return;
       setState(() { _livePackageChannels[targetId] = [...current,channel]; if (_selectedLivePackageId == targetId) _liveChannelQueue = List<Map<String,dynamic>>.from(_livePackageChannels[targetId]!); });
       _message('تمت إضافة القناة إلى الباقة المحددة');
