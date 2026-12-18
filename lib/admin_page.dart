@@ -2840,6 +2840,26 @@ final result = await showDialog<Map<String, dynamic>>(
                                       TextFormField(initialValue: draft['cookie']?.toString() ?? '', maxLines: 2, decoration: const InputDecoration(labelText: 'Cookie'), onChanged: (v) => draft['cookie'] = v),
                                       TextFormField(initialValue: draft['drm_key']?.toString() ?? '', decoration: const InputDecoration(labelText: 'DRM Key (اختياري)'), onChanged: (v) => draft['drm_key'] = v),
                                       TextFormField(initialValue: draft['license_url']?.toString() ?? '', decoration: const InputDecoration(labelText: 'رابط DRM License (اختياري)'), onChanged: (v) => draft['license_url'] = v),
+                                      TextFormField(
+                                        initialValue: draft['request_headers'] is Map
+                                            ? (draft['request_headers'] as Map).entries.map((entry) => '${entry.key}: ${entry.value}').join('\n')
+                                            : '',
+                                        minLines: 2,
+                                        maxLines: 5,
+                                        style: const TextStyle(fontFamily: 'monospace', fontSize: 11),
+                                        decoration: const InputDecoration(labelText: 'Headers إضافية (سطر لكل ترويسة)'),
+                                        onChanged: (value) {
+                                          final parsed = <String, dynamic>{};
+                                          for (final line in value.split(RegExp(r'\r?\n'))) {
+                                            final separator = line.indexOf(':');
+                                            if (separator <= 0) continue;
+                                            final key = line.substring(0, separator).trim();
+                                            final headerValue = line.substring(separator + 1).trim();
+                                            if (key.isNotEmpty && headerValue.isNotEmpty) parsed[key] = headerValue;
+                                          }
+                                          draft['request_headers'] = parsed;
+                                        },
+                                      ),
                                     ],
                                   ),
                                 ),
