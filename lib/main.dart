@@ -6948,7 +6948,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
           final key = entry.key.toString();
           final value = entry.value?.toString() ?? '';
           if (value.isNotEmpty &&
-              !RegExp(r'^(host|content-length|connection|cookie|proxy-|origin|forwarded|x-forwarded-)', caseSensitive: false).hasMatch(key) &&
+              !RegExp(r'^(host|content-length|connection|proxy-|forwarded|x-forwarded-)', caseSensitive: false).hasMatch(key) &&
               !result.keys.any((existing) => existing.toLowerCase() == key.toLowerCase())) {
             result[key] = value;
           }
@@ -6958,18 +6958,15 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
       final referer = valueOf(server['referer']).trim();
       final origin = valueOf(server['origin']).trim();
       final cookie = valueOf(server['cookie']).trim();
-      if (userAgent.isNotEmpty && !result.keys.any((key) => key.toLowerCase() == 'user-agent')) {
-        result['User-Agent'] = userAgent;
+      void setServerHeader(String name, String value) {
+        if (value.isEmpty) return;
+        result.removeWhere((key, _) => key.toLowerCase() == name.toLowerCase());
+        result[name] = value;
       }
-      if (referer.isNotEmpty && !result.keys.any((key) => key.toLowerCase() == 'referer')) {
-        result['Referer'] = referer;
-      }
-      if (origin.isNotEmpty && !result.keys.any((key) => key.toLowerCase() == 'origin')) {
-        result['Origin'] = origin;
-      }
-      if (cookie.isNotEmpty && !result.keys.any((key) => key.toLowerCase() == 'cookie')) {
-        result['Cookie'] = cookie;
-      }
+      setServerHeader('User-Agent', userAgent);
+      setServerHeader('Referer', referer);
+      setServerHeader('Origin', origin);
+      setServerHeader('Cookie', cookie);
     }
     final requestUri = Uri.tryParse((requestUrl ?? '').trim());
     final isGoostonePhp = requestUri != null &&
