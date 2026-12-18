@@ -7907,7 +7907,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
               _message('أدخل رابطاً صحيحاً ورقم ترتيب يبدأ من 1'); return;
             }
             Navigator.pop(d, {
-              'server_name': name.text.trim().isEmpty ? 'S$orderValue' : name.text.trim(),
+              'server_name': name.text.trim().isEmpty || name.text.trim() == 'سيرفر' || name.text.trim() == 'السيرفر' || name.text.trim().toLowerCase() == 'server' ? 'S$orderValue' : name.text.trim(),
               'stream_url': raw.replaceFirst(RegExp(r'[.]mp4#$', caseSensitive: false), '.mp4'),
               'sort_order': orderValue,
               'is_active': active,
