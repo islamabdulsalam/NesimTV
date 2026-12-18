@@ -3794,7 +3794,7 @@ final result = await showDialog<Map<String, dynamic>>(
       final name = (draft['name'] as TextEditingController).text.trim();
       rows.add({
         foreignKey: contentId,
-        'server_name': name.isEmpty || name == 'سيرفر' || name == 'السيرفر' || name.toLowerCase() == 'server' ? 'S${index + 1}' : name,
+        'server_name': name.isEmpty || name == 'سيرفر' || name == 'السيرفر' || name.toLowerCase() == 'server' || (name.toUpperCase().startsWith('S') && int.tryParse(name.substring(1)) != null) ? 'S${index + 1}' : name,
         'stream_url': url,
         'sort_order': type == 'channel' ? index + 1 : index,
         'is_active': draft['active'] == true,
