@@ -2268,7 +2268,7 @@ class _AdminPageState extends State<AdminPage> {
         }
         final name = draft['server_name']?.toString().trim() ?? '';
         final values = <String, dynamic>{
-          'server_name': name.isNotEmpty && !RegExp(r'^(?:السيرفر|سيرفر|server)(?:\\s*\\d+)?
+          'server_name': name.isNotEmpty && !RegExp(r'^(?:السيرفر|سيرفر|server)(?:\s*\d+)?
           'stream_url': cleanUrl,
           'sort_order': int.tryParse(draft['sort_order']?.toString() ?? '') ?? index + 1,
           'is_active': draft['is_active'] != false,
@@ -3794,7 +3794,7 @@ final result = await showDialog<Map<String, dynamic>>(
       final name = (draft['name'] as TextEditingController).text.trim();
       rows.add({
         foreignKey: contentId,
-        'server_name': name.isEmpty || RegExp(r'^(?:السيرفر|سيرفر|server)(?:\\s*\\d+)?
+        'server_name': name.isEmpty || RegExp(r'^(?:السيرفر|سيرفر|server)(?:\s*\d+)?
         'stream_url': url,
         'sort_order': type == 'channel' ? index + 1 : index,
         'is_active': draft['active'] == true,
