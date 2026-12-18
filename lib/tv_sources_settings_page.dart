@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'package:http/http.dart' as http;
 import 'http_tv_catalog_adapter.dart';
+import 'bs_tv_catalog_adapter.dart';
 import 'tv_source_repository.dart';
 import 'dart:typed_data';
 
@@ -1605,7 +1606,7 @@ class _TvSourcesSettingsPageState extends State<TvSourcesSettingsPage> {
   Future<void> _testAppCatalog(String code) async {
     if (_appCatalogBusy.contains(code)) return;
     String endpoint = '';
-    final accepted = await showDialog<bool>(
+    final accepted = code == 'BS' ? true : await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text('فحص مصدر $code'),
@@ -1621,12 +1622,12 @@ class _TvSourcesSettingsPageState extends State<TvSourcesSettingsPage> {
       ),
     );
     if (accepted != true || !mounted) return;
-    final error = _validateHttpsUrl(endpoint);
+    final error = code == 'BS' ? null : _validateHttpsUrl(endpoint);
     if (error != null) { _message(error, error: true); return; }
     setState(() => _appCatalogBusy.add(code));
     final client = http.Client();
     try {
-      _appCatalog.register(HttpTvCatalogAdapter(source: code, endpoint: Uri.parse(endpoint), client: client));
+      _appCatalog.register(code == 'BS' ? BsTvCatalogAdapter(client) : HttpTvCatalogAdapter(source: code, endpoint: Uri.parse(endpoint), client: client));
       _appCatalog.setEnabled(code, true);
       await _appCatalog.refresh(code);
       final failure = _appCatalog.aggregator.errors[code];
