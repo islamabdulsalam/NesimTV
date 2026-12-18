@@ -24,6 +24,10 @@ class _TvSourcesSettingsPageState extends State<TvSourcesSettingsPage> {
   final _passwordController = TextEditingController();
   final _websiteNameController = TextEditingController();
   final _websiteUrlController = TextEditingController();
+  final _replaceFindController = TextEditingController();
+  final _replaceWithController = TextEditingController();
+  int? _replacePreviewCount;
+  bool _replaceBusy = false;
 
   List<Map<String, dynamic>> _sources = [];
   List<Map<String, dynamic>> _channelPackages = [];
@@ -56,6 +60,8 @@ class _TvSourcesSettingsPageState extends State<TvSourcesSettingsPage> {
     _passwordController.dispose();
     _websiteNameController.dispose();
     _websiteUrlController.dispose();
+    _replaceFindController.dispose();
+    _replaceWithController.dispose();
     super.dispose();
   }
 
@@ -1505,9 +1511,108 @@ class _TvSourcesSettingsPageState extends State<TvSourcesSettingsPage> {
     ]);
   }
 
+  Future<void> _previewChannelServerReplacement() async {
+    final find = _replaceFindController.text;
+    if (find.isEmpty) {
+      _message('اكتب النص المراد استبداله أولاً', error: true);
+      return;
+    }
+    setState(() => _replaceBusy = true);
+    try {
+      final count = await AuthService.client.rpc('replace_channel_server_url_text', params: {
+        'p_find': find,
+        'p_replace': _replaceWithController.text,
+        'p_apply': false,
+      });
+      if (mounted) setState(() => _replacePreviewCount = (count as num).toInt());
+      if (mounted) _message('تم العثور على ${(count as num).toInt()} رابط سيرفر مطابق');
+    } catch (e) {
+      if (mounted) _message('تعذرت معاينة الاستبدال: $e', error: true);
+    } finally {
+      if (mounted) setState(() => _replaceBusy = false);
+    }
+  }
+
+  Future<void> _applyChannelServerReplacement() async {
+    final expected = _replacePreviewCount;
+    if (expected == null || expected == 0 || _replaceFindController.text.isEmpty) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        backgroundColor: AppTheme.panel,
+        title: const Text('تأكيد استبدال روابط السيرفرات'),
+        content: Text('سيتم تعديل $expected رابط سيرفر مطابق في جميع القنوات. لن تتغير أسماء القنوات أو السيرفرات. هل تريد المتابعة؟'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('إلغاء')),
+          FilledButton(onPressed: () => Navigator.pop(dialogContext, true), child: const Text('تنفيذ الاستبدال')),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    setState(() => _replaceBusy = true);
+    try {
+      final changed = await AuthService.client.rpc('replace_channel_server_url_text', params: {
+        'p_find': _replaceFindController.text,
+        'p_replace': _replaceWithController.text,
+        'p_apply': true,
+      });
+      final count = (changed as num).toInt();
+      if (count != expected) {
+        throw Exception('عدد الروابط المعدلة ($count) يختلف عن المعاينة ($expected)، أعد المعاينة قبل المتابعة');
+      }
+      if (mounted) {
+        setState(() => _replacePreviewCount = 0);
+        _message('تم استبدال النص في $count رابط سيرفر');
+      }
+    } catch (e) {
+      if (mounted) _message('تعذر تنفيذ الاستبدال: $e', error: true);
+    } finally {
+      if (mounted) setState(() => _replaceBusy = false);
+    }
+  }
+
+  Widget _channelServerReplacementCard() => Card(
+    color: AppTheme.panel,
+    child: Padding(
+      padding: const EdgeInsets.all(15),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Text('استبدال نص داخل روابط السيرفرات', style: TextStyle(
+          color: AppTheme.primary, fontSize: 16, fontWeight: FontWeight.bold)),
+        const SizedBox(height: 6),
+        Text('يطبق على روابط سيرفرات جميع القنوات فقط، ولا يغير أسماء القنوات أو أسماء السيرفرات.',
+          style: TextStyle(color: AppTheme.secondaryText, fontSize: 12, height: 1.4)),
+        const SizedBox(height: 12),
+        TextField(controller: _replaceFindController, textDirection: TextDirection.ltr,
+          decoration: const InputDecoration(labelText: 'النص القديم')),
+        const SizedBox(height: 8),
+        TextField(controller: _replaceWithController, textDirection: TextDirection.ltr,
+          decoration: const InputDecoration(labelText: 'النص البديل (اتركه فارغاً للحذف)')),
+        const SizedBox(height: 10),
+        if (_replacePreviewCount != null)
+          Text('عدد الروابط المطابقة: $_replacePreviewCount',
+            style: TextStyle(color: AppTheme.primary, fontWeight: FontWeight.bold)),
+        OutlinedButton.icon(
+          onPressed: _replaceBusy ? null : _previewChannelServerReplacement,
+          icon: const Icon(Icons.search), label: const Text('معاينة الروابط المطابقة')),
+        ),
+        FilledButton.icon(
+          onPressed: _replaceBusy || (_replacePreviewCount ?? 0) == 0
+              ? null : _applyChannelServerReplacement,
+          style: FilledButton.styleFrom(backgroundColor: AppTheme.primary, foregroundColor: Colors.white),
+          icon: _replaceBusy
+              ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+              : const Icon(Icons.find_replace),
+          label: const Text('تنفيذ الاستبدال على جميع القنوات'),
+        ),
+      ]),
+    ),
+  );
+
   Widget _otherSourcesTab(List<Map<String, dynamic>> customSources) {
     final others = customSources.where((s) => !_isWebsiteSource(s)).toList();
     return ListView(padding: const EdgeInsets.all(14), children: [
+      _channelServerReplacementCard(),
+      const SizedBox(height: 10),
       Card(color: AppTheme.panel, child: Padding(
         padding: const EdgeInsets.all(15),
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
