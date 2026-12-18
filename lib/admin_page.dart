@@ -2268,10 +2268,17 @@ class _AdminPageState extends State<AdminPage> {
         }
         final name = draft['server_name']?.toString().trim() ?? '';
         final values = <String, dynamic>{
-          'server_name': name.isNotEmpty ? name : 'S${index + 1}',
+          'server_name': name.isNotEmpty ? name : 'S${int.tryParse(draft['sort_order']?.toString() ?? '') ?? index + 1}',
           'stream_url': cleanUrl,
-          'sort_order': index,
+          'sort_order': int.tryParse(draft['sort_order']?.toString() ?? '') ?? index + 1,
           'is_active': draft['is_active'] != false,
+          'user_agent': draft['user_agent']?.toString() ?? '',
+          'referer': draft['referer']?.toString() ?? '',
+          'origin': draft['origin']?.toString() ?? '',
+          'cookie': draft['cookie']?.toString() ?? '',
+          'drm_key': draft['drm_key']?.toString() ?? '',
+          'license_url': draft['license_url']?.toString() ?? '',
+          'request_headers': draft['request_headers'] is Map ? Map<String, dynamic>.from(draft['request_headers']) : <String, dynamic>{},
         };
         final draftId = draft['id']?.toString();
         if (draftId != null && existingIds.contains(draftId)) {
@@ -2553,7 +2560,7 @@ final tmdbController = TextEditingController(
       try {
         final savedServers = await AuthService.client
             .from('playback_servers')
-            .select('id,server_name,stream_url,sort_order,is_active')
+            .select('id,server_name,stream_url,sort_order,is_active,user_agent,referer,origin,cookie,drm_key,license_url,request_headers')
             .eq('channel_id', existing['id'].toString())
             .order('sort_order');
         channelServerDrafts.addAll(savedServers.map((row) =>
@@ -2566,6 +2573,9 @@ final tmdbController = TextEditingController(
       channelServerDrafts.add({
         'server_name': '',
         'stream_url': existing?['stream_url']?.toString() ?? '',
+        'sort_order': 1,
+        'user_agent': '', 'referer': '', 'origin': '', 'cookie': '',
+        'drm_key': '', 'license_url': '', 'request_headers': <String, dynamic>{},
       });
     }
     List<Map<String, dynamic>> importedAkwamEpisodes = [];
@@ -2808,6 +2818,18 @@ final result = await showDialog<Map<String, dynamic>>(
                                         decoration: const InputDecoration(labelText: 'رابط السيرفر'),
                                         onChanged: (value) => draft['stream_url'] = value,
                                       ),
+                                      TextFormField(
+                                        initialValue: draft['sort_order']?.toString() ?? '${index + 1}',
+                                        keyboardType: TextInputType.number,
+                                        decoration: const InputDecoration(labelText: 'رقم ترتيب السيرفر'),
+                                        onChanged: (value) => draft['sort_order'] = value,
+                                      ),
+                                      TextFormField(initialValue: draft['user_agent']?.toString() ?? '', decoration: const InputDecoration(labelText: 'User-Agent'), onChanged: (v) => draft['user_agent'] = v),
+                                      TextFormField(initialValue: draft['referer']?.toString() ?? '', decoration: const InputDecoration(labelText: 'Referer'), onChanged: (v) => draft['referer'] = v),
+                                      TextFormField(initialValue: draft['origin']?.toString() ?? '', decoration: const InputDecoration(labelText: 'Origin'), onChanged: (v) => draft['origin'] = v),
+                                      TextFormField(initialValue: draft['cookie']?.toString() ?? '', maxLines: 2, decoration: const InputDecoration(labelText: 'Cookie'), onChanged: (v) => draft['cookie'] = v),
+                                      TextFormField(initialValue: draft['drm_key']?.toString() ?? '', decoration: const InputDecoration(labelText: 'DRM Key (اختياري)'), onChanged: (v) => draft['drm_key'] = v),
+                                      TextFormField(initialValue: draft['license_url']?.toString() ?? '', decoration: const InputDecoration(labelText: 'رابط DRM License (اختياري)'), onChanged: (v) => draft['license_url'] = v),
                                     ],
                                   ),
                                 ),
@@ -2819,6 +2841,9 @@ final result = await showDialog<Map<String, dynamic>>(
                                 onPressed: () => setDialogState(() => channelServerDrafts.add({
                                   'server_name': '',
                                   'stream_url': '',
+                                  'sort_order': channelServerDrafts.length + 1,
+                                  'user_agent': '', 'referer': '', 'origin': '', 'cookie': '',
+                                  'drm_key': '', 'license_url': '', 'request_headers': <String, dynamic>{},
                                 })),
                                 icon: const Icon(Icons.add),
                                 label: const Text('إضافة سيرفر آخر'),
@@ -4824,25 +4849,29 @@ final result = await showDialog<Map<String, dynamic>>(
   }
 
   List<Map<String, dynamic>> get filteredMovies {
-    final query = searchQuery.trim().toLowerCase();
+    String _normalizeArabicSearchText(String value) {
+    return value
+        .toLowerCase()
+        .replaceAll(RegExp(r'[\\u064B-\\u065F\\u0670\\u0640]'), '')
+        .replaceAll(RegExp(r'[أإآٱ]'), 'ا')
+        .replaceAll('ى', 'ي')
+        .replaceAll('ة', 'ه')
+        .replaceAll('ک', 'ك')
+        .replaceAll('ی', 'ي')
+        .replaceAll(RegExp(r'\\s+'), ' ')
+        .trim();
+  }
 
+  List<Map<String, dynamic>> get filteredMovies {
+    final query = _normalizeArabicSearchText(searchQuery);
     if (query.isEmpty) return movies;
-
     return movies.where((movie) {
-      final title =
-          movie['title']?.toString().toLowerCase() ?? '';
-
-      final tmdb =
-          movie['tmdb_id']?.toString().toLowerCase() ?? '';
-
-      final category =          movie['category']?.toString().toLowerCase() ?? '';
-
-      final year =
-          movie['release_year']?.toString().toLowerCase() ?? '';
-      return title.contains(query) ||
-          tmdb.contains(query) ||
-          category.contains(query) ||
-          year.contains(query);
+      final title = _normalizeArabicSearchText(movie['title']?.toString() ?? '');
+      final category = _normalizeArabicSearchText(movie['category']?.toString() ?? '');
+      final tmdb = movie['tmdb_id']?.toString().toLowerCase() ?? '';
+      final year = movie['release_year']?.toString().toLowerCase() ?? '';
+      return title.contains(query) || category.contains(query) ||
+          tmdb.contains(query) || year.contains(query);
     }).toList();
   }
 
