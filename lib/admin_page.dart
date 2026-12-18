@@ -2929,7 +2929,17 @@ final result = await showDialog<Map<String, dynamic>>(
                             if (draft['id'] != null) 'id': draft['id'],
                             'server_name': draft['server_name']?.toString() ?? '',
                             'stream_url': draft['stream_url']?.toString() ?? '',
+                            'sort_order': draft['sort_order'] ?? 1,
                             'is_active': draft['is_active'] != false,
+                            'user_agent': draft['user_agent']?.toString() ?? '',
+                            'referer': draft['referer']?.toString() ?? '',
+                            'origin': draft['origin']?.toString() ?? '',
+                            'cookie': draft['cookie']?.toString() ?? '',
+                            'drm_key': draft['drm_key']?.toString() ?? '',
+                            'license_url': draft['license_url']?.toString() ?? '',
+                            'request_headers': draft['request_headers'] is Map
+                                ? Map<String, dynamic>.from(draft['request_headers'])
+                                : <String, dynamic>{},
                           })
                           .where((draft) => (draft['stream_url'] ?? '').toString().trim().isNotEmpty)
                           .toList(),
