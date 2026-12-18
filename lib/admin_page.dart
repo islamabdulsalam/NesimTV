@@ -3905,7 +3905,7 @@ final result = await showDialog<Map<String, dynamic>>(
                     return;
                   }
                   Navigator.pop(dialogContext, {
-                    'server_name': name.text.trim().isEmpty || name.text.trim() == 'سيرفر' || name.text.trim() == 'السيرفر' || name.text.trim().toLowerCase() == 'server' ? 'S$orderValue' : name.text.trim(),
+                    'server_name': name.text.trim().isEmpty || name.text.trim() == 'سيرفر' || name.text.trim() == 'السيرفر' || name.text.trim().toLowerCase() == 'server' || (name.text.trim().toUpperCase().startsWith('S') && int.tryParse(name.text.trim().substring(1)) != null) ? 'S$orderValue' : name.text.trim(),
                     'stream_url': url.text.trim(),
                     'sort_order': type == 'channel' ? orderValue : orderValue,
                     'is_active': active,
