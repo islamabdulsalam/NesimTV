@@ -4588,6 +4588,7 @@ class _DetailsPageState extends State<DetailsPage> {
       if (value.isEmpty) continue;
       final name = field == 'user_agent' ? 'User-Agent' :
           field[0].toUpperCase() + field.substring(1);
+      result.removeWhere((key, _) => key.toLowerCase() == name.toLowerCase());
       result[name] = value;
     }
     return result;
