@@ -3851,7 +3851,7 @@ final result = await showDialog<Map<String, dynamic>>(
                 style: FilledButton.styleFrom(backgroundColor: adminGold, foregroundColor: adminText),
                 onPressed: () {
                   if ((type != 'channel' && name.text.trim().isEmpty) || url.text.trim().isEmpty) {
-                    showMessage('أدخل اسم السيرفر ورابط التشغيل', isError: true);
+                    showMessage(type == 'channel' ? 'أدخل رابط التشغيل' : 'أدخل اسم السيرفر ورابط التشغيل', isError: true);
                     return;
                   }
                   Navigator.pop(dialogContext, {
