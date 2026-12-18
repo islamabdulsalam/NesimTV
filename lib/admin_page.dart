@@ -2254,6 +2254,16 @@ class _AdminPageState extends State<AdminPage> {
           .toSet();
       final keptIds = <String>{};
       final inserts = <Map<String, dynamic>>[];
+      final usedChannelServerOrders = <int>{};
+      for (var index = 0; index < channelServers.length; index++) {
+        final draft = channelServers[index];
+        final draftUrl = (draft['stream_url']?.toString() ?? '').trim();
+        if (draftUrl.isEmpty) continue;
+        final orderValue = int.tryParse(draft['sort_order']?.toString() ?? '') ?? index + 1;
+        if (orderValue < 1 || !usedChannelServerOrders.add(orderValue)) {
+          throw Exception('أرقام ترتيب السيرفرات يجب أن تكون موجبة وغير مكررة');
+        }
+      }
       for (var index = 0; index < channelServers.length; index++) {
         final draft = channelServers[index];
         final cleanUrl = (draft['stream_url']?.toString() ?? '')
