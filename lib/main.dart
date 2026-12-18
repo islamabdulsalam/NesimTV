@@ -7681,7 +7681,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
     final requestHeaders = existing?['request_headers'] is Map
         ? Map<String, dynamic>.from(existing!['request_headers'] as Map)
         : <String, dynamic>{};
-    final headersText = TextEditingController(text: requestHeaders.entries.map((entry) => '${entry.key}: ${entry.value}').join('\\n'));
+    final headersText = TextEditingController(text: requestHeaders.entries.map((entry) => '${entry.key}: ${entry.value}').join('\n'));
     var active = existing?['is_active'] != false;
     final data = await showDialog<Map<String, dynamic>>(context: context, builder: (d) => StatefulBuilder(
       builder: (d, refresh) => Directionality(textDirection: TextDirection.rtl, child: AlertDialog(
@@ -7708,7 +7708,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
               _message('أدخل رابطاً صحيحاً ورقم ترتيب يبدأ من 1'); return;
             }
             requestHeaders.clear();
-            for (final line in headersText.text.split(RegExp(r'\\r?\\n'))) {
+            for (final line in headersText.text.split(RegExp(r'\r?\n'))) {
               final separator = line.indexOf(':');
               if (separator <= 0) continue;
               final key = line.substring(0, separator).trim();
