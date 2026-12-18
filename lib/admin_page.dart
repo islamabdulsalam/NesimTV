@@ -3909,9 +3909,11 @@ final result = await showDialog<Map<String, dynamic>>(
                     style: TextStyle(color: adminSecondaryText, fontSize: 12)),
                   const SizedBox(height: 14),
                   TextField(controller: find, autofocus: true,
+                    onChanged: (_) => setDialogState(() => previewed = false),
                     decoration: const InputDecoration(labelText: 'النص المراد استبداله', hintText: 'مثال: old-domain.com')),
                   const SizedBox(height: 10),
                   TextField(controller: replace,
+                    onChanged: (_) => setDialogState(() => previewed = false),
                     decoration: const InputDecoration(labelText: 'النص البديل', hintText: 'اتركه فارغاً لحذف النص')),
                   if (previewed) ...[
                     const SizedBox(height: 14),
