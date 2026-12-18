@@ -5,7 +5,7 @@ class TvSourceRepository {
   TvSourceRepository({TvCatalogAggregator? aggregator})
       : aggregator = aggregator ?? TvCatalogAggregator();
   final TvCatalogAggregator aggregator;
-  static const supported = {'OS','YS','ED','GN','DR','AY','BS','FK','AE'};
+  static const supported = {'OS','YS','DR','AY','BS','AE'};
   final Map<String, TvCatalogAdapter> _adapters = {};
   final Set<String> _enabled = {};
   final Set<String> _busy = {};
