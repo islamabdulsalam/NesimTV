@@ -651,6 +651,7 @@ class _AdminPackagesPageState extends State<AdminPackagesPage> {
     final requestHeaders = existing?['request_headers'] is Map
         ? Map<String, dynamic>.from(existing!['request_headers'] as Map)
         : <String, dynamic>{};
+    final headersText = TextEditingController(text: requestHeaders.entries.map((entry) => '${entry.key}: ${entry.value}').join('\\n'));
     bool active = existing?['is_active'] != false;
     final data = await showDialog<Map<String, dynamic>>(
       context: context,
@@ -670,6 +671,7 @@ class _AdminPackagesPageState extends State<AdminPackagesPage> {
               TextField(controller: cookie, maxLines: 2, decoration: const InputDecoration(labelText: 'Cookie')),
               TextField(controller: drmKey, decoration: const InputDecoration(labelText: 'DRM Key (اختياري)')),
               TextField(controller: licenseUrl, decoration: const InputDecoration(labelText: 'DRM License URL (اختياري)')),
+              TextField(controller: headersText, minLines: 2, maxLines: 5, style: const TextStyle(fontFamily: 'monospace', fontSize: 11), decoration: const InputDecoration(labelText: 'Headers إضافية (سطر لكل ترويسة)')),
               SwitchListTile(value: active, title: const Text('السيرفر فعال'),
                 onChanged: (value) => setDialogState(() => active = value)),
             ])),
@@ -682,6 +684,14 @@ class _AdminPackagesPageState extends State<AdminPackagesPage> {
                 if (cleaned.isEmpty || orderValue == null || orderValue < 1) {
                   _message('أدخل رابطاً صحيحاً ورقم ترتيب يبدأ من 1', isError: true);
                   return;
+                }
+                requestHeaders.clear();
+                for (final line in headersText.text.split(RegExp(r'\\r?\\n'))) {
+                  final separator = line.indexOf(':');
+                  if (separator <= 0) continue;
+                  final key = line.substring(0, separator).trim();
+                  final headerValue = line.substring(separator + 1).trim();
+                  if (key.isNotEmpty && headerValue.isNotEmpty) requestHeaders[key] = headerValue;
                 }
                 Navigator.pop(dialogContext, {
                   'server_name': name.text.trim().isEmpty || name.text.trim() == 'سيرفر' || name.text.trim() == 'السيرفر' || name.text.trim().toLowerCase() == 'server' || (name.text.trim().toUpperCase().startsWith('S') && int.tryParse(name.text.trim().substring(1)) != null) ? 'S$orderValue' : name.text.trim(),
@@ -704,7 +714,7 @@ class _AdminPackagesPageState extends State<AdminPackagesPage> {
     );
     name.dispose(); url.dispose(); order.dispose();
     userAgent.dispose(); referer.dispose(); origin.dispose(); cookie.dispose();
-    drmKey.dispose(); licenseUrl.dispose();
+    drmKey.dispose(); licenseUrl.dispose(); headersText.dispose();
     if (data == null) return null;
     try {
       var duplicateOrderQuery = AuthService.client.from('playback_servers')
