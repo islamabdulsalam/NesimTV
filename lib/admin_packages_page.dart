@@ -684,7 +684,7 @@ class _AdminPackagesPageState extends State<AdminPackagesPage> {
                   return;
                 }
                 Navigator.pop(dialogContext, {
-                  'server_name': name.text.trim().isEmpty ? 'S$orderValue' : name.text.trim(),
+                  'server_name': name.text.trim().isEmpty || name.text.trim() == 'سيرفر' || name.text.trim() == 'السيرفر' || name.text.trim().toLowerCase() == 'server' ? 'S$orderValue' : name.text.trim(),
                   'stream_url': cleaned,
                   'sort_order': orderValue,
                   'is_active': active,
