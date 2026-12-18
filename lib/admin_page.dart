@@ -3682,7 +3682,7 @@ final result = await showDialog<Map<String, dynamic>>(
                 children: [
                   Row(
                     children: [
-                      Expanded(child: Text('السيرفر ${index + 1}', style: TextStyle(color: adminGold, fontWeight: FontWeight.bold))),
+                      Expanded(child: Text((draft['server_name']?.toString().trim().isNotEmpty == true) ? draft['server_name'].toString().trim() : 'S${draft['sort_order'] ?? index + 1}', style: TextStyle(color: adminGold, fontWeight: FontWeight.bold))),
                       Switch(
                         value: draft['active'] == true,
                         activeColor: adminGold,
