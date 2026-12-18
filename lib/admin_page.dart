@@ -3475,7 +3475,7 @@ final result = await showDialog<Map<String, dynamic>>(
       if (removed.statusCode != 200 && removed.statusCode != 204) throw Exception(_readError(removed));
     }
     if (addIds.isEmpty) return;
-    final maxOrder = currentRows.fold<int>(-1, (value, row) {
+    final maxOrder = currentRows.fold<int>(contentType == 'channel' ? 0 : -1, (value, row) {
       final order = int.tryParse(row['sort_order']?.toString() ?? '') ?? -1;
       return order > value ? order : value;
     });
