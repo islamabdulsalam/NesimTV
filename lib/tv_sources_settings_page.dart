@@ -1650,7 +1650,7 @@ class _TvSourcesSettingsPageState extends State<TvSourcesSettingsPage> {
       if (!snapshot.hasData) {
         return Center(child: CircularProgressIndicator(color: AppTheme.primary));
       }
-      final rows = snapshot.data!;
+      final rows = snapshot.data!.where((row) => TvSourceRepository.supported.contains(row['source_code'])).toList();
       return ListView(padding: const EdgeInsets.all(14), children: [
         Text('مصادر التطبيقات — سجل الإدارة', style: TextStyle(color: AppTheme.primary, fontWeight: FontWeight.bold)),
         const SizedBox(height: 8),
