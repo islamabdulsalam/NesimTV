@@ -3872,6 +3872,119 @@ final result = await showDialog<Map<String, dynamic>>(
     );
   }
 
+
+  Future<void> _showChannelServerBulkReplace() async {
+    if (!AuthService.isAdmin) return;
+    final find = TextEditingController();
+    final replace = TextEditingController();
+    var checking = false;
+    var matchCount = 0;
+    var previewed = false;
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (dialogContext, setDialogState) => Directionality(
+          textDirection: TextDirection.rtl,
+          child: AlertDialog(
+            backgroundColor: adminPanel,
+            title: Text('استبدال نص في روابط سيرفرات القنوات', style: TextStyle(color: adminGold)),
+            content: SizedBox(
+              width: 460,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text('يُطبّق على روابط جميع سيرفرات القنوات فقط، ولا يغيّر أسماء القنوات أو أسماء السيرفرات أو سيرفرات الأفلام والحلقات.',
+                    style: TextStyle(color: adminSecondaryText, fontSize: 12)),
+                  const SizedBox(height: 14),
+                  TextField(controller: find, autofocus: true,
+                    decoration: const InputDecoration(labelText: 'النص المراد استبداله', hintText: 'مثال: old-domain.com')),
+                  const SizedBox(height: 10),
+                  TextField(controller: replace,
+                    decoration: const InputDecoration(labelText: 'النص البديل', hintText: 'اتركه فارغاً لحذف النص')),
+                  if (previewed) ...[
+                    const SizedBox(height: 14),
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(color: adminBg, borderRadius: BorderRadius.circular(10)),
+                      child: Text(matchCount == 0
+                        ? 'لم يتم العثور على روابط مطابقة.'
+                        : 'سيتم تعديل $matchCount سيرفر. لم يتم حفظ أي تغيير بعد.',
+                        style: TextStyle(color: adminText, fontWeight: FontWeight.w600)),
+                    ),
+                  ],
+                  if (checking) const Padding(
+                    padding: EdgeInsets.only(top: 12),
+                    child: LinearProgressIndicator(),
+                  ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(onPressed: checking ? null : () => Navigator.pop(dialogContext),
+                child: Text('إغلاق', style: TextStyle(color: adminSecondaryText))),
+              OutlinedButton(
+                onPressed: checking ? null : () async {
+                  final needle = find.text;
+                  if (needle.isEmpty) {
+                    showMessage('اكتب النص الذي تريد استبداله', isError: true);
+                    return;
+                  }
+                  setDialogState(() => checking = true);
+                  try {
+                    final result = await AuthService.client.rpc('replace_channel_server_url_text',
+                      params: {'p_find': needle, 'p_replace': replace.text, 'p_apply': false});
+                    matchCount = (result as num).toInt();
+                    previewed = true;
+                  } catch (e) {
+                    showMessage('تعذرت معاينة الروابط: $e', isError: true);
+                  }
+                  if (dialogContext.mounted) setDialogState(() => checking = false);
+                },
+                child: const Text('معاينة'),
+              ),
+              FilledButton(
+                style: FilledButton.styleFrom(backgroundColor: adminGold, foregroundColor: adminText),
+                onPressed: checking || !previewed || matchCount == 0 ? null : () async {
+                  final confirmed = await showDialog<bool>(
+                    context: dialogContext,
+                    builder: (confirmContext) => AlertDialog(
+                      backgroundColor: adminPanel,
+                      title: Text('تأكيد الاستبدال الجماعي', style: TextStyle(color: adminGold)),
+                      content: Text('سيتم تعديل روابط $matchCount سيرفر في جميع القنوات. هل تريد المتابعة؟',
+                        style: TextStyle(color: adminText)),
+                      actions: [
+                        TextButton(onPressed: () => Navigator.pop(confirmContext, false), child: const Text('إلغاء')),
+                        FilledButton(onPressed: () => Navigator.pop(confirmContext, true),
+                          style: FilledButton.styleFrom(backgroundColor: adminGold, foregroundColor: adminText),
+                          child: const Text('تنفيذ الاستبدال')),
+                      ],
+                    ),
+                  );
+                  if (confirmed != true) return;
+                  setDialogState(() => checking = true);
+                  try {
+                    final result = await AuthService.client.rpc('replace_channel_server_url_text',
+                      params: {'p_find': find.text, 'p_replace': replace.text, 'p_apply': true});
+                    final changed = (result as num).toInt();
+                    if (dialogContext.mounted) Navigator.pop(dialogContext);
+                    showMessage('تم تحديث روابط $changed سيرفر بنجاح');
+                  } catch (e) {
+                    showMessage('تعذر تنفيذ الاستبدال: $e', isError: true);
+                    if (dialogContext.mounted) setDialogState(() => checking = false);
+                  }
+                },
+                child: const Text('تنفيذ'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    find.dispose();
+    replace.dispose();
+  }
+
   Future<void> _managePlaybackServers({
     required String type,
     required String contentId,
@@ -6515,6 +6628,12 @@ final result = await showDialog<Map<String, dynamic>>(
                 icon: Icon(
                   Icons.refresh,
                   color: adminGold,                ),
+              ),
+            if (isChannels)
+              IconButton(
+                tooltip: 'استبدال نص في روابط السيرفرات',
+                onPressed: _showChannelServerBulkReplace,
+                icon: Icon(Icons.find_replace_rounded, color: adminGold),
               ),
             if (isCatalog)
               IconButton(
