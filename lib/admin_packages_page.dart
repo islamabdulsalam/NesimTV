@@ -163,9 +163,8 @@ class _AdminPackagesPageState extends State<AdminPackagesPage> {
   Future<void> _reorderPackageContent(Map<String, dynamic> item) async {
     final packageId = item['id']?.toString() ?? '';
     if (packageId.isEmpty || widget.contentType != 'channel') return;
-
+    final controllers = <String, TextEditingController>{};
     try {
-      // Read every link in a stable order; do not rely on a single PostgREST page.
       final rows = <Map<String, dynamic>>[];
       for (var offset = 0;; offset += 500) {
         final page = await AuthService.client
@@ -179,158 +178,128 @@ class _AdminPackagesPageState extends State<AdminPackagesPage> {
         rows.addAll(page.map((row) => Map<String, dynamic>.from(row)));
         if (page.length < 500) break;
       }
-
       if (rows.isEmpty) {
         if (mounted) _message('هذه الباقة لا تحتوي على قنوات لترتيبها');
         return;
       }
-
-      final ids = rows
-          .map((row) => row['content_id']?.toString() ?? '')
-          .where((id) => id.isNotEmpty)
-          .toList();
-      final channelRows = await AuthService.client
-          .from('channels')
-          .select('id,name')
-          .inFilter('id', ids);
-      final names = {
-        for (final channel in channelRows)
-          channel['id'].toString(): channel['name']?.toString() ?? 'قناة'
-      };
+      final ids = rows.map((row) => row['content_id']?.toString() ?? '')
+          .where((id) => id.isNotEmpty).toList();
+      final channelRows = await AuthService.client.from('channels')
+          .select('id,name').inFilter('id', ids);
+      final names = {for (final channel in channelRows)
+        channel['id'].toString(): channel['name']?.toString() ?? 'قناة'};
       final ordered = rows.map((row) => <String, dynamic>{
         'id': row['id'].toString(),
         'content_id': row['content_id'].toString(),
         'name': names[row['content_id'].toString()] ?? 'قناة محذوفة',
+        'sort_order': row['sort_order'],
       }).toList();
+      for (var i = 0; i < ordered.length; i++) {
+        final value = (ordered[i]['sort_order'] as num?)?.toInt() ?? 0;
+        controllers[ordered[i]['id'].toString()] =
+            TextEditingController(text: value > 0 ? '$value' : '${i + 1}');
+      }
 
-      final result = await showDialog<List<Map<String, dynamic>>>(
+      final confirmed = await showDialog<bool>(
         context: context,
-        builder: (dialogContext) {
-          var items = List<Map<String, dynamic>>.from(ordered);
-          return StatefulBuilder(
-            builder: (context, setDialogState) => Directionality(
-              textDirection: TextDirection.rtl,
-              child: AlertDialog(
-                backgroundColor: packagePanel,
-                title: Text('ترتيب قنوات ${item['name'] ?? ''}',
-                    style: TextStyle(color: packageGold)),
-                content: SizedBox(
-                  width: double.maxFinite,
-                  height: (MediaQuery.of(context).size.height * 0.65).clamp(280.0, 520.0).toDouble(),
-                  child: ReorderableListView.builder(
-                    itemCount: items.length,
-                    onReorder: (oldIndex, newIndex) {
-                      setDialogState(() {
-                        if (newIndex > oldIndex) newIndex--;
-                        final moved = items.removeAt(oldIndex);
-                        items.insert(newIndex, moved);
-                      });
-                    },
-                    itemBuilder: (context, index) {
-                      final channel = items[index];
-                      return ListTile(
-                        key: ValueKey(channel['id']),
-                        leading: CircleAvatar(
-                          backgroundColor: packageGold.withOpacity(0.15),
-                          child: Text('${index + 1}',
-                              style: TextStyle(color: packageGold)),
-                        ),
-                        title: Text(channel['name'].toString(),
-                            style: TextStyle(color: AppTheme.text)),
-                        trailing: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            IconButton(
-                              tooltip: 'إنزال القناة',
-                              visualDensity: VisualDensity.compact,
-                              onPressed: index >= items.length - 1 ? null : () {
-                                setDialogState(() {
-                                  final moved = items.removeAt(index);
-                                  items.insert(index + 1, moved);
-                                });
-                              },
-                              icon: const Icon(Icons.keyboard_arrow_down),
-                              color: packageGold,
+        builder: (dialogContext) => Directionality(
+          textDirection: TextDirection.rtl,
+          child: AlertDialog(
+            backgroundColor: packagePanel,
+            title: Text('ترقيم قنوات ${item['name'] ?? ''}',
+                style: TextStyle(color: packageGold)),
+            content: SizedBox(
+              width: double.maxFinite,
+              height: (MediaQuery.of(dialogContext).size.height * 0.68)
+                  .clamp(300.0, 560.0).toDouble(),
+              child: ListView.builder(
+                itemCount: ordered.length,
+                itemBuilder: (context, index) {
+                  final channel = ordered[index];
+                  final controller = controllers[channel['id'].toString()]!;
+                  return Card(
+                    color: packageBg,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                      child: Row(children: [
+                        Expanded(child: Text(channel['name'].toString(),
+                            style: TextStyle(color: AppTheme.text))),
+                        const SizedBox(width: 12),
+                        SizedBox(
+                          width: 82,
+                          child: TextField(
+                            controller: controller,
+                            keyboardType: TextInputType.number,
+                            textAlign: TextAlign.center,
+                            decoration: const InputDecoration(
+                              labelText: 'رقم الترتيب',
+                              isDense: true,
                             ),
-                            IconButton(
-                              tooltip: 'رفع القناة',
-                              visualDensity: VisualDensity.compact,
-                              onPressed: index <= 0 ? null : () {
-                                setDialogState(() {
-                                  final moved = items.removeAt(index);
-                                  items.insert(index - 1, moved);
-                                });
-                              },
-                              icon: const Icon(Icons.keyboard_arrow_up),
-                              color: packageGold,
-                            ),
-                            Icon(Icons.drag_handle, color: packageGold),
-                          ],
+                          ),
                         ),
-                      );
-                    },
-                  ),
-                ),
-                actions: [
-                  TextButton(
-                    onPressed: () => Navigator.pop(dialogContext),
-                    child: Text('إلغاء',
-                        style: TextStyle(color: AppTheme.secondaryText)),
-                  ),
-                  FilledButton(
-                    style: FilledButton.styleFrom(
-                      backgroundColor: packageGold,
-                      foregroundColor: AppTheme.text,
+                      ]),
                     ),
-                    onPressed: () => Navigator.pop(dialogContext, items),
-                    child: const Text('حفظ الترتيب'),
-                  ),
-                ],
+                  );
+                },
               ),
             ),
-          );
-        },
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialogContext, false),
+                child: Text('إلغاء', style: TextStyle(color: AppTheme.secondaryText)),
+              ),
+              FilledButton(
+                style: FilledButton.styleFrom(
+                  backgroundColor: packageGold, foregroundColor: AppTheme.text),
+                onPressed: () {
+                  final values = ordered.map((row) =>
+                    int.tryParse(controllers[row['id'].toString()]!.text.trim())
+                  ).toList();
+                  if (values.any((value) => value == null || value < 1) ||
+                      values.toSet().length != values.length) {
+                    ScaffoldMessenger.of(dialogContext).showSnackBar(
+                      const SnackBar(content: Text('أدخل أرقاماً صحيحة ومختلفة لكل قناة')));
+                    return;
+                  }
+                  Navigator.pop(dialogContext, true);
+                },
+                child: const Text('حفظ الأرقام'),
+              ),
+            ],
+          ),
+        ),
       );
-
-      if (result == null) return;
-
-      // Persist the complete order in one database transaction (RPC).
-      final expectedIds = result.map((row) => row['id'].toString()).toList();
-      if (expectedIds.toSet().length != expectedIds.length) {
-        throw Exception('قائمة القنوات تحتوي على عناصر مكررة؛ أعد فتح الترتيب');
-      }
+      if (confirmed != true) return;
+      final itemIds = ordered.map((row) => row['id'].toString()).toList();
+      final sortOrders = ordered.map((row) =>
+        int.parse(controllers[row['id'].toString()]!.text.trim())).toList();
       final rpcResult = await AuthService.client.rpc(
-        'reorder_channel_package_items',
+        'set_channel_package_item_orders',
         params: {
           'p_package_id': packageId,
-          'p_item_ids': expectedIds,
+          'p_item_ids': itemIds,
+          'p_sort_orders': sortOrders,
         },
       );
-      if (rpcResult != true) {
-        throw Exception('قاعدة البيانات لم تؤكد حفظ ترتيب القنوات');
-      }
-
-      // Read back the committed order and verify every position.
-      final savedRows = await AuthService.client
-          .from('content_package_items')
+      if (rpcResult != true) throw Exception('قاعدة البيانات لم تؤكد حفظ أرقام الترتيب');
+      final savedRows = await AuthService.client.from('content_package_items')
           .select('id,sort_order')
           .eq('package_id', packageId)
           .eq('content_type', 'channel')
-          .inFilter('id', expectedIds);
-      final savedOrderById = <String, int>{
-        for (final row in savedRows)
-          row['id'].toString(): (row['sort_order'] as num).toInt(),
-      };
-      if (savedRows.length != expectedIds.length ||
-          expectedIds.asMap().entries.any(
-            (entry) => savedOrderById[entry.value] != entry.key,
-          )) {
-        throw Exception('تم تنفيذ الطلب لكن فشل التحقق من الترتيب المحفوظ');
+          .inFilter('id', itemIds);
+      final saved = {for (final row in savedRows)
+        row['id'].toString(): (row['sort_order'] as num).toInt()};
+      if (savedRows.length != itemIds.length ||
+          itemIds.asMap().entries.any((entry) => saved[entry.value] != sortOrders[entry.key])) {
+        throw Exception('تم إرسال الترتيب لكن فشل التحقق من الأرقام المحفوظة');
       }
-
-      if (mounted) _message('تم حفظ ترتيب القنوات والتحقق منه');
+      if (mounted) _message('تم حفظ أرقام ترتيب القنوات والتحقق منها');
     } catch (e) {
-      if (mounted) _message('تعذر ترتيب القنوات: $e', isError: true);
+      if (mounted) _message('تعذر حفظ ترتيب القنوات: $e', isError: true);
+    } finally {
+      for (final controller in controllers.values) {
+        controller.dispose();
+      }
     }
   }
 
