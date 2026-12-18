@@ -5851,129 +5851,136 @@ class _ChannelsPackagesPageState extends State<ChannelsPackagesPage> {
       if (page.length < 500) break;
     }
     final channelById = <String, Map<String, dynamic>>{
-      for (final channel in allChannels)
-        channel['id'].toString(): channel,
+      for (final channel in allChannels) channel['id'].toString(): channel,
     };
     final ordered = <Map<String, dynamic>>[];
-    for (final link in links) {
+    final controllers = <String, TextEditingController>{};
+    for (var i = 0; i < links.length; i++) {
+      final link = links[i];
       final channel = channelById[link['content_id'].toString()];
-      if (channel != null) ordered.add({...channel, '_packageItemId': link['id'].toString()});
+      if (channel == null) continue;
+      final itemId = link['id'].toString();
+      final currentOrder = (link['sort_order'] as num?)?.toInt() ?? 0;
+      ordered.add({...channel, '_packageItemId': itemId, '_packageSortOrder': currentOrder});
+      controllers[itemId] = TextEditingController(
+        text: currentOrder > 0 ? '$currentOrder' : '${ordered.length}',
+      );
     }
-    if (!mounted) return;
+    if (!mounted) {
+      for (final controller in controllers.values) { controller.dispose(); }
+      return;
+    }
     var saving = false;
-    await showDialog<void>(
-      context: context,
-      builder: (dialogContext) => StatefulBuilder(
-        builder: (dialogContext, setDialogState) => AlertDialog(
-          backgroundColor: livePanel,
-          title: Text(appText('ترتيب قنوات الباقة', 'Reorder package channels', 'Paket kanallarını sırala'),
-              style: TextStyle(color: liveText, fontWeight: FontWeight.bold)),
-          content: SizedBox(
-            width: double.maxFinite,
-            height: MediaQuery.of(dialogContext).size.height * 0.62,
-            child: ordered.isEmpty
-                ? Center(child: Text(appText('لا توجد قنوات لترتيبها', 'No channels to reorder', 'Sıralanacak kanal yok'),
-                    style: TextStyle(color: liveSecondaryText)))
-                : ReorderableListView.builder(
-                    buildDefaultDragHandles: false,
-                    itemCount: ordered.length,
-                    onReorder: (oldIndex, newIndex) {
-                      if (saving) return;
-                      setDialogState(() {
-                        if (newIndex > oldIndex) newIndex--;
-                        final item = ordered.removeAt(oldIndex);
-                        ordered.insert(newIndex, item);
-                      });
-                    },
-                    itemBuilder: (context, index) {
-                      final channel = ordered[index];
-                      final logo = valueOf(channel['logo_url']);
-                      return ListTile(
-                        key: ValueKey(channel['_packageItemId']),
-                        leading: CircleAvatar(
-                          backgroundColor: liveBackground,
-                          backgroundImage: logo.isEmpty ? null : NetworkImage(logo),
-                          child: logo.isEmpty ? Icon(Icons.live_tv, color: livePrimary, size: 18) : null,
-                        ),
-                        title: Text(valueOf(channel['name'], appText('قناة', 'Channel', 'Kanal')),
-                            maxLines: 1, overflow: TextOverflow.ellipsis,
-                            style: TextStyle(color: liveText, fontSize: 13)),
-                        trailing: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            IconButton(
-                              tooltip: appText('إنزال القناة', 'Move channel down', 'Kanalı aşağı taşı'),
-                              visualDensity: VisualDensity.compact,
-                              onPressed: saving || index >= ordered.length - 1 ? null : () {
-                                setDialogState(() {
-                                  final moved = ordered.removeAt(index);
-                                  ordered.insert(index + 1, moved);
-                                });
-                              },
-                              icon: const Icon(Icons.keyboard_arrow_down),
-                              color: livePrimary,
+    try {
+      await showDialog<void>(
+        context: context,
+        builder: (dialogContext) => StatefulBuilder(
+          builder: (dialogContext, setDialogState) => AlertDialog(
+            backgroundColor: livePanel,
+            title: Text(appText('ترقيم قنوات الباقة', 'Set channel numbers', 'Kanal numaralarını ayarla'),
+                style: TextStyle(color: liveText, fontWeight: FontWeight.bold)),
+            content: SizedBox(
+              width: double.maxFinite,
+              height: MediaQuery.of(dialogContext).size.height * 0.62,
+              child: ordered.isEmpty
+                  ? Center(child: Text(appText('لا توجد قنوات لترقيمها', 'No channels to number', 'Numaralandırılacak kanal yok'),
+                      style: TextStyle(color: liveSecondaryText)))
+                  : ListView.builder(
+                      itemCount: ordered.length,
+                      itemBuilder: (context, index) {
+                        final channel = ordered[index];
+                        final logo = valueOf(channel['logo_url']);
+                        final itemId = channel['_packageItemId'].toString();
+                        return ListTile(
+                          leading: CircleAvatar(
+                            backgroundColor: liveBackground,
+                            backgroundImage: logo.isEmpty ? null : NetworkImage(logo),
+                            child: logo.isEmpty ? Icon(Icons.live_tv, color: livePrimary, size: 18) : null,
+                          ),
+                          title: Text(valueOf(channel['name'], appText('قناة', 'Channel', 'Kanal')),
+                              maxLines: 1, overflow: TextOverflow.ellipsis,
+                              style: TextStyle(color: liveText, fontSize: 13)),
+                          trailing: SizedBox(
+                            width: 76,
+                            child: TextField(
+                              controller: controllers[itemId],
+                              keyboardType: TextInputType.number,
+                              textAlign: TextAlign.center,
+                              decoration: const InputDecoration(labelText: 'الترتيب', isDense: true),
                             ),
-                            IconButton(
-                              tooltip: appText('رفع القناة', 'Move channel up', 'Kanalı yukarı taşı'),
-                              visualDensity: VisualDensity.compact,
-                              onPressed: saving || index <= 0 ? null : () {
-                                setDialogState(() {
-                                  final moved = ordered.removeAt(index);
-                                  ordered.insert(index - 1, moved);
-                                });
-                              },
-                              icon: const Icon(Icons.keyboard_arrow_up),
-                              color: livePrimary,
-                            ),
-                            ReorderableDragStartListener(
-                              index: index,
-                              child: Icon(Icons.drag_handle, color: liveSecondaryText),
-                            ),
-                          ],
-                        ),
-                      );
-                    },
-                  ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: saving ? null : () => Navigator.pop(dialogContext),
-              child: Text(appText('إلغاء', 'Cancel', 'İptal')),
+                          ),
+                        );
+                      },
+                    ),
             ),
-            FilledButton.icon(
-              onPressed: saving || ordered.isEmpty ? null : () async {
-                setDialogState(() => saving = true);
-                try {
-                  for (var i = 0; i < ordered.length; i++) {
-                    await AuthService.client.from('content_package_items')
-                        .update({'sort_order': i})
-                        .eq('id', ordered[i]['_packageItemId'])
-                        .eq('package_id', packageId);
+            actions: [
+              TextButton(
+                onPressed: saving ? null : () => Navigator.pop(dialogContext),
+                child: Text(appText('إلغاء', 'Cancel', 'İptal')),
+              ),
+              FilledButton.icon(
+                onPressed: saving || ordered.isEmpty ? null : () async {
+                  final sortOrders = ordered.map((channel) =>
+                    int.tryParse(controllers[channel['_packageItemId'].toString()]!.text.trim())
+                  ).toList();
+                  if (sortOrders.any((value) => value == null || value < 1) ||
+                      sortOrders.toSet().length != sortOrders.length) {
+                    ScaffoldMessenger.of(dialogContext).showSnackBar(
+                      SnackBar(content: Text(appText('أدخل أرقاماً صحيحة ومختلفة لكل قناة', 'Enter unique positive numbers', 'Benzersiz pozitif sayılar girin'))),
+                    );
+                    return;
                   }
-                  if (dialogContext.mounted) Navigator.pop(dialogContext);
-                  await _loadChannels();
-                  if (mounted) {
-                    setState(() {});
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(content: Text(appText('تم حفظ ترتيب القنوات', 'Channel order saved', 'Kanal sıralaması kaydedildi'))),
+                  setDialogState(() => saving = true);
+                  try {
+                    final itemIds = ordered.map((channel) => channel['_packageItemId'].toString()).toList();
+                    final orders = sortOrders.cast<int>();
+                    final result = await AuthService.client.rpc(
+                      'set_channel_package_item_orders',
+                      params: {
+                        'p_package_id': packageId,
+                        'p_item_ids': itemIds,
+                        'p_sort_orders': orders,
+                      },
+                    );
+                    if (result != true) throw Exception('قاعدة البيانات لم تؤكد الحفظ');
+                    final savedRows = await AuthService.client.from('content_package_items')
+                        .select('id,sort_order')
+                        .eq('package_id', packageId)
+                        .eq('content_type', 'channel')
+                        .inFilter('id', itemIds);
+                    final saved = {for (final row in savedRows)
+                      row['id'].toString(): (row['sort_order'] as num).toInt()};
+                    if (savedRows.length != itemIds.length ||
+                        itemIds.asMap().entries.any((entry) => saved[entry.value] != orders[entry.key])) {
+                      throw Exception('فشل التحقق من أرقام الترتيب المحفوظة');
+                    }
+                    if (dialogContext.mounted) Navigator.pop(dialogContext);
+                    await _loadChannels();
+                    if (mounted) {
+                      setState(() {});
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(content: Text(appText('تم حفظ أرقام ترتيب القنوات', 'Channel numbers saved', 'Kanal numaraları kaydedildi'))),
+                      );
+                    }
+                  } catch (e) {
+                    setDialogState(() => saving = false);
+                    if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(content: Text('تعذر حفظ الترتيب: $e')),
                     );
                   }
-                } catch (e) {
-                  setDialogState(() => saving = false);
-                  if (mounted) ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(content: Text('تعذر حفظ الترتيب: $e')),
-                  );
-                }
-              },
-              icon: saving
-                  ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
-                  : const Icon(Icons.save),
-              label: Text(appText('حفظ الترتيب', 'Save order', 'Sıralamayı kaydet')),
-            ),
-          ],
+                },
+                icon: saving
+                    ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                    : const Icon(Icons.save),
+                label: Text(appText('حفظ الأرقام', 'Save numbers', 'Sayıları kaydet')),
+              ),
+            ],
+          ),
         ),
-      ),
-    );
+      );
+    } finally {
+      for (final controller in controllers.values) { controller.dispose(); }
+    }
   }
 
   Future<String> _resolveAloulaLiveUrl(Map<String, dynamic> channel) async {
