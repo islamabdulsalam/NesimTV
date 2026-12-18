@@ -2268,7 +2268,7 @@ class _AdminPageState extends State<AdminPage> {
         }
         final name = draft['server_name']?.toString().trim() ?? '';
         final values = <String, dynamic>{
-          'server_name': name.isNotEmpty ? name : 'سيرفر ${index + 1}',
+          'server_name': name.isNotEmpty ? name : 'S${index + 1}',
           'stream_url': cleanUrl,
           'sort_order': index,
           'is_active': draft['is_active'] != false,
@@ -3763,7 +3763,7 @@ final result = await showDialog<Map<String, dynamic>>(
       final name = (draft['name'] as TextEditingController).text.trim();
       rows.add({
         foreignKey: contentId,
-        'server_name': name.isEmpty ? 'السيرفر ${index + 1}' : name,
+        'server_name': name.isEmpty ? 'S${index + 1}' : name,
         'stream_url': url,
         'sort_order': index,
         'is_active': draft['active'] == true,
@@ -3785,6 +3785,18 @@ final result = await showDialog<Map<String, dynamic>>(
     if (saved.statusCode != 200 && saved.statusCode != 201 && saved.statusCode != 204) {
       throw Exception(_readError(saved));
     }
+  }
+
+  String _adminServerDisplayName(Map<String, dynamic> server) {
+    final name = server['server_name']?.toString().trim() ?? '';
+    final generic = name.isEmpty ||
+        RegExp(r'^(?:السيرفر|سيرفر|server)(?:\\s*\\d+)?$', caseSensitive: false)
+            .hasMatch(name);
+    if (!generic) return name;
+    final order = server['sort_order'] is num
+        ? (server['sort_order'] as num).toInt()
+        : 0;
+    return 'S${order + 1}';
   }
 
   Future<void> _editPlaybackServer({
@@ -3818,7 +3830,7 @@ final result = await showDialog<Map<String, dynamic>>(
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  adminField(name, 'اسم السيرفر', required: true),
+                  adminField(name, 'اسم السيرفر', required: type != 'channel'),
                   adminField(url, 'رابط التشغيل', required: true),
                   adminField(order, 'ترتيب العرض', keyboard: TextInputType.number),
                   SwitchListTile(
@@ -3838,7 +3850,7 @@ final result = await showDialog<Map<String, dynamic>>(
               FilledButton(
                 style: FilledButton.styleFrom(backgroundColor: adminGold, foregroundColor: adminText),
                 onPressed: () {
-                  if (name.text.trim().isEmpty || url.text.trim().isEmpty) {
+                  if ((type != 'channel' && name.text.trim().isEmpty) || url.text.trim().isEmpty) {
                     showMessage('أدخل اسم السيرفر ورابط التشغيل', isError: true);
                     return;
                   }
@@ -4046,7 +4058,7 @@ final result = await showDialog<Map<String, dynamic>>(
                         ...servers.map((server) => Card(
                               color: adminBg,
                               child: ListTile(
-                                title: Text(server['server_name']?.toString() ?? 'سيرفر', style: TextStyle(color: adminText)),
+                                title: Text(_adminServerDisplayName(server), style: TextStyle(color: adminText)),
                                 subtitle: Text(
                                   server['stream_url']?.toString() ?? '',
                                   maxLines: 2,
