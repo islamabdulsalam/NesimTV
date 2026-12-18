@@ -7889,6 +7889,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
     final requestHeaders = existing?['request_headers'] is Map
         ? Map<String, dynamic>.from(existing!['request_headers'] as Map)
         : <String, dynamic>{};
+    final headersText = TextEditingController(text: requestHeaders.entries.map((entry) => '${entry.key}: ${entry.value}').join('\\n'));
     var active = existing?['is_active'] != false;
     final data = await showDialog<Map<String, dynamic>>(context: context, builder: (d) => StatefulBuilder(
       builder: (d, refresh) => Directionality(textDirection: TextDirection.rtl, child: AlertDialog(
@@ -7904,6 +7905,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
           TextField(controller: cookie, maxLines: 2, decoration: const InputDecoration(labelText: 'Cookie')),
           TextField(controller: drmKey, decoration: const InputDecoration(labelText: 'DRM Key (اختياري)')),
           TextField(controller: licenseUrl, decoration: const InputDecoration(labelText: 'DRM License URL (اختياري)')),
+          TextField(controller: headersText, minLines: 2, maxLines: 5, style: const TextStyle(fontFamily: 'monospace', fontSize: 11), decoration: const InputDecoration(labelText: 'Headers إضافية (سطر لكل ترويسة)')),
           SwitchListTile(value: active, title: const Text('السيرفر فعال'), onChanged: (v) => refresh(() => active = v)),
         ])),
         actions: [TextButton(onPressed: () => Navigator.pop(d), child: const Text('إلغاء')),
@@ -7912,6 +7914,14 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
             final orderValue = int.tryParse(order.text.trim());
             if (raw.isEmpty || Uri.tryParse(raw)?.hasScheme != true || orderValue == null || orderValue < 1) {
               _message('أدخل رابطاً صحيحاً ورقم ترتيب يبدأ من 1'); return;
+            }
+            requestHeaders.clear();
+            for (final line in headersText.text.split(RegExp(r'\\r?\\n'))) {
+              final separator = line.indexOf(':');
+              if (separator <= 0) continue;
+              final key = line.substring(0, separator).trim();
+              final headerValue = line.substring(separator + 1).trim();
+              if (key.isNotEmpty && headerValue.isNotEmpty) requestHeaders[key] = headerValue;
             }
             Navigator.pop(d, {
               'server_name': name.text.trim().isEmpty || name.text.trim() == 'سيرفر' || name.text.trim() == 'السيرفر' || name.text.trim().toLowerCase() == 'server' || (name.text.trim().toUpperCase().startsWith('S') && int.tryParse(name.text.trim().substring(1)) != null) ? 'S$orderValue' : name.text.trim(),
@@ -7931,7 +7941,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
     ));
     name.dispose(); url.dispose(); order.dispose();
     userAgent.dispose(); referer.dispose(); origin.dispose(); cookie.dispose();
-    drmKey.dispose(); licenseUrl.dispose();
+    drmKey.dispose(); licenseUrl.dispose(); headersText.dispose();
     if (data == null) return null;
     try {
       var duplicateOrderQuery = AuthService.client.from('playback_servers')
