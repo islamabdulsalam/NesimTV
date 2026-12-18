@@ -2796,7 +2796,7 @@ final result = await showDialog<Map<String, dynamic>>(
                                       Row(
                                         children: [
                                           Expanded(
-                                            child: Text('السيرفر ${index + 1}',
+                                            child: Text((draft['server_name']?.toString().trim().isNotEmpty == true) ? draft['server_name'].toString().trim() : 'S${draft['sort_order'] ?? index + 1}',
                                                 style: TextStyle(color: adminGold, fontWeight: FontWeight.bold)),
                                           ),
                                           if (channelServerDrafts.length > 1)
@@ -2838,13 +2838,19 @@ final result = await showDialog<Map<String, dynamic>>(
                             Align(
                               alignment: Alignment.centerRight,
                               child: TextButton.icon(
-                                onPressed: () => setDialogState(() => channelServerDrafts.add({
+                                onPressed: () => setDialogState(() {
+                                  final nextOrder = channelServerDrafts.fold<int>(0, (maxValue, row) {
+                                    final value = int.tryParse(row['sort_order']?.toString() ?? '') ?? 0;
+                                    return value > maxValue ? value : maxValue;
+                                  }) + 1;
+                                  channelServerDrafts.add({
                                   'server_name': '',
                                   'stream_url': '',
-                                  'sort_order': channelServerDrafts.length + 1,
+                                  'sort_order': nextOrder,
                                   'user_agent': '', 'referer': '', 'origin': '', 'cookie': '',
                                   'drm_key': '', 'license_url': '', 'request_headers': <String, dynamic>{},
-                                })),
+                                });
+                                }),
                                 icon: const Icon(Icons.add),
                                 label: const Text('إضافة سيرفر آخر'),
                               ),
