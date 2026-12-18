@@ -4848,17 +4848,16 @@ final result = await showDialog<Map<String, dynamic>>(
     }).toList();
   }
 
-  List<Map<String, dynamic>> get filteredMovies {
-    String _normalizeArabicSearchText(String value) {
+  String _normalizeArabicSearchText(String value) {
     return value
         .toLowerCase()
-        .replaceAll(RegExp(r'[\\u064B-\\u065F\\u0670\\u0640]'), '')
+        .replaceAll(RegExp(r'[\u064B-\u065F\u0670\u0640]'), '')
         .replaceAll(RegExp(r'[أإآٱ]'), 'ا')
         .replaceAll('ى', 'ي')
         .replaceAll('ة', 'ه')
         .replaceAll('ک', 'ك')
         .replaceAll('ی', 'ي')
-        .replaceAll(RegExp(r'\\s+'), ' ')
+        .replaceAll(RegExp(r'\s+'), ' ')
         .trim();
   }
 
