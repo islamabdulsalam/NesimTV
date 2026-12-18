@@ -2268,7 +2268,7 @@ class _AdminPageState extends State<AdminPage> {
         }
         final name = draft['server_name']?.toString().trim() ?? '';
         final values = <String, dynamic>{
-          'server_name': name.isNotEmpty ? name : 'S${int.tryParse(draft['sort_order']?.toString() ?? '') ?? index + 1}',
+          'server_name': name.isNotEmpty && name != 'سيرفر' && name != 'السيرفر' && name.toLowerCase() != 'server' ? name : 'S${int.tryParse(draft['sort_order']?.toString() ?? '') ?? index + 1}',
           'stream_url': cleanUrl,
           'sort_order': int.tryParse(draft['sort_order']?.toString() ?? '') ?? index + 1,
           'is_active': draft['is_active'] != false,
