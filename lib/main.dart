@@ -8848,7 +8848,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
 
   Widget _serverButton(int index) {
     final active = index == currentServerIndex;
-    final name = valueOf(_runtimeServers[index]['server_name'], 'السيرفر ${index + 1}');
+    final name = _serverDisplayName(_runtimeServers[index], index);
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 3),
       child: Tooltip(
