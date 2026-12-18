@@ -7592,7 +7592,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
     if (channelId.isEmpty) return;
     List<Map<String, dynamic>> servers = [];
     Future<void> load() async {
-      final rows = await AuthService.client.from('playback_servers').select('id,server_name,stream_url,sort_order,is_active').eq('channel_id', channelId).order('sort_order');
+      final rows = await AuthService.client.from('playback_servers').select('id,server_name,stream_url,sort_order,is_active,user_agent,referer,origin,cookie,drm_key,license_url,request_headers').eq('channel_id', channelId).order('sort_order');
       servers = rows.map((r) => Map<String, dynamic>.from(r)).toList();
     }
     try { await load(); } catch (e) { _message('تعذر تحميل السيرفرات: ' + e.toString()); return; }
@@ -7635,7 +7635,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
     ));
     if (_currentChannelId == channelId && mounted) {
       try {
-        final rows = await AuthService.client.from('playback_servers').select('id,server_name,stream_url,sort_order,is_active,request_headers').eq('channel_id', channelId).eq('is_active', true).order('sort_order');
+        final rows = await AuthService.client.from('playback_servers').select('id,server_name,stream_url,sort_order,is_active,user_agent,referer,origin,cookie,drm_key,license_url,request_headers').eq('channel_id', channelId).eq('is_active', true).order('sort_order');
         final oldId = _runtimeServers.isNotEmpty && currentServerIndex < _runtimeServers.length ? valueOf(_runtimeServers[currentServerIndex]['id']) : '';
         final fresh = rows.map((r) => Map<String, dynamic>.from(r)).toList();
         if (fresh.isNotEmpty) setState(() { _runtimeServers = fresh; final found = fresh.indexWhere((s) => valueOf(s['id']) == oldId); currentServerIndex = found < 0 ? 0 : found; });
@@ -7644,38 +7644,82 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
   }
 
   Future<Map<String, dynamic>?> _editLiveChannelServer(String channelId, {Map<String, dynamic>? existing}) async {
+    var nextOrder = (existing?['sort_order'] as num?)?.toInt() ?? 0;
+    if (existing == null) {
+      final latest = await AuthService.client.from('playback_servers')
+          .select('sort_order').eq('channel_id', channelId)
+          .order('sort_order', ascending: false).limit(1);
+      nextOrder = latest.isEmpty ? 1 :
+          ((latest.first['sort_order'] as num?)?.toInt() ?? 0) + 1;
+    } else if (nextOrder < 1) {
+      nextOrder = 1;
+    }
     final name = TextEditingController(text: valueOf(existing?['server_name']));
     final url = TextEditingController(text: valueOf(existing?['stream_url']));
-    final order = TextEditingController(text: valueOf(existing?['sort_order'], '0'));
+    final order = TextEditingController(text: '$nextOrder');
+    final userAgent = TextEditingController(text: valueOf(existing?['user_agent']));
+    final referer = TextEditingController(text: valueOf(existing?['referer']));
+    final origin = TextEditingController(text: valueOf(existing?['origin']));
+    final cookie = TextEditingController(text: valueOf(existing?['cookie']));
+    final drmKey = TextEditingController(text: valueOf(existing?['drm_key']));
+    final licenseUrl = TextEditingController(text: valueOf(existing?['license_url']));
+    final requestHeaders = existing?['request_headers'] is Map
+        ? Map<String, dynamic>.from(existing!['request_headers'] as Map)
+        : <String, dynamic>{};
     var active = existing?['is_active'] != false;
     final data = await showDialog<Map<String, dynamic>>(context: context, builder: (d) => StatefulBuilder(
       builder: (d, refresh) => Directionality(textDirection: TextDirection.rtl, child: AlertDialog(
         backgroundColor: AppTheme.color('player_serverBackground'),
         title: Text(existing == null ? 'إضافة سيرفر' : 'تعديل السيرفر', style: TextStyle(color: AppTheme.color('player_button'))),
         content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
-          TextField(controller: name, decoration: const InputDecoration(labelText: 'اسم السيرفر')),
+          TextField(controller: name, decoration: const InputDecoration(labelText: 'اسم السيرفر (اختياري)')),
           TextField(controller: url, keyboardType: TextInputType.url, decoration: const InputDecoration(labelText: 'رابط التشغيل')),
-          TextField(controller: order, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'ترتيب السيرفر')),
+          TextField(controller: order, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'رقم ترتيب السيرفر')),
+          TextField(controller: userAgent, decoration: const InputDecoration(labelText: 'User-Agent')),
+          TextField(controller: referer, decoration: const InputDecoration(labelText: 'Referer')),
+          TextField(controller: origin, decoration: const InputDecoration(labelText: 'Origin')),
+          TextField(controller: cookie, maxLines: 2, decoration: const InputDecoration(labelText: 'Cookie')),
+          TextField(controller: drmKey, decoration: const InputDecoration(labelText: 'DRM Key (اختياري)')),
+          TextField(controller: licenseUrl, decoration: const InputDecoration(labelText: 'DRM License URL (اختياري)')),
           SwitchListTile(value: active, title: const Text('السيرفر فعال'), onChanged: (v) => refresh(() => active = v)),
         ])),
         actions: [TextButton(onPressed: () => Navigator.pop(d), child: const Text('إلغاء')),
           FilledButton(onPressed: () {
             final raw = url.text.trim();
-            if (raw.isEmpty || Uri.tryParse(raw)?.hasScheme != true) { _message('أدخل رابطاً صحيحاً'); return; }
-            Navigator.pop(d, {'server_name': name.text.trim(),
+            final orderValue = int.tryParse(order.text.trim());
+            if (raw.isEmpty || Uri.tryParse(raw)?.hasScheme != true || orderValue == null || orderValue < 1) {
+              _message('أدخل رابطاً صحيحاً ورقم ترتيب يبدأ من 1'); return;
+            }
+            Navigator.pop(d, {
+              'server_name': name.text.trim().isEmpty ? 'S$orderValue' : name.text.trim(),
               'stream_url': raw.replaceFirst(RegExp(r'[.]mp4#$', caseSensitive: false), '.mp4'),
-              'sort_order': int.tryParse(order.text.trim()) ?? 0, 'is_active': active});
+              'sort_order': orderValue,
+              'is_active': active,
+              'user_agent': userAgent.text.trim(),
+              'referer': referer.text.trim(),
+              'origin': origin.text.trim(),
+              'cookie': cookie.text.trim(),
+              'drm_key': drmKey.text.trim(),
+              'license_url': licenseUrl.text.trim(),
+              'request_headers': requestHeaders,
+            });
           }, child: const Text('حفظ'))],
       )),
     ));
     name.dispose(); url.dispose(); order.dispose();
+    userAgent.dispose(); referer.dispose(); origin.dispose(); cookie.dispose();
+    drmKey.dispose(); licenseUrl.dispose();
     if (data == null) return null;
     try {
       if (existing == null) {
-        final rows = await AuthService.client.from('playback_servers').insert({...data, 'channel_id': channelId, 'request_headers': <String, dynamic>{}}).select('id,server_name,stream_url,sort_order,is_active');
+        final rows = await AuthService.client.from('playback_servers')
+          .insert({...data, 'channel_id': channelId})
+          .select('id,server_name,stream_url,sort_order,is_active,user_agent,referer,origin,cookie,drm_key,license_url,request_headers');
         return rows.isEmpty ? null : Map<String, dynamic>.from(rows.first);
       }
-      final rows = await AuthService.client.from('playback_servers').update(data).eq('id', valueOf(existing['id'])).eq('channel_id', channelId).select('id,server_name,stream_url,sort_order,is_active');
+      final rows = await AuthService.client.from('playback_servers')
+        .update(data).eq('id', valueOf(existing['id'])).eq('channel_id', channelId)
+        .select('id,server_name,stream_url,sort_order,is_active,user_agent,referer,origin,cookie,drm_key,license_url,request_headers');
       return rows.isEmpty ? null : Map<String, dynamic>.from(rows.first);
     } catch (e) { _message('تعذر حفظ السيرفر: ' + e.toString()); return null; }
   }
