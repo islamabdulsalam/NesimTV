@@ -43,6 +43,8 @@ on conflict (source_key) do update set
 
 alter table public.tv_source_connectors enable row level security;
 
+grant select, update on public.tv_source_connectors to authenticated;
+
 drop policy if exists "Admins can read TV source connectors" on public.tv_source_connectors;
 create policy "Admins can read TV source connectors"
   on public.tv_source_connectors for select to authenticated
