@@ -515,7 +515,7 @@ class _AdminPackagesPageState extends State<AdminPackagesPage> {
         return false;
       }
 
-      final maxOrder = existingLinks.fold<int>(-1, (current, row) {
+      final maxOrder = existingLinks.fold<int>(0, (current, row) {
         final value = row['sort_order'];
         final order = value is num ? value.toInt() : int.tryParse('$value') ?? -1;
         return order > current ? order : current;
