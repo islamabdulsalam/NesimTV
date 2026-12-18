@@ -7738,48 +7738,72 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
     final targetId = valueOf(targetChannel['id']);
     final sourceServers = await AuthService.client
         .from('playback_servers')
-        .select('id')
-        .eq('channel_id', sourceId);
+        .select('id,server_name,sort_order')
+        .eq('channel_id', sourceId)
+        .order('sort_order')
+        .order('id');
+    final targetServers = await AuthService.client
+        .from('playback_servers')
+        .select('sort_order')
+        .eq('channel_id', targetId)
+        .order('sort_order', ascending: false)
+        .limit(1);
+    var nextServerOrder = targetServers.isEmpty
+        ? 1
+        : ((targetServers.first['sort_order'] as num?)?.toInt() ?? 0) + 1;
+
     if (sourceServers.isEmpty) {
       final fallbackUrl = valueOf(sourceChannel['stream_url']).trim();
       if (fallbackUrl.isNotEmpty) {
-        final targetServers = await AuthService.client
-            .from('playback_servers')
-            .select('sort_order')
-            .eq('channel_id', targetId)
-            .order('sort_order', ascending: false)
-            .limit(1);
-        final nextOrder = targetServers.isEmpty
-            ? 0
-            : ((targetServers.first['sort_order'] as num?)?.toInt() ?? 0) + 1;
         await AuthService.client.from('playback_servers').insert({
           'channel_id': targetId,
-          'server_name': 'سيرفر مدمج',
+          'server_name': 'S$nextServerOrder',
           'stream_url': fallbackUrl,
-          'sort_order': nextOrder,
+          'sort_order': nextServerOrder,
           'is_active': true,
           'request_headers': <String, dynamic>{},
         });
       }
     } else {
-      await AuthService.client.from('playback_servers')
-          .update({'channel_id': targetId}).eq('channel_id', sourceId);
+      for (final rawServer in sourceServers) {
+        final server = Map<String, dynamic>.from(rawServer);
+        final oldName = valueOf(server['server_name']).trim();
+        final autoName = oldName.isEmpty ||
+            oldName == 'سيرفر' ||
+            oldName == 'السيرفر' ||
+            oldName == 'سيرفر مدمج' ||
+            oldName.toLowerCase() == 'server' ||
+            (oldName.toUpperCase().startsWith('S') &&
+                int.tryParse(oldName.substring(1)) != null);
+        await AuthService.client.from('playback_servers').update({
+          'channel_id': targetId,
+          'sort_order': nextServerOrder,
+          'server_name': autoName ? 'S$nextServerOrder' : oldName,
+        }).eq('id', server['id'].toString()).eq('channel_id', sourceId);
+        nextServerOrder++;
+      }
     }
+
     final oldLinks = await AuthService.client.from('content_package_items')
-        .select('package_id,sort_order')
+        .select('package_id')
         .eq('content_type', 'channel').eq('content_id', sourceId);
     for (final raw in oldLinks) {
-      final link = Map<String, dynamic>.from(raw);
-      final packageId = valueOf(link['package_id']);
+      final packageId = valueOf(raw['package_id']);
       final existingLink = await AuthService.client.from('content_package_items')
           .select('id').eq('content_type', 'channel')
           .eq('package_id', packageId).eq('content_id', targetId).maybeSingle();
       if (existingLink == null) {
+        final lastPackageLink = await AuthService.client.from('content_package_items')
+            .select('sort_order').eq('content_type', 'channel')
+            .eq('package_id', packageId)
+            .order('sort_order', ascending: false).limit(1);
+        final nextPackageOrder = lastPackageLink.isEmpty ? 1 :
+            ((lastPackageLink.first['sort_order'] as num?)?.toInt() ?? 0) + 1;
         await AuthService.client.from('content_package_items').insert({
           'content_type': 'channel',
           'package_id': packageId,
           'content_id': targetId,
-          'sort_order': link['sort_order'] ?? 0,
+          'sort_order': nextPackageOrder,
         });
       }
     }
