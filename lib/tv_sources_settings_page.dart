@@ -59,6 +59,25 @@ class _TvSourcesSettingsPageState extends State<TvSourcesSettingsPage> {
     super.dispose();
   }
 
+  Future<void> _appendChannelToPackage(String packageId, String channelId) async {
+    final existing = await AuthService.client.from('content_package_items')
+        .select('id').eq('package_id', packageId)
+        .eq('content_type', 'channel').eq('content_id', channelId).maybeSingle();
+    if (existing != null) return;
+    final last = await AuthService.client.from('content_package_items')
+        .select('sort_order').eq('package_id', packageId)
+        .eq('content_type', 'channel')
+        .order('sort_order', ascending: false).limit(1);
+    final nextOrder = last.isEmpty ? 1 :
+        ((last.first['sort_order'] as num?)?.toInt() ?? 0) + 1;
+    await AuthService.client.from('content_package_items').insert({
+      'package_id': packageId,
+      'content_type': 'channel',
+      'content_id': channelId,
+      'sort_order': nextOrder,
+    });
+  }
+
   Future<void> _loadSources() async {
     if (!AuthService.isLoggedIn || !AuthService.isAdmin) {
       if (mounted) setState(() {
@@ -402,11 +421,7 @@ class _TvSourcesSettingsPageState extends State<TvSourcesSettingsPage> {
         }
         for (final packageId in entry.value) {
           selectedPairs.add('$channelId|$packageId');
-          await AuthService.client.from('content_package_items').upsert({
-            'package_id': packageId,
-            'content_type': 'channel',
-            'content_id': channelId,
-          }, onConflict: 'package_id,content_type,content_id', ignoreDuplicates: true);
+          await _appendChannelToPackage(packageId, channelId);
           assigned++;
         }
       }
@@ -1033,11 +1048,7 @@ class _TvSourcesSettingsPageState extends State<TvSourcesSettingsPage> {
         }
 
         if (packageId != null && packageId.isNotEmpty) {
-          await AuthService.client.from('content_package_items').upsert({
-            'package_id': packageId,
-            'content_type': 'channel',
-            'content_id': channelId,
-          }, onConflict: 'package_id,content_type,content_id', ignoreDuplicates: true);
+          await _appendChannelToPackage(packageId, channelId);
         }
         importedChannels++;
       } catch (error) {
