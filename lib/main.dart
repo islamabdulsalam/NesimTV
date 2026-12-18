@@ -7695,7 +7695,15 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
       final row = await AuthService.client.from('channels').insert({'name':result['name'],'stream_url':result['url'],'is_live':true,'is_published':true}).select().single();
       final channel = Map<String,dynamic>.from(row), targetId = result['packageId']!;
       final current = _livePackageChannels[targetId] ?? <Map<String,dynamic>>[];
-      await AuthService.client.from('content_package_items').insert({'content_type':'channel','package_id':targetId,'content_id':channel['id'],'sort_order':current.length});
+      final currentLinks = await AuthService.client.from('content_package_items')
+          .select('sort_order').eq('content_type', 'channel').eq('package_id', targetId)
+          .order('sort_order', ascending: false).limit(1);
+      final nextPackageOrder = currentLinks.isEmpty ? 1 :
+          ((currentLinks.first['sort_order'] as num?)?.toInt() ?? 0) + 1;
+      await AuthService.client.from('content_package_items').insert({
+        'content_type': 'channel', 'package_id': targetId,
+        'content_id': channel['id'], 'sort_order': nextPackageOrder,
+      });
       await AuthService.client.from('playback_servers').insert({'channel_id':channel['id'],'server_name':'S1','stream_url':result['url'],'sort_order':1,'is_active':true,'request_headers':<String,dynamic>{}});
       if (!mounted) return;
       setState(() { _livePackageChannels[targetId] = [...current,channel]; if (_selectedLivePackageId == targetId) _liveChannelQueue = List<Map<String,dynamic>>.from(_livePackageChannels[targetId]!); });
