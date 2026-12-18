@@ -7934,6 +7934,17 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
     drmKey.dispose(); licenseUrl.dispose();
     if (data == null) return null;
     try {
+      var duplicateOrderQuery = AuthService.client.from('playback_servers')
+          .select('id').eq('channel_id', channelId)
+          .eq('sort_order', data['sort_order']);
+      if (existing != null) {
+        duplicateOrderQuery = duplicateOrderQuery.neq('id', valueOf(existing['id']));
+      }
+      final duplicateOrder = await duplicateOrderQuery.maybeSingle();
+      if (duplicateOrder != null) {
+        _message('رقم ترتيب السيرفر مستخدم مسبقاً لهذه القناة');
+        return null;
+      }
       if (existing == null) {
         final rows = await AuthService.client.from('playback_servers')
           .insert({...data, 'channel_id': channelId})
