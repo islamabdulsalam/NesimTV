@@ -1,3 +1,4 @@
+import 'xtream_import.dart';
 import 'shamtv_background_import_service.dart' show ShamTVBackgroundImportService;
 
 import 'dart:async';
@@ -6525,6 +6526,8 @@ final result = await showDialog<Map<String, dynamic>>(
           subtitle: 'كل أدوات الاستيراد والمراقبة الحالية دون تغيير وظائفها',
           icon: Icons.cloud_sync_outlined,
           children: [
+            _homeCard(title:'مصادر Xtream',subtitle:'إدارة الحسابات وجلب الأفلام والمسلسلات والقنوات إلى الباقات',icon:Icons.dns_outlined,
+              onTap:()=>Navigator.push(context,MaterialPageRoute(builder:(_)=>const XtreamImport()))),
             _homeCard(title:'استكمال حلقات أكوام',subtitle:'فحص المواسم وإضافة الحلقات الناقصة فقط',icon:Icons.playlist_add_check,
               onTap:()=>Navigator.push(context,MaterialPageRoute(builder:(_)=>const _RepairScreen()))),
             _homeCard(title: 'استيراد المحتوى من المواقع', subtitle: 'اكتشاف الأفلام والمسلسلات من رابط قسم وإضافتها إلى الباقة تلقائياً', icon: Icons.travel_explore,
@@ -7020,10 +7023,10 @@ class _RepairState extends State<_RepairScreen>{
   String status='يتم فحص روابط المسلسلات والمواسم المسجلة من أكوام دون تغيير الحلقات الموجودة. اترك الصفحة مفتوحة أثناء الفحص.';
   bool busy=false,stop=false;
   void report(String s){if(mounted)setState(()=>status=s);}
-  Future<void> run()async{
+  Future<void> run({bool singles=false})async{
     setState((){busy=true;stop=false;status='جارٍ تجهيز قائمة المسلسلات';});
     try{
-      await ShamTVBackgroundImportService.repairSeries(report,()=>!mounted||stop);
+      await ShamTVBackgroundImportService.repairSeries(report,()=>!mounted||stop,singles:singles);
       if(stop)report('تم الإيقاف. يمكن إعادة الفحص دون تكرار الحلقات.');
     }catch(_){report('تعذر استكمال الفحص. تحقق من الاتصال وصلاحية الإدارة.');}
     finally{if(mounted)setState(()=>busy=false);}
@@ -7034,7 +7037,8 @@ class _RepairState extends State<_RepairScreen>{
     body:ListView(padding:const EdgeInsets.all(22),children:[
       Text(status),const SizedBox(height:20),
       if(busy)const LinearProgressIndicator(),
-      FilledButton(onPressed:busy?(){stop=true;report('سيتم إيقاف الفحص بعد المسلسل الحالي');}:run,
-        child:Text(busy?'إيقاف':'بدء الفحص'))
+      if(!busy)FilledButton(onPressed:()=>run(singles:true),child:const Text('فحص المسلسلات المحفوظة بحلقة واحدة فقط')),
+      FilledButton(onPressed:busy?(){stop=true;report('سيتم إيقاف الفحص بعد المسلسل الحالي');}:()=>run(),
+        child:Text(busy?'إيقاف':'فحص كل المسلسلات'))
     ]));
 }
