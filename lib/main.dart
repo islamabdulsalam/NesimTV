@@ -7132,7 +7132,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
       }
       _preferredServerSavedForPlayback = false;
       await player.open(Media(_currentPlaybackUrl!, httpHeaders: _headersForServer(null, _currentPlaybackUrl))).timeout(const Duration(seconds: 20));
-      if (widget.contentType == 'movie' || widget.contentType == 'episode') {
+      if (widget.contentType == 'movie' || widget.contentType == 'episode' || widget.contentType == 'channel') {
         await _waitForPlaybackStart();
       }
       if (!mounted) return;
@@ -8115,6 +8115,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
           await player.open(
             Media(candidateUrl, httpHeaders: _headersForServer(candidateIndex, candidateUrl)),
           ).timeout(const Duration(seconds: 25));
+          await _waitForPlaybackStart();
           nextUrl = candidateUrl;
           selectedIndex = candidateIndex;
           opened = true;
@@ -8251,6 +8252,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
             await player.open(
               Media(nextUrl, httpHeaders: _headersForServer(candidateIndex, nextUrl)),
             ).timeout(const Duration(seconds: 20));
+            await _waitForPlaybackStart();
             if (!mounted) return true;
             await _savePreferredServer();
             unawaited(_loadCurrentChannelOverlay());
@@ -8342,18 +8344,21 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
   Future<void> _handlePlaybackError(String message) async {
     if (!mounted || _failoverInProgress || _playbackErrorPending) return;
     _playbackErrorPending = true;
+    final liveError=widget.contentType=='channel';
+    final initialPosition=player.state.position;
+    final initialChannel=_currentChannelId;
+    final initialServer=currentServerIndex;
 
     // Some HLS/live origins emit a transient demuxer/network error even
     // after the first video/audio packets have started playing. Give the
     // player a short grace period and trust its actual playback state before
     // marking the server as failed or showing the error overlay.
-    await Future.delayed(const Duration(seconds: 10));
-    if (!mounted || _failoverInProgress) {
+    await Future.delayed(Duration(seconds:liveError?4:10));
+    if (!mounted || _failoverInProgress || initialChannel!=_currentChannelId || initialServer!=currentServerIndex) {
       _playbackErrorPending = false;
       return;
     }
-    if (((widget.contentType != 'movie' && widget.contentType != 'episode') && player.state.playing) ||
-        player.state.position > Duration.zero) {
+    if (liveError ? player.state.position > initialPosition && !player.state.buffering : player.state.position > Duration.zero) {
       _playbackErrorPending = false;
       if (mounted) {
         setState(() {
@@ -8372,15 +8377,16 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
     // Live channels keep their existing saved-server failover behavior.
     if (!isMovieOrEpisode && _runtimeServers.length > 1) {
       _failoverInProgress = true;
-      _failedServers.add(currentServerIndex);
+      final startIndex=currentServerIndex;
+      _failedServers.add(startIndex);
       for (int offset = 1; offset <= _runtimeServers.length; offset++) {
-        final next = (currentServerIndex + offset) % _runtimeServers.length;
+        final next = (startIndex + offset) % _runtimeServers.length;
         if (_failedServers.contains(next)) continue;
-        final nextUrl = valueOf(_runtimeServers[next]['stream_url']).trim();
-        if (nextUrl.isEmpty || !StreamSourceDetector.isDirectMediaUrl(nextUrl)) {
-          _failedServers.add(next);
-          continue;
-        }
+        final raw=valueOf(_runtimeServers[next]['stream_url']).trim();
+        String? nextUrl;
+        try{if(raw.isNotEmpty)nextUrl=await _prepareChannelServerUrl(raw,next);}catch(_){nextUrl=null;}
+        if(!mounted||_currentChannelId!=initialChannel){_failoverInProgress=false;return;}
+        if(nextUrl==null||nextUrl.isEmpty){_failedServers.add(next);continue;}
         if (mounted) {
           setState(() {
             currentServerIndex = next;
@@ -8399,6 +8405,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
           await player.open(
             Media(nextUrl, httpHeaders: _headersForServer(next, nextUrl)),
           ).timeout(const Duration(seconds: 20));
+          await _waitForPlaybackStart();
           if (!mounted) return;
           final playbackPrefs = await SharedPreferences.getInstance();
           await _restoreTrackPreferences(playbackPrefs);
@@ -9321,7 +9328,7 @@ void _toggleControlsLock() {
                                     ),
                                   ),
                                   const Spacer(),
-                                  StreamBuilder<bool>(
+                                  if (widget.contentType != 'channel') StreamBuilder<bool>(
                                     stream: player.stream.playing,
                                     builder: (context, snapshot) {
                                       final playing = snapshot.data ?? false;
