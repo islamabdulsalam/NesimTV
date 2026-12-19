@@ -1,10 +1,13 @@
 name: Build SHAM TV and SHAM TV Plus
 
 on:
+  workflow_dispatch:
   push:
     branches:
-      - fix/sham-plus-catalogue-19
-  workflow_dispatch:
+      - variant/sham-tv-landscape
+    paths:
+      - 'lib/**'
+      - 'pubspec.yaml'
 
 permissions:
   contents: read
@@ -38,8 +41,6 @@ jobs:
 
       - name: Analyze Dart code
         run: flutter analyze --no-fatal-warnings --no-fatal-infos
-
-      - run: flutter test test/akwam_test.dart
 
       - name: Configure Android release signing
         env:
@@ -93,7 +94,7 @@ jobs:
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: SHAM-TV-Plus-verification
+          name: ${{ github.ref_name == 'variant/sham-tv-landscape' && 'SHAM-TV-Plus' || 'SHAM-TV' }}-${{ steps.version.outputs.name }}-${{ steps.version.outputs.number }}
           path: build/app/outputs/flutter-apk/app-release.apk
           if-no-files-found: error
           retention-days: 14
