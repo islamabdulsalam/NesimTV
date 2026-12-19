@@ -1880,7 +1880,8 @@ class _AdminPageState extends State<AdminPage> {
     final contentType = section == 'movies' ? 'movie' : section == 'series' ? 'series' : 'channel';
     final title = section == 'movies' ? 'الأفلام' : section == 'series' ? 'المسلسلات' : 'القنوات';
     await Navigator.push(context, MaterialPageRoute(
-      builder: (_) => AdminPackagesPage(contentType: contentType, title: title),
+      builder: (_) => AdminPackagesPage(contentType: contentType, title: title,
+        createChannel:(id)=>openCatalogForm('channels',targetPackage:id)),
     ));
   }
 
@@ -2531,6 +2532,7 @@ class _AdminPageState extends State<AdminPage> {
 
   Future<void> openCatalogForm(
     String section, {
+    String? targetPackage,
     Map<String, dynamic>? existing,
   }) async {
     final isSeries = section == 'series';
@@ -2599,7 +2601,7 @@ final tmdbController = TextEditingController(
     final packageOptions = await _extraLoad('content_packages', {
       'content_type': 'eq.$packageType',
     }, order: 'sort_order.asc,created_at.asc');
-    final selectedPackageIds = existing == null
+    final selectedPackageIds = targetPackage!=null ? <String>[targetPackage] : existing == null
         ? _defaultContentPackageIds(packageType, packageOptions)
         : await _loadAssignedPackageIds(packageType, existing['id'].toString());
     final originalPackageIds = Set<String>.from(selectedPackageIds);
@@ -2909,7 +2911,7 @@ final result = await showDialog<Map<String, dynamic>>(
                                 checkColor: Colors.black,
                                 title: Text(package['name']?.toString() ?? 'باقة',
                                     style: TextStyle(color: adminText)),
-                                onChanged: (checked) => setDialogState(() {
+                                onChanged: targetPackage==packageId?null:(checked) => setDialogState(() {
                                   if (checked == true) {
                                     if (!selectedPackageIds.contains(packageId)) selectedPackageIds.add(packageId);
                                   } else {
@@ -3002,6 +3004,13 @@ final result = await showDialog<Map<String, dynamic>>(
       return;
     }
     try {
+      if(targetPackage!=null){
+        final id=await AuthService.client.rpc('sham_create_channel',params:{
+          'packages':{targetPackage,...selectedPackageIds}.toList(),'item':result});
+        if(id==null)throw StateError('تعذر إنشاء القناة');
+        showMessage('تم إنشاء القناة وإضافتها للباقة');
+        return;
+      }
       final savedId = await saveCatalogItem(section, result, id: existing?['id']?.toString());
       if (savedId != null) {
         if (isSeries && importedAkwamEpisodes.isNotEmpty) {
@@ -3528,7 +3537,7 @@ final result = await showDialog<Map<String, dynamic>>(
         'package_id': packageId,
         'content_type': contentType,
         'content_id': contentId,
-        'sort_order': maxOrder + 1 + addIds.toList().indexOf(packageId),
+        'sort_order': contentType=='channel'?0:maxOrder + 1 + addIds.toList().indexOf(packageId),
       }).toList()),
     );
     if (response.statusCode != 200 && response.statusCode != 201 && response.statusCode != 204) {

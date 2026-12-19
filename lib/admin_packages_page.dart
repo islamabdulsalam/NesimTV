@@ -1,3 +1,4 @@
+import 'catalogue_order.dart';
 import 'package:flutter/material.dart';
 
 import 'admin_auth_service.dart' show AuthService;
@@ -8,11 +9,13 @@ Color get packageGold => AppTheme.primary;
 Color get packagePanel => AppTheme.panel;
 
 class AdminPackagesPage extends StatefulWidget {
+  final Future<void> Function(String) createChannel;
   final String contentType;
   final String title;
 
   const AdminPackagesPage({
     super.key,
+    required this.createChannel,
     required this.contentType,
     required this.title,
   });
@@ -65,17 +68,19 @@ class _AdminPackagesPageState extends State<AdminPackagesPage> {
     if (!mounted || result == null) return;
 
     try {
-      if (existing == null) {
-        await AuthService.client.from('content_packages').insert({
-          ...result,
-          'content_type': widget.contentType,
-        });
-      } else {
-        await AuthService.client
-            .from('content_packages')
-            .update(result)
-            .eq('id', existing['id'].toString());
+      final updated=packages.map((p)=>Map<String,dynamic>.from(p)).toList();
+      var from=updated.indexWhere((p)=>p['id']==existing?['id']);
+      if(existing==null){
+        final inserted=await AuthService.client.from('content_packages').insert({
+          'name':result['name'],'content_type':widget.contentType,'sort_order':updated.length+1
+        }).select('id,name,sort_order').single();
+        updated.add(inserted);from=updated.length-1;
+      }else{
+        await AuthService.client.from('content_packages').update({'name':result['name']}).eq('id',existing['id']);
       }
+      final dest=((int.tryParse(result['sort_order'].toString())??1)-1).clamp(0,updated.length-1).toInt();
+      moveToPosition(updated,from,dest);
+      await savePackageOrder(widget.contentType,updated);
       if (!mounted) return;
       await _load();
       if (mounted) {
@@ -160,147 +165,14 @@ class _AdminPackagesPageState extends State<AdminPackagesPage> {
     }
   }
 
-  Future<void> _reorderPackageContent(Map<String, dynamic> item) async {
-    final packageId = item['id']?.toString() ?? '';
-    if (packageId.isEmpty || widget.contentType != 'channel') return;
-    final controllers = <String, TextEditingController>{};
-    try {
-      final rows = <Map<String, dynamic>>[];
-      for (var offset = 0;; offset += 500) {
-        final page = await AuthService.client
-            .from('content_package_items')
-            .select('id,content_id,sort_order')
-            .eq('package_id', packageId)
-            .eq('content_type', 'channel')
-            .order('sort_order')
-            .order('id')
-            .range(offset, offset + 499);
-        rows.addAll(page.map((row) => Map<String, dynamic>.from(row)));
-        if (page.length < 500) break;
-      }
-      if (rows.isEmpty) {
-        if (mounted) _message('هذه الباقة لا تحتوي على قنوات لترتيبها');
-        return;
-      }
-      final ids = rows.map((row) => row['content_id']?.toString() ?? '')
-          .where((id) => id.isNotEmpty).toList();
-      final channelRows = await AuthService.client.from('channels')
-          .select('id,name').inFilter('id', ids);
-      final names = {for (final channel in channelRows)
-        channel['id'].toString(): channel['name']?.toString() ?? 'قناة'};
-      final ordered = rows.map((row) => <String, dynamic>{
-        'id': row['id'].toString(),
-        'content_id': row['content_id'].toString(),
-        'name': names[row['content_id'].toString()] ?? 'قناة محذوفة',
-        'sort_order': row['sort_order'],
-      }).toList();
-      for (var i = 0; i < ordered.length; i++) {
-        final value = (ordered[i]['sort_order'] as num?)?.toInt() ?? 0;
-        controllers[ordered[i]['id'].toString()] =
-            TextEditingController(text: value > 0 ? '$value' : '${i + 1}');
-      }
-
-      final confirmed = await showDialog<bool>(
-        context: context,
-        builder: (dialogContext) => Directionality(
-          textDirection: TextDirection.rtl,
-          child: AlertDialog(
-            backgroundColor: packagePanel,
-            title: Text('ترقيم قنوات ${item['name'] ?? ''}',
-                style: TextStyle(color: packageGold)),
-            content: SizedBox(
-              width: double.maxFinite,
-              height: (MediaQuery.of(dialogContext).size.height * 0.68)
-                  .clamp(300.0, 560.0).toDouble(),
-              child: ListView.builder(
-                itemCount: ordered.length,
-                itemBuilder: (context, index) {
-                  final channel = ordered[index];
-                  final controller = controllers[channel['id'].toString()]!;
-                  return Card(
-                    color: packageBg,
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                      child: Row(children: [
-                        Expanded(child: Text(channel['name'].toString(),
-                            style: TextStyle(color: AppTheme.text))),
-                        const SizedBox(width: 12),
-                        SizedBox(
-                          width: 82,
-                          child: TextField(
-                            controller: controller,
-                            keyboardType: TextInputType.number,
-                            textAlign: TextAlign.center,
-                            decoration: const InputDecoration(
-                              labelText: 'رقم الترتيب',
-                              isDense: true,
-                            ),
-                          ),
-                        ),
-                      ]),
-                    ),
-                  );
-                },
-              ),
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(dialogContext, false),
-                child: Text('إلغاء', style: TextStyle(color: AppTheme.secondaryText)),
-              ),
-              FilledButton(
-                style: FilledButton.styleFrom(
-                  backgroundColor: packageGold, foregroundColor: AppTheme.text),
-                onPressed: () {
-                  final values = ordered.map((row) =>
-                    int.tryParse(controllers[row['id'].toString()]!.text.trim())
-                  ).toList();
-                  if (values.any((value) => value == null || value < 1) ||
-                      values.toSet().length != values.length) {
-                    ScaffoldMessenger.of(dialogContext).showSnackBar(
-                      const SnackBar(content: Text('أدخل أرقاماً صحيحة ومختلفة لكل قناة')));
-                    return;
-                  }
-                  Navigator.pop(dialogContext, true);
-                },
-                child: const Text('حفظ الأرقام'),
-              ),
-            ],
-          ),
-        ),
-      );
-      if (confirmed != true) return;
-      final itemIds = ordered.map((row) => row['id'].toString()).toList();
-      final sortOrders = ordered.map((row) =>
-        int.parse(controllers[row['id'].toString()]!.text.trim())).toList();
-      final rpcResult = await AuthService.client.rpc(
-        'set_channel_package_item_orders',
-        params: {
-          'p_package_id': packageId,
-          'p_item_ids': itemIds,
-          'p_sort_orders': sortOrders,
-        },
-      );
-      if (rpcResult != true) throw Exception('قاعدة البيانات لم تؤكد حفظ أرقام الترتيب');
-      final savedRows = await AuthService.client.from('content_package_items')
-          .select('id,sort_order')
-          .eq('package_id', packageId)
-          .eq('content_type', 'channel')
-          .inFilter('id', itemIds);
-      final saved = {for (final row in savedRows)
-        row['id'].toString(): (row['sort_order'] as num).toInt()};
-      if (savedRows.length != itemIds.length ||
-          itemIds.asMap().entries.any((entry) => saved[entry.value] != sortOrders[entry.key])) {
-        throw Exception('تم إرسال الترتيب لكن فشل التحقق من الأرقام المحفوظة');
-      }
-      if (mounted) _message('تم حفظ أرقام ترتيب القنوات والتحقق منها');
-    } catch (e) {
-      if (mounted) _message('تعذر حفظ ترتيب القنوات: $e', isError: true);
-    } finally {
-      for (final controller in controllers.values) {
-        controller.dispose();
-      }
-    }
+  Future<void> _reorderPackageContent(Map<String,dynamic> item)async{
+    try{
+      final id=item['id'].toString();
+      final rows=await packageChannels(id);
+      if(!mounted)return;
+      if(rows.isEmpty){_message('لا توجد قنوات لترتيبها');return;}
+      if(await editOrder(context,'ترتيب قنوات ${item['name']}',rows,packageId:id)&&mounted)_message('تم حفظ الترتيب');
+    }catch(e){if(mounted)_message('تعذر تحميل القنوات: $e',isError:true);}
   }
 
   Future<void> _deletePackage(Map<String, dynamic> item) async {
@@ -332,18 +204,7 @@ class _AdminPackagesPageState extends State<AdminPackagesPage> {
 
   Future<void> _openChannelPackage(Map<String, dynamic> package) async {
     try {
-      final links = await AuthService.client.from('content_package_items')
-        .select('content_id,sort_order')
-        .eq('package_id', package['id'].toString())
-        .eq('content_type', 'channel')
-        .order('sort_order')
-        .order('id');
-      final ids = links.map((row) => row['content_id'].toString()).toList();
-      final orderByChannelId = {for (final link in links) link['content_id'].toString(): link['sort_order']};
-      final channelRows = ids.isEmpty ? <dynamic>[] : await AuthService.client
-        .from('channels').select('id,name,stream_url').inFilter('id', ids);
-      final byId = {for (final row in channelRows) row['id'].toString(): Map<String, dynamic>.from(row)};
-      final channels = ids.where(byId.containsKey).map((id) => <String, dynamic>{...byId[id]!, '_package_sort_order': orderByChannelId[id]}).toList();
+      final channels=await packageChannels(package['id'].toString());
       if (!mounted) return;
       await showDialog<void>(
         context: context,
@@ -351,7 +212,12 @@ class _AdminPackagesPageState extends State<AdminPackagesPage> {
           textDirection: TextDirection.rtl,
           child: AlertDialog(
             backgroundColor: packagePanel,
-            title: Text('قنوات باقة ${package['name'] ?? ''}', style: TextStyle(color: packageGold)),
+            title: Row(children:[Expanded(child:Text('قنوات باقة ${package['name'] ?? ''}', style: TextStyle(color: packageGold))),
+              IconButton(tooltip:'ترتيب بالسحب أو الرقم',icon:const Icon(Icons.swap_vert),onPressed:()async{
+                Navigator.pop(dialogContext);
+                await _reorderPackageContent(package);
+                if(mounted)await _openChannelPackage(package);
+              })]),
             content: SizedBox(
               width: 520,
               height: 460,
@@ -365,7 +231,7 @@ class _AdminPackagesPageState extends State<AdminPackagesPage> {
                         color: packageBg,
                         child: ListTile(
                           title: Text(channel['name']?.toString() ?? 'قناة', style: TextStyle(color: AppTheme.text)),
-                          subtitle: Text('ترتيب القناة: ${channel['_package_sort_order'] ?? index + 1}', style: TextStyle(color: AppTheme.secondaryText, fontSize: 11)),
+                          subtitle: Text('ترتيب القناة: ${channel['sort_order'] ?? index + 1}', style: TextStyle(color: AppTheme.secondaryText, fontSize: 11)),
                           trailing: IconButton(
                             tooltip: 'تعديل سيرفرات القناة',
                             icon: Icon(Icons.edit_outlined, color: packageGold),
@@ -378,12 +244,17 @@ class _AdminPackagesPageState extends State<AdminPackagesPage> {
             ),
             actions: [
               TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('إغلاق')),
+              FilledButton.icon(onPressed:()async{
+                Navigator.pop(dialogContext);
+                await widget.createChannel(package['id'].toString());
+                if(mounted)await _openChannelPackage(package);
+              },icon:const Icon(Icons.add_circle_outline),label:const Text('إضافة قناة جديدة')),
               if (widget.contentType == 'channel')
                 FilledButton.icon(
                   onPressed: () async {
                     Navigator.pop(dialogContext);
-                    final added = await _addChannelToPackage(package);
-                    if (added && mounted) await _openChannelPackage(package);
+                    await _addChannelToPackage(package);
+                    if (mounted) await _openChannelPackage(package);
                   },
                   icon: const Icon(Icons.add),
                   label: const Text('إضافة قناة'),
@@ -767,7 +638,9 @@ class _AdminPackagesPageState extends State<AdminPackagesPage> {
         appBar: AppBar(
           backgroundColor: packageBg,
           title: Text('باقات ${widget.title}', style: TextStyle(color: packageGold)),
-          actions: [IconButton(onPressed: _load, icon: Icon(Icons.refresh, color: packageGold))],
+          actions: [IconButton(tooltip:'ترتيب الباقات',icon:Icon(Icons.swap_vert,color:packageGold),onPressed:packages.length<2||loading?null:()async{
+            if(await editOrder(context,'ترتيب الباقات',packages,kind:widget.contentType)&&mounted)await _load();
+          }),IconButton(onPressed: _load, icon: Icon(Icons.refresh, color: packageGold))],
         ),
         floatingActionButton: FloatingActionButton.extended(
           backgroundColor: packageGold,
