@@ -1,3 +1,4 @@
+import 'season_numbers.dart';
 
 import 'dart:async';
 import 'dart:convert';
@@ -4470,7 +4471,7 @@ class _DetailsPageState extends State<DetailsPage> {
           final explicit=int.tryParse(RegExp(r'(?:الموسم|season)\s*(\d+)',caseSensitive:false).firstMatch(label)?.group(1)??'');
           for(final row in rows){
             final n=int.tryParse(row['season_number']?.toString()??'')??order;
-            final number=rows.length==1 ? (explicit??(n==1?order:n)) : n;
+            final number=rows.length==1 ? (titledSeason(valueOf(member['title']))??explicit??(n==1?order:n)) : n;
             final group=groups.putIfAbsent(number,()=> <String,dynamic>{
               'id':'merged-$number','season_number':number,
               'name':rows.length==1 && explicit==null ? label : 'الموسم $number',
@@ -4483,6 +4484,11 @@ class _DetailsPageState extends State<DetailsPage> {
       }else{
         final id=widget.item['id']?.toString();if(id==null||id.isEmpty)return;
         loaded.addAll(await SupabaseService.getSeasons(id));
+        final titled=titledSeason(valueOf(widget.item['title']));
+        if(loaded.length==1 && titled!=null && valueOf(widget.item['source_page_url']).contains('akwam.ss/series/')){
+          loaded.first['season_number']=titled;
+          loaded.first['name']='الموسم $titled';
+        }
         loaded.sort((x,y)=>(int.tryParse(x['season_number']?.toString()??'')??999999)
           .compareTo(int.tryParse(y['season_number']?.toString()??'')??999999));
       }

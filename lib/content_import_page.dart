@@ -1,3 +1,4 @@
+import 'season_numbers.dart';
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'admin_auth_service.dart';
@@ -505,31 +506,11 @@ class _ContentImportPageState extends State<ContentImportPage> {
       .replaceAll('ـ', '')
       .replaceAll(RegExp(r'[^a-z0-9\u0600-\u06FF]+'), '');
 
-  String _comparisonTitle(String value) => normalize(value).replaceAll(
+  String _comparisonTitle(String value) => normalize(normalizeSeasonWords(value)).replaceAll(
       RegExp(r'(?:الموسم|موسم|season|الجزء|part)(?:الاول|الثاني|الثالث|الرابع|الخامس|السادس|السابع|الثامن|التاسع|العاشر|\d+)?'),
       '');
 
-  int? _extractSeasonNumber(String value) {
-    final text = value.toLowerCase()
-        .replaceAll('أ', 'ا').replaceAll('إ', 'ا').replaceAll('آ', 'ا')
-        .replaceAll('ى', 'ي')
-        .replaceAll('١', '1').replaceAll('٢', '2').replaceAll('٣', '3')
-        .replaceAll('٤', '4').replaceAll('٥', '5').replaceAll('٦', '6')
-        .replaceAll('٧', '7').replaceAll('٨', '8').replaceAll('٩', '9')
-        .replaceAll('٠', '0');
-    final match = RegExp(
-      r'(?:الموسم|موسم|season|الجزء|part)\s*[-:#]?\s*(\d{1,2}|الاول|الثاني|الثالث|الرابع|الخامس|السادس|السابع|الثامن|التاسع|العاشر)',
-    ).firstMatch(text);
-    if (match == null) return null;
-    final raw = match.group(1) ?? '';
-    final number = int.tryParse(raw);
-    if (number != null && number >= 1 && number <= 100) return number;
-    const ordinals = {
-      'الاول': 1, 'الثاني': 2, 'الثالث': 3, 'الرابع': 4, 'الخامس': 5,
-      'السادس': 6, 'السابع': 7, 'الثامن': 8, 'التاسع': 9, 'العاشر': 10,
-    };
-    return ordinals[raw];
-  }
+  int? _extractSeasonNumber(String value) => titledSeason(value);
 
   double _titleSimilarity(String first, String second) {
     final a = _comparisonTitle(first);
@@ -679,7 +660,7 @@ class _ContentImportPageState extends State<ContentImportPage> {
   Future<Map<String, int>> _saveAkwamSeriesEpisodes(
     String seriesId,
     String pageUrl, {
-    int seasonNumber = 1,
+    int seasonNumber = 1, bool missingOnly=false,
   }) async {
     final importedEpisodes =
         await ContentPageImportService.inspectAkwamSeries(
@@ -745,6 +726,7 @@ class _ContentImportPageState extends State<ContentImportPage> {
             .toList();
         final firstUrl = servers.isEmpty ? '' : servers.first['url'].toString();
         final existing = existingByNumber[number];
+        if(missingOnly && existing!=null)continue;
         String episodeId;
         final episodeData = <String, dynamic>{
           'title': 'الحلقة $number',
@@ -911,7 +893,7 @@ class _ContentImportPageState extends State<ContentImportPage> {
         final table = type == 'series' ? 'series' : 'movies';
         final saved = await AuthService.client.from(table).insert(data).select('id').single();
         final id = saved['id'].toString(); await _ensureContentInPackages(type, id);
-        if (type == 'series' && _isAkwamPage(item['page_url'])) await _saveAkwamSeriesEpisodes(id, item['page_url'].toString(), seasonNumber: 1);
+        if (type == 'series' && _isAkwamPage(item['page_url'])) await _saveAkwamSeriesEpisodes(id, item['page_url'].toString(), seasonNumber: titledSeason(title)??1);
         if (type == 'movie') { final sources = (item['stream_sources'] as List? ?? []).whereType<Map>().map((v) => Map<String, dynamic>.from(v)).where((v) => (v['url']?.toString() ?? '').trim().isNotEmpty).toList(); if (sources.isNotEmpty) await AuthService.client.from('playback_servers').insert([for (var j = 0; j < sources.length; j++) {'movie_id': id, 'source_page_url': emptyNull(item['page_url']), 'server_name': 'S' + (j + 1).toString(), 'stream_url': sources[j]['url'].toString(), 'sort_order': j, 'is_active': true}]); }
         if (mounted) setState(() => imported++);
       }
@@ -973,6 +955,18 @@ class _ContentImportPageState extends State<ContentImportPage> {
         final sourceAlreadyExists = sourceUrl.isNotEmpty && existingRecords.any(
           (record) => record['source_page_url']?.toString().trim() == sourceUrl,
         );
+        if (sourceAlreadyExists && type=='series' && _isAkwamPage(sourceUrl)) {
+          try{
+          final match=existingRecords.firstWhere((row)=>row['source_page_url']?.toString().trim()==sourceUrl);
+          final stats=await _saveAkwamSeriesEpisodes(match['id'].toString(),sourceUrl,seasonNumber:titledSeason(title)??1,missingOnly:true);
+          episodeCount+=stats['episodes']??0;
+          episodeServerCount+=stats['servers']??0;
+          await _ensureSeriesInPackage(match['id'].toString());
+          if(mounted)setState(()=>imported++);
+          akwamSeriesCount++;
+          } catch(_){if(mounted)setState(()=>failed++);}
+          continue;
+        }
         if (sourceAlreadyExists) {
           manualDuplicates.add({'item': item, 'matches': existingRecords.where((record) => record['source_page_url']?.toString().trim() == sourceUrl).toList(), 'reason': 'source_url', 'resolved': false});
           setState(() => duplicates++);
@@ -990,6 +984,18 @@ class _ContentImportPageState extends State<ContentImportPage> {
                 return _comparisonTitle(record['title']?.toString() ?? '') ==
                     normalizedBaseTitle && yearsCompatible;
               }).toList();
+        if(type=='series'&&detectedVariantNumber!=null&&exactTitleMatches.length==1&&_isAkwamPage(sourceUrl)){
+          try{
+          final id=exactTitleMatches.single['id'].toString();
+          final stats=await _saveAkwamSeriesEpisodes(id,sourceUrl,seasonNumber:detectedVariantNumber,missingOnly:true);
+          episodeCount+=stats['episodes']??0;
+          episodeServerCount+=stats['servers']??0;
+          await _ensureSeriesInPackage(id);
+          if(mounted)setState(()=>imported++);
+          akwamSeriesCount++;
+          } catch(_){if(mounted)setState(()=>failed++);}
+          continue;
+        }
         var sameVariantAlreadyImported = false;
         if (exactTitleMatches.isNotEmpty) {
           if (detectedVariantNumber == null) {

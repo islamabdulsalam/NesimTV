@@ -382,7 +382,7 @@ Deno.serve(async (req: Request) => {
       }
       const links=[...allLinks.values()].sort((a,b)=>a.number-b.number);
       if (!links.length) throw new Error("لم يتم العثور على روابط حلقات عامة واضحة في صفحات المسلسل");
-      const defaultSeason = parseSeason(listingTitle+" "+listingHtml,Number(monitor.season_number)||1);
+      const defaultSeason = Number(monitor.season_number)||parseSeason(listingTitle,1);
       const seriesMeta = seriesMetadata(listingHtml,source,listingTitle,"","");
       const seriesUpdates: Record<string,unknown> = {source_page_checked_at:new Date().toISOString(),source_page_last_error:null};
       if (seriesMeta.title) seriesUpdates.title = seriesMeta.title;
@@ -392,7 +392,28 @@ Deno.serve(async (req: Request) => {
       if (seriesMeta.release_year) seriesUpdates.release_year = seriesMeta.release_year;
       const {error:seriesUpdateError} = await db.from("series").update(seriesUpdates).eq("id",monitor.series_id);
       if (seriesUpdateError) throw seriesUpdateError;
+      // A slow provider must not make every invocation restart at episode one.
+      const {data:season,error:readSeason}=await db.from("seasons").select("id")
+        .eq("series_id",monitor.series_id).eq("season_number",defaultSeason).maybeSingle();
+      if(readSeason)throw readSeason;
+      const existing=new Set<number>();
+      if(season){
+        for(let start=0;;){
+          const {data:batch,error}=await db.from("episodes").select("episode_number")
+            .eq("season_id",season.id).order("episode_number").range(start,start+499);
+          if(error)throw error;
+          if(!batch?.length)break;
+          for(const e of batch)existing.add(Number(e.episode_number));
+          start+=batch.length;
+        }
+      }
+      links.sort((a,b)=>Number(existing.has(a.number))-Number(existing.has(b.number))||a.number-b.number);
+      const deadline=Date.now()+60000;
       for (const link of links) {
+        if(Date.now()>deadline){
+          if(!existing.has(link.number))errorMessage="لم ينته فحص الحلقات الناقصة، ستُفحص أولاً في الجولة التالية";
+          break;
+        }
         try {
           const episode = await inspectEpisode(link,source.hostname,defaultSeason);
           // Keep discovered episode even if its stream URL is not exposed yet.
@@ -432,7 +453,7 @@ Deno.serve(async (req: Request) => {
           if (episode.sources.length) {
             const rows = episode.sources.map((server,index)=>({
               episode_id:saved.id,source_page_url:episode.sourcePageUrl,
-              server_name:server.name||("السيرفر "+(index+1)),
+              server_name:("S"+(index+1)),
               stream_url:server.url,sort_order:index,is_active:true,
             }));
             const {error:serverError} = await db.from("playback_servers").insert(rows);
@@ -582,7 +603,7 @@ Deno.serve(async (req: Request) => {
               }).select("id").single();if(ei)throw ei;
               if(episode.sources.length){const rows=episode.sources.map((server,index)=>({
                 episode_id:savedEpisode.id,source_page_url:episode.sourcePageUrl,
-                server_name:server.name||("السيرفر "+(index+1)),stream_url:server.url,sort_order:index,is_active:true
+                server_name:("S"+(index+1)),stream_url:server.url,sort_order:index,is_active:true
               }));const {error:se}=await db.from("playback_servers").insert(rows);if(se)throw se;}
               added++;summary.added++;
             }catch(e){summary.failed++;errorMessage=e instanceof Error?e.message:"تعذر استيراد حلقة";}

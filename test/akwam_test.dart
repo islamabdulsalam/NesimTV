@@ -1,8 +1,17 @@
+import '../lib/season_numbers.dart';
 import '../lib/xtream_import.dart';
 import 'package:flutter_test/flutter_test.dart';
 import '../lib/content_page_import_service.dart';
 
 void main(){
+  test('Arabic compound seasons are not reduced to a single digit',(){
+    expect(titledSeason('The Simpsons الموسم الثالث و الثلاثون'),33);
+    expect(titledSeason('Family Guy الموسم التاسع عشر'),19);
+    expect(titledSeason('الموسم العشرون'),20);
+    expect(titledSeason('الموسم الحادي والعشرون'),21);
+    expect(titledSeason('الموسم ١٢'),12);
+    expect(titledSeason('عنوان 2024'),isNull);
+  });
   test('HTTP and HTTPS providers with custom ports',(){
     for(final url in ['http://example.org:8080','http://203.0.113.22:8000','https://demo.example.org']){
       expect(XtreamImport.acceptsServer(Uri.parse(url)),isTrue);
