@@ -3,7 +3,7 @@ name: Build SHAM TV and SHAM TV Plus
 on:
   push:
     branches:
-      - fix/sham-import-dec19
+      - fix/sham-catalogue-19
   workflow_dispatch:
 
 permissions:

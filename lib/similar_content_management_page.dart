@@ -1,3 +1,4 @@
+import 'season_numbers.dart';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'admin_auth_service.dart';
@@ -30,7 +31,7 @@ class _SimilarContentManagementPageState extends State<SimilarContentManagementP
   }
 
   String _normalize(String value) {
-    final digits = value.replaceAll('٠','0').replaceAll('١','1').replaceAll('٢','2')
+    final digits = normalizeSeasonWords(value).replaceAll('٠','0').replaceAll('١','1').replaceAll('٢','2')
       .replaceAll('٣','3').replaceAll('٤','4').replaceAll('٥','5').replaceAll('٦','6')
       .replaceAll('٧','7').replaceAll('٨','8').replaceAll('٩','9');
     return digits.toLowerCase().replaceAll(RegExp(r'[\u064B-\u065F\u0670]'),'')
@@ -43,7 +44,7 @@ class _SimilarContentManagementPageState extends State<SimilarContentManagementP
   }
 
   int? _variantNumber(String value) {
-    final text=value.toLowerCase().replaceAll(RegExp(r'[\u064B-\u065F\u0670]'),'')
+    final text=normalizeSeasonWords(value).toLowerCase().replaceAll(RegExp(r'[\u064B-\u065F\u0670]'),'')
       .replaceAll('أ','ا').replaceAll('إ','ا').replaceAll('آ','ا')
       .replaceAll('١','1').replaceAll('٢','2').replaceAll('٣','3').replaceAll('٤','4')
       .replaceAll('٥','5').replaceAll('٦','6').replaceAll('٧','7').replaceAll('٨','8')
@@ -75,7 +76,7 @@ class _SimilarContentManagementPageState extends State<SimilarContentManagementP
   }
 
   String _baseTitle(String value){
-    var title=value.trim().replaceAll('أ','ا').replaceAll('إ','ا').replaceAll('آ','ا')
+    var title=normalizeSeasonWords(value).trim().replaceAll('أ','ا').replaceAll('إ','ا').replaceAll('آ','ا')
       .replaceAll('١','1').replaceAll('٢','2').replaceAll('٣','3').replaceAll('٤','4')
       .replaceAll('٥','5').replaceAll('٦','6').replaceAll('٧','7').replaceAll('٨','8')
       .replaceAll('٩','9').replaceAll('٠','0');

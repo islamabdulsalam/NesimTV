@@ -1,3 +1,4 @@
+import 'season_numbers.dart';
 import 'dart:convert';
 import 'dart:ui' show DartPluginRegistrant;
 import 'package:flutter/widgets.dart';
@@ -324,32 +325,12 @@ class ShamTVBackgroundImportService {
       .replaceAll('ى', 'ي')
       .replaceAll('ـ', '').replaceAll(RegExp(r'[^a-z0-9\u0600-\u06FF]+'), '');
 
-  static String _comparisonTitle(String value) => _normalize(value).replaceAll(
+  static String _comparisonTitle(String value) => _normalize(normalizeSeasonWords(value)).replaceAll(
       RegExp(r'(?:الموسم|موسم|season|الجزء|part)(?:الاول|الثاني|الثالث|الرابع|الخامس|السادس|السابع|الثامن|التاسع|العاشر|\d+)?'),
       '');
 
   // Read an explicit season/part number from Arabic or English titles and source URLs.
-  static int? _extractSeasonNumber(String value) {
-    final text = value.toLowerCase()
-        .replaceAll('أ', 'ا').replaceAll('إ', 'ا').replaceAll('آ', 'ا')
-        .replaceAll('ى', 'ي')
-        .replaceAll('١', '1').replaceAll('٢', '2').replaceAll('٣', '3')
-        .replaceAll('٤', '4').replaceAll('٥', '5').replaceAll('٦', '6')
-        .replaceAll('٧', '7').replaceAll('٨', '8').replaceAll('٩', '9')
-        .replaceAll('٠', '0');
-    final match = RegExp(
-      r'(?:الموسم|موسم|season|الجزء|part)\s*[-:#]?\s*(\d{1,2}|الاول|الثاني|الثالث|الرابع|الخامس|السادس|السابع|الثامن|التاسع|العاشر)',
-    ).firstMatch(text);
-    if (match == null) return null;
-    final raw = match.group(1) ?? '';
-    final number = int.tryParse(raw);
-    if (number != null && number >= 1 && number <= 100) return number;
-    const ordinals = {
-      'الاول': 1, 'الثاني': 2, 'الثالث': 3, 'الرابع': 4, 'الخامس': 5,
-      'السادس': 6, 'السابع': 7, 'الثامن': 8, 'التاسع': 9, 'العاشر': 10,
-    };
-    return ordinals[raw];
-  }
+  static int? _extractSeasonNumber(String value) => titledSeason(value);
 
   static dynamic _nullIfEmpty(dynamic value) {
     final s = value?.toString().trim() ?? '';
