@@ -104,5 +104,5 @@ class _OrderState extends State<_OrderDialog>{
         TextButton(onPressed:busy?null:()=>Navigator.pop(context,false),child:const Text('إلغاء')),
         FilledButton.icon(onPressed:busy?null:save,icon:const Icon(Icons.save),label:const Text('حفظ الترتيب'))]),
       const SizedBox(height:8)
-    ])))));
+    ]))));
 }
