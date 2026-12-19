@@ -9160,10 +9160,7 @@ void _toggleControlsLock() {
                         builder: (context, preview, _) {
                           final isOwnDraft = AuthService.isAdmin && preview != null &&
                               preview['channel_id'] == _currentChannelId && preview['items'] is List;
-                          final visibleItems = isOwnDraft
-                              ? (preview!['items'] as List).whereType<Map>()
-                                  .map((item) => Map<String, dynamic>.from(item)).toList()
-                              : _channelOverlayItems;
+                          final visibleItems = isOwnDraft ? <Map<String,dynamic>>[] : _channelOverlayItems;
                           return visibleItems.isEmpty
                               ? const SizedBox.shrink()
                               : Positioned.fill(child: TvChannelOverlayLayer(items: visibleItems));

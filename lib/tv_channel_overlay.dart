@@ -1,3 +1,4 @@
+import 'dart:ui' as ui;
 import 'dart:async';
 import 'dart:typed_data';
 
@@ -6,6 +7,15 @@ import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 const String _overlayBucket = 'tv-channel-overlays';
+
+Widget _blurRegion(Map<String,dynamic> item,double width) {
+  final strength=(item['strength'] as num?)?.toDouble()??12;
+  final sigma=(strength*width/900).clamp(1.0,60.0).toDouble();
+  return ClipRect(child:BackdropFilter(
+    filter:ui.ImageFilter.blur(sigmaX:sigma,sigmaY:sigma),
+    child:const ColoredBox(color:Colors.transparent),
+  ));
+}
 
 class TvChannelOverlayService {
   static SupabaseClient get _client => Supabase.instance.client;
@@ -175,7 +185,7 @@ class TvChannelOverlayLayer extends StatelessWidget {
     final left = x * viewportWidth, top = y * viewportHeight;
     final actualWidth = (width * viewportWidth).clamp(1.0, viewportWidth).toDouble();
     final actualHeight = (height * viewportHeight).clamp(1.0, viewportHeight).toDouble();
-    final child = item['type'] == 'image'
+    final child = item['type']=='blur' ? _blurRegion(item,viewportWidth) : item['type'] == 'image'
         ? Image.network(item['url']?.toString() ?? '', fit: BoxFit.contain,
             errorBuilder: (_, __, ___) => const SizedBox.shrink())
         : FittedBox(
@@ -273,6 +283,17 @@ class _TvChannelOverlayEditorPageState extends State<TvChannelOverlayEditorPage>
       _items.add({'id':'text-${DateTime.now().microsecondsSinceEpoch}','type':'text','text':value,
         'x':.68,'y':.08,'w':.25,'h':.12,'fontSize':26,'opacity':1.0,'visible':true,'color':'4294967295'});
       _selected = _items.length - 1;
+    });
+    _syncPreview();
+  }
+
+  void _addBlur(){
+    setState((){
+      _items.insert(0,{'id':'blur-${DateTime.now().microsecondsSinceEpoch}','type':'blur',
+        'x':.4,'y':.35,'w':.2,'h':.14,'visible':true,'opacity':1.0,'strength':12.0});
+      _selected=0;
+      _preview=false;
+      _settingsExpanded=true;
     });
     _syncPreview();
   }
@@ -381,7 +402,7 @@ class _TvChannelOverlayEditorPageState extends State<TvChannelOverlayEditorPage>
                               ),
                               child: Opacity(
                                 opacity: _n(_items[i]['opacity'], 1).clamp(0.0, 1.0).toDouble(),
-                                child: _items[i]['type'] == 'image'
+                                child: _items[i]['type']=='blur' ? _blurRegion(_items[i],size.width) : _items[i]['type'] == 'image'
                                     ? Image.network(
                                         _items[i]['url'].toString(),
                                         fit: BoxFit.contain,
@@ -463,6 +484,11 @@ class _TvChannelOverlayEditorPageState extends State<TvChannelOverlayEditorPage>
                                       label: const Text('إضافة نص'),
                                     ),
                                     OutlinedButton.icon(
+                                      onPressed: _addBlur,
+                                      icon: const Icon(Icons.blur_on),
+                                      label: const Text('إضافة تمويه'),
+                                    ),
+                                    OutlinedButton.icon(
                                       onPressed: _addImage,
                                       icon: const Icon(Icons.add_photo_alternate),
                                       label: const Text('إضافة صورة'),
@@ -538,7 +564,7 @@ class _TvChannelOverlayEditorPageState extends State<TvChannelOverlayEditorPage>
               children: [
                 Expanded(
                   child: Text(
-                    isText ? 'إعدادات النص' : 'إعدادات الصورة',
+                    isText ? 'إعدادات النص' : item['type']=='blur'?'إعدادات التمويه':'إعدادات الصورة',
                     style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
                   ),
                 ),
@@ -568,9 +594,13 @@ class _TvChannelOverlayEditorPageState extends State<TvChannelOverlayEditorPage>
                         (1 - _n(item['h'], .12)).clamp(.02, 1.0).toDouble(),
                         (v) { setState(() => item['y'] = v); _syncPreview(); }),
                       _slider('العرض', _n(item['w'], .18), .04, .8,
-                        (v) { setState(() => item['w'] = v); _syncPreview(); }),
+                        (v) { setState(() {item['w']=v;item['x']=_n(item['x'],0).clamp(0.0,1-v).toDouble();}); _syncPreview(); }),
                       _slider('الارتفاع', _n(item['h'], .12), .04, .8,
-                        (v) { setState(() => item['h'] = v); _syncPreview(); }),
+                        (v) { setState(() {item['h']=v;item['y']=_n(item['y'],0).clamp(0.0,1-v).toDouble();}); _syncPreview(); }),
+                      if(item['type']=='blur')
+                        _slider('شدّة التمويه',_n(item['strength'],12),1,40,
+                          (v){setState(()=>item['strength']=v);_syncPreview();})
+                      else
                       _slider('الشفافية', _n(item['opacity'], 1), .1, 1,
                         (v) { setState(() => item['opacity'] = v); _syncPreview(); }),
                       if (isText)
