@@ -300,17 +300,12 @@ class _AdminPackagesPageState extends State<AdminPackagesPage> {
       }
 
       if (!mounted) return false;
-      if (available.isEmpty) {
-        _message('كل القنوات الموجودة مضافة مسبقاً إلى هذه الباقة');
-        return false;
-      }
-
-      final searchController = TextEditingController();
+      String searchTerm='';
       final selected = await showDialog<Map<String, dynamic>>(
         context: context,
         builder: (dialogContext) => StatefulBuilder(
           builder: (dialogContext, setDialogState) {
-            final query = searchController.text.trim().toLowerCase();
+            final query = searchTerm.trim().toLowerCase();
             final filtered = available.where((channel) =>
                 (channel['name']?.toString() ?? '').toLowerCase().contains(query))
                 .toList();
@@ -326,14 +321,13 @@ class _AdminPackagesPageState extends State<AdminPackagesPage> {
                   child: Column(
                     children: [
                       TextField(
-                        controller: searchController,
-                        autofocus: true,
+                        autofocus: false,
                         style: TextStyle(color: AppTheme.text),
                         decoration: InputDecoration(
                           hintText: 'ابحث عن اسم القناة',
                           prefixIcon: Icon(Icons.search, color: packageGold),
                         ),
-                        onChanged: (_) => setDialogState(() {}),
+                        onChanged: (value) => setDialogState(() { searchTerm=value; }),
                       ),
                       const SizedBox(height: 10),
                       Expanded(
@@ -359,6 +353,8 @@ class _AdminPackagesPageState extends State<AdminPackagesPage> {
                   ),
                 ),
                 actions: [
+                  FilledButton.icon(onPressed:()=>Navigator.pop(dialogContext,<String,dynamic>{'createNew':true}),
+                    icon:const Icon(Icons.add),label:const Text('إضافة قناة جديدة')),
                   TextButton(
                     onPressed: () => Navigator.pop(dialogContext),
                     child: Text('إلغاء',
@@ -370,8 +366,11 @@ class _AdminPackagesPageState extends State<AdminPackagesPage> {
           },
         ),
       );
-      searchController.dispose();
-      if (selected == null) return false;
+      if (selected == null || !mounted) return false;
+      if(selected['createNew']==true){
+        await widget.createChannel(packageId);
+        return true;
+      }
 
       final channelId = selected['id'].toString();
       final duplicate = await AuthService.client
