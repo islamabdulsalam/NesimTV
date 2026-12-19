@@ -373,19 +373,16 @@ class ContentPageImportService {
     }
   }
 
-  /// Imports publicly visible episode links from an Akwam series page.
-  /// Only follows ordinary public episode/watch pages; it does not bypass
-  /// authentication, anti-bot challenges, DRM, or protected player controls.
-  static Future<List<Map<String, dynamic>>> inspectAkwamSeries(
-    String rawUrl, {
-    Future<List<Map<String, dynamic>>> Function(String url)? dynamicServerResolver,
-  }) async {
-    final seriesUri = _validatedUri(rawUrl);
-    if (seriesUri.host.toLowerCase() != 'akwam.ss' &&
-        !seriesUri.host.toLowerCase().endsWith('.akwam.ss')) {
-      throw Exception('استيراد الحلقات التلقائي متاح حالياً لصفحات أكوام');
-    }
-    final html = await _fetchPublicHtml(seriesUri);
+  static int? episodeNumber(String text) {
+    final digits = text.replaceAllMapped(RegExp('[٠-٩۰-۹]'),
+        (m) => (m[0]!.codeUnitAt(0) & 15).toString());
+    final match = RegExp(r'(?:الحلقة|حلقة|episode|\bep)\s*[:#_\-]?\s*(\d+)', caseSensitive:false).firstMatch(digits);
+    return int.tryParse(match?.group(1) ?? digits.trim());
+  }
+
+  static Future<Map<String,Map<String,String>>> collectEpisodeLinks(
+      Uri seriesUri, Future<String> Function(Uri) read) async {
+
     final episodeLinks = <String, Map<String, String>>{};
 
     void addEpisodeLink(String rawValue, String title) {
@@ -401,61 +398,92 @@ class ContentPageImportService {
           : rawRoute);
       if (uri == null || uri.host.toLowerCase() != seriesUri.host.toLowerCase()) return;
       try { _validatedUri(uri.toString()); } catch (_) { return; }
-      final numberMatch = RegExp(r'(?:episode|الحلقة)[^0-9]{0,12}(\d+)', caseSensitive: false)
-              .firstMatch('$title $normalized') ??
-          RegExp(r'-(\d+)(?:[/?#]|$)').firstMatch(normalized);
-      final number = int.tryParse(numberMatch?.group(1) ?? '');
-      if (number == null || number < 1) return;
-      episodeLinks[uri.toString()] = {
-        'title': title.trim().isEmpty ? 'الحلقة $number' : title.trim(),
-        'number': '$number',
-      };
+      final key = uri.removeFragment().toString();
+      final number = episodeNumber(title) ?? episodeNumber(uri.pathSegments.skip(1).join(' '));
+      if (episodeLinks.containsKey(key) &&
+          (number == null || episodeLinks[key]!['number'] != '0')) return;
+      episodeLinks[key] = {'title': title, 'number': (number ?? 0).toString()};
     }
 
-    final anchorPattern = RegExp(r'<a\b[^>]*>[\s\S]*?</a>', caseSensitive: false);
-    for (final match in anchorPattern.allMatches(html)) {
-      final tag = match.group(0)!;
-      final opening = RegExp(r'<a\b[^>]*>', caseSensitive: false).firstMatch(tag)?.group(0);
-      if (opening == null) continue;
-      final attrs = _attributes(opening);
-      final title = _clean(attrs['title'] ?? attrs['aria-label'] ??
-          tag.replaceAll(RegExp(r'<[^>]*>'), ' '));
-      for (final key in ['href', 'data-href', 'data-url', 'data-link', 'data-src', 'onclick']) {
-        final value = attrs[key];
-        if (value != null && value.toLowerCase().contains('/episode/')) {
-          addEpisodeLink(value, title);
-        }
-      }
-      if (episodeLinks.length >= 80) break;
-    }
-
-    // Some layouts use buttons/cards with data attributes instead of anchors.
-    if (episodeLinks.length < 80) {
-      final tagPattern = RegExp(r'<(?:button|div|li)[^>]*>', caseSensitive: false);
-      for (final match in tagPattern.allMatches(html)) {
-        final attrs = _attributes(match.group(0)!);
-        final title = _clean(attrs['title'] ?? attrs['aria-label'] ?? attrs['data-title'] ?? '');
+    final pending = <int, Uri>{1: seriesUri};
+    final seen = <int>{};
+    while (pending.isNotEmpty) {
+      final page = pending.keys.first;
+      final current = pending.remove(page)!;
+      if (!seen.add(page)) continue;
+      final html = await read(current);
+      final before = episodeLinks.length;
+      final anchorPattern = RegExp(r'<a\b[^>]*>[\s\S]*?</a>', caseSensitive: false);
+      for (final match in anchorPattern.allMatches(html)) {
+        final tag = match.group(0)!;
+        final opening = RegExp(r'<a\b[^>]*>', caseSensitive: false).firstMatch(tag)?.group(0);
+        if (opening == null) continue;
+        final attrs = _attributes(opening);
+        final title = _clean(attrs['title'] ?? attrs['aria-label'] ??
+            tag.replaceAll(RegExp(r'<[^>]*>'), ' '));
         for (final key in ['href', 'data-href', 'data-url', 'data-link', 'data-src', 'onclick']) {
           final value = attrs[key];
           if (value != null && value.toLowerCase().contains('/episode/')) {
             addEpisodeLink(value, title);
           }
         }
-        if (episodeLinks.length >= 80) break;
+      }
+  
+      // Some layouts use buttons/cards with data attributes instead of anchors.
+      {
+        final tagPattern = RegExp(r'<(?:button|div|li)[^>]*>', caseSensitive: false);
+        for (final match in tagPattern.allMatches(html)) {
+          final attrs = _attributes(match.group(0)!);
+          final title = _clean(attrs['title'] ?? attrs['aria-label'] ?? attrs['data-title'] ?? '');
+          for (final key in ['href', 'data-href', 'data-url', 'data-link', 'data-src', 'onclick']) {
+            final value = attrs[key];
+            if (value != null && value.toLowerCase().contains('/episode/')) {
+              addEpisodeLink(value, title);
+            }
+          }
+        }
+      }
+  
+      // Also collect public episode routes exposed in inline scripts/JSON.
+      {
+        final rawPattern = RegExp(
+          r'''(?:https?://[^\s"'<>]+)?/episode/[^\s"'<>\\]+''',
+          caseSensitive: false,
+        );
+        for (final match in rawPattern.allMatches(html.replaceAll(r'\/', '/'))) {
+          addEpisodeLink(match.group(0)!, '');
+        }
+      }
+      if (seen.length > 1 && before == episodeLinks.length) continue;
+      for (final tag in RegExp(r'<(?:a|link)\b[^>]*>',caseSensitive:false).allMatches(html)) {
+        final href = _attributes(tag.group(0)!)['href'];
+        if (href == null) continue;
+        final target = Uri.tryParse(href.replaceAll('&amp;', '&'));
+        if (target == null) continue;
+        final next = current.resolveUri(target);
+        if (!next.hasAuthority || next.scheme != seriesUri.scheme || next.origin != seriesUri.origin || next.userInfo.isNotEmpty ||
+            next.path != seriesUri.path) continue;
+        final n = int.tryParse(next.queryParameters['page'] ?? '');
+        if (n == null || n < 1 || seen.contains(n)) continue;
+        pending[n] = seriesUri.replace(queryParameters: {...seriesUri.queryParameters,'page':'$n'});
       }
     }
+    return episodeLinks;
+  }
 
-    // Also collect public episode routes exposed in inline scripts/JSON.
-    if (episodeLinks.length < 80) {
-      final rawPattern = RegExp(
-        r'''(?:https?://[^\s"'<>]+)?/episode/[^\s"'<>\\]+''',
-        caseSensitive: false,
-      );
-      for (final match in rawPattern.allMatches(html.replaceAll(r'\/', '/'))) {
-        addEpisodeLink(match.group(0)!, '');
-        if (episodeLinks.length >= 80) break;
-      }
+  /// Imports publicly visible episode links from an Akwam series page.
+  /// Only follows ordinary public episode/watch pages; it does not bypass
+  /// authentication, anti-bot challenges, DRM, or protected player controls.
+  static Future<List<Map<String, dynamic>>> inspectAkwamSeries(
+    String rawUrl, {
+    Future<List<Map<String, dynamic>>> Function(String url)? dynamicServerResolver,
+  }) async {
+    final seriesUri = _validatedUri(rawUrl);
+    if (seriesUri.host.toLowerCase() != 'akwam.ss' &&
+        !seriesUri.host.toLowerCase().endsWith('.akwam.ss')) {
+      throw Exception('استيراد الحلقات التلقائي متاح حالياً لصفحات أكوام');
     }
+    final episodeLinks = await collectEpisodeLinks(seriesUri, _fetchPublicHtml);
     if (episodeLinks.isEmpty) {
       throw Exception('لم أجد روابط حلقات ظاهرة في صفحة أكوام');
     }
@@ -470,14 +498,9 @@ class ContentPageImportService {
       final episodeHtml = await _fetchPublicHtml(episodeUri);
       final episodePageTitle = _clean(_parseHtml(episodeHtml)['title']);
       final linkTitle = _clean(entry.value['title']);
-      final episodeNumberPattern = RegExp(
-        r'(?:الحلقة|حلقة|episode)\s*[:#-]?\s*(\d+)',
-        caseSensitive: false,
-      );
-      final pageNumberMatch = episodeNumberPattern.firstMatch(episodePageTitle) ??
-          episodeNumberPattern.firstMatch(linkTitle);
-      final resolvedEpisodeNumber = int.tryParse(pageNumberMatch?.group(1) ?? '') ??
-          int.parse(entry.value['number']!);
+      final resolvedEpisodeNumber = episodeNumber(episodePageTitle) ??
+          episodeNumber(linkTitle) ?? int.parse(entry.value['number']!);
+      if (resolvedEpisodeNumber < 1) throw const FormatException('رقم الحلقة غير واضح');
       final resolvedEpisodeTitle = 'الحلقة $resolvedEpisodeNumber';
       final watchUrl = _findPublicWatchUrl(episodeHtml, episodeUri);
       final servers = <Map<String, dynamic>>[];
@@ -533,7 +556,18 @@ class ContentPageImportService {
     if (episodes.isEmpty && failedEpisodeNumbers.isNotEmpty) {
       throw Exception('تعذر قراءة صفحات الحلقات المتاحة؛ فشل فحص ${failedEpisodeNumbers.length} حلقة');
     }
-    return episodes;
+    episodes.sort((a,b) => (a['episode_number'] as int).compareTo(b['episode_number'] as int));
+    final unique = <int,Map<String,dynamic>>{};
+    for (final row in episodes) {
+      final old = unique.putIfAbsent(row['episode_number'] as int, () => row);
+      if (identical(old,row)) continue;
+      final servers = old['servers'] as List;
+      final urls = servers.map((s)=>s['url']).toSet();
+      for (final s in row['servers'] as List) {
+        if (urls.add(s['url'])) servers.add(s);
+      }
+    }
+    return unique.values.toList();
   }
 
   static Future<String> _fetchPublicHtml(Uri initial) async {

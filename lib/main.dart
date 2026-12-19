@@ -4312,38 +4312,26 @@ class _DetailsPageState extends State<DetailsPage> {
         final members=(widget.item['_similarGroupMembers'] as List? ?? const [])
           .whereType<Map>().map((m)=>Map<String,dynamic>.from(m)).toList()
           ..sort((x,y)=>((x['_groupOrder'] as num?)?.toInt()??0).compareTo((y['_groupOrder'] as num?)?.toInt()??0));
-        // Keep every source season distinct. Grouping by season_number alone used
-        // to collapse season 1 from several imported records into one mixed season,
-        // which duplicated labels and mixed their episodes/servers.
+        final groups=<int,Map<String,dynamic>>{};
         for(final member in members){
-          final seriesId=member['id']?.toString()??'';if(seriesId.isEmpty)continue;
+          final seriesId=valueOf(member['id']);
+          if(seriesId.isEmpty)continue;
           final rows=await SupabaseService.getSeasons(seriesId);
-          final memberOrder=(member['_groupOrder'] as num?)?.toInt()??loaded.length+1;
-          final memberLabel=valueOf(member['_groupLabel'],'الموسم $memberOrder');
+          final order=(member['_groupOrder'] as num?)?.toInt()??groups.length+1;
+          final label=valueOf(member['_groupLabel'],'الموسم $order');
+          final explicit=int.tryParse(RegExp(r'(?:الموسم|season)\s*(\d+)',caseSensitive:false).firstMatch(label)?.group(1)??'');
           for(final row in rows){
-            final number=int.tryParse(row['season_number']?.toString()??'');
-            final sourceSeasonId=valueOf(row['id']);
-            if(sourceSeasonId.isEmpty)continue;
-            final rowName=valueOf(row['name'],number==null?'الموسم':'الموسم $number');
-            final label=rows.length==1 ? memberLabel : '$memberLabel • $rowName';
-            loaded.add({
-              'id':'merged-$seriesId-$sourceSeasonId',
-              'season_number':memberOrder,
-              'name':label,
-              '_groupOrder':memberOrder,
-              '_sourceSeasonRows':[{'season':Map<String,dynamic>.from(row),'series':member}]
+            final n=int.tryParse(row['season_number']?.toString()??'')??order;
+            final number=rows.length==1 ? (explicit??(n==1?order:n)) : n;
+            final group=groups.putIfAbsent(number,()=> <String,dynamic>{
+              'id':'merged-$number','season_number':number,
+              'name':rows.length==1 && explicit==null ? label : 'الموسم $number',
+              '_sourceSeasonRows':<Map<String,dynamic>>[]
             });
+            (group['_sourceSeasonRows'] as List).add({'season':row,'series':member});
           }
         }
-        loaded.sort((x,y){
-          final gx=(x['_groupOrder'] as num?)?.toInt()??999999;
-          final gy=(y['_groupOrder'] as num?)?.toInt()??999999;
-          if(gx!=gy)return gx.compareTo(gy);
-          final nx=int.tryParse(x['season_number']?.toString()??'')??999999;
-          final ny=int.tryParse(y['season_number']?.toString()??'')??999999;
-          if(nx!=ny)return nx.compareTo(ny);
-          return valueOf(x['id']).compareTo(valueOf(y['id']));
-        });
+        for(final n in groups.keys.toList()..sort()){loaded.add(groups[n]!);}
       }else{
         final id=widget.item['id']?.toString();if(id==null||id.isEmpty)return;
         loaded.addAll(await SupabaseService.getSeasons(id));
@@ -4381,6 +4369,13 @@ class _DetailsPageState extends State<DetailsPage> {
           if(nx!=ny)return nx.compareTo(ny);
           return valueOf(x['created_at']).compareTo(valueOf(y['created_at']));
         });
+        final unique=<String,Map<String,dynamic>>{};
+        for(final row in rows){
+          final key=(row['episode_number']??row['id']).toString();
+          final primary=unique.putIfAbsent(key,()=>row);
+          if(!identical(primary,row)) (primary.putIfAbsent('_also',()=> <String>[]) as List).add(row['id'].toString());
+        }
+        rows..clear()..addAll(unique.values);
       }else{rows.addAll(await SupabaseService.getEpisodes(id));}
       if(!mounted)return;setState(() { _episodesBySeason[id]=rows; });
     }catch(e){
@@ -4442,6 +4437,13 @@ class _DetailsPageState extends State<DetailsPage> {
         contentType: contentType,
         contentId: contentId,
       );
+      if(contentType=='episode' && episodeIndex>=0 && episodeIndex<episodeQueue.length){
+        final seen=servers.map((s)=>s['stream_url']).toSet();
+        for(final id in (episodeQueue[episodeIndex]['_also'] as List? ?? const [])){
+          final extra=await SupabaseService.getPlaybackServers(contentType:'episode',contentId:id);
+          servers.addAll(extra.where((s)=>seen.add(s['stream_url'])));
+        }
+      }
       if (contentType == 'movie' || contentType == 'episode') {
         // Refresh in the background; the player receives the complete cached
         // server list immediately and performs fresh resolution only on failure.
