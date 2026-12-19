@@ -18,6 +18,10 @@ void main(){
     expect(rows.values.map((r)=>int.parse(r['number']!)).toSet(),{for(var n=1;n<=100;n++)n});
     expect(ContentPageImportService.episodeNumber('الحلقة ١٢٣'),123);
   });
+  test('identical titles must not collapse episodes to one',()async{
+    final rows=await ContentPageImportService.collectEpisodeLinks(Uri.parse('https://akwam.ss/series/1'),(_)async=>List.generate(10,(i)=>'<a href="/episode/${8800+i}/show/الحلقة-${i+1}">الحلقة 1</a>').join());
+    expect(rows.values.map((v)=>v['number']).toSet().length,10);
+  });
   test('500 links including inline copies',()async{
     final rows=await ContentPageImportService.collectEpisodeLinks(Uri.parse('https://akwam.ss/series/7'),(_)async=>List.generate(500,(i)=>'<a href="/episode/${i+10000}">الحلقة ${i+1}</a>').join());
     expect(rows.length,500);

@@ -7676,7 +7676,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
       try {
         final rows = await AuthService.client.from('playback_servers').select('id,server_name,stream_url,sort_order,is_active,user_agent,referer,origin,cookie,drm_key,license_url,request_headers').eq('channel_id', channelId).eq('is_active', true).order('sort_order');
         final oldId = _runtimeServers.isNotEmpty && currentServerIndex < _runtimeServers.length ? valueOf(_runtimeServers[currentServerIndex]['id']) : '';
-        final fresh = rows.map((r) => Map<String, dynamic>.from(r)).toList();
+        final fresh = rows.map((r) => SupabaseService.playbackRow(Map<String,dynamic>.from(r))).toList();
         if (fresh.isNotEmpty) setState(() { _runtimeServers = fresh; final found = fresh.indexWhere((s) => valueOf(s['id']) == oldId); currentServerIndex = found < 0 ? 0 : found; });
       } catch (e) { _message('تعذر تحديث أزرار السيرفرات: ' + e.toString()); }
     }

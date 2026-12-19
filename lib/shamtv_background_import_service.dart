@@ -897,7 +897,7 @@ class ShamTVBackgroundImportService {
     }
   }
 
-  static Future<void> repairSeries(void Function(String) progress, bool Function() cancelled) async {
+  static Future<void> repairSeries(void Function(String) progress, bool Function() cancelled, {bool singles=false}) async {
     final jobs = <String,Map<String,dynamic>>{};
     for (final table in ['series','series_source_monitors']) {
       for(var offset=0;;) {
@@ -915,7 +915,27 @@ class ShamTVBackgroundImportService {
         }
       }
     }
+    if(singles){
+      final candidates=<String,int>{};
+      for(var start=0;;){
+        final page=await AuthService.client.from('seasons').select('id,series_id,season_number,episodes(count)').order('id').range(start,start+299);
+        if(page.isEmpty)break;
+        start+=page.length;
+        for(final row in page){
+          final id=row['series_id'].toString();
+          final count=((row['episodes'] as List).first['count'] as num).toInt();
+          candidates[id]=(candidates[id]??0)+count;
+          if(count==1){
+            for(final job in jobs.values.where((j)=>j['sid']==id)){
+              job['season_number']??=row['season_number'];
+            }
+          }
+        }
+      }
+      jobs.removeWhere((_,job)=>candidates[job['sid']]!=1);
+    }
     int done=0,failed=0,added=0;
+    final review=<String>[];
     for(final job in jobs.values){
       if(cancelled()) return;
       progress('فحص ${++done} من ${jobs.length} • تمت إضافة $added • تعذر $failed');
@@ -923,18 +943,21 @@ class ShamTVBackgroundImportService {
         final id=job['sid'].toString();
         final parent=await AuthService.client.from('series').select('is_published').eq('id',id).single();
         final season=int.tryParse('${job['season_number']}')??_extractSeasonNumber("${job['title']} ${job['url']}")??1;
+        final before=added;
+        var partial=false;
         await _saveAkwamEpisodes(id,job['url'],parent['is_published']==true,
-          seasonNumber:season,missingOnly:true,onAdded:(){added++;});
-      }catch(_){failed++;}
+          seasonNumber:season,missingOnly:true,onAdded:(){added++;},onPartial:(){partial=true;});
+        if(partial || (singles&&added==before))review.add((job['title']??job['url']).toString());
+      }catch(_){failed++;review.add((job['title']??job['url']).toString());}
     }
-    progress('انتهى فحص $done مصدر • تمت إضافة $added حلقة • تعذر $failed');
+    progress('انتهى فحص $done مصدر • تمت إضافة $added حلقة • تعذر $failed'+(review.isEmpty?'':'\nللمراجعة (نتائج جزئية أو دون إضافات)\n'+review.toSet().join('\n')));
   }
 
-  static Future<void> _saveAkwamEpisodes(String seriesId, String pageUrl, bool publish, {int seasonNumber = 1,bool missingOnly=false,void Function()? onAdded}) async {
+  static Future<void> _saveAkwamEpisodes(String seriesId, String pageUrl, bool publish, {int seasonNumber = 1,bool missingOnly=false,void Function()? onAdded,void Function()? onPartial}) async {
     final uri = Uri.tryParse(pageUrl);
     if (uri == null || (uri.host.toLowerCase() != 'akwam.ss' &&
         !uri.host.toLowerCase().endsWith('.akwam.ss'))) return;
-    final episodes = await ContentPageImportService.inspectAkwamSeries(pageUrl);
+    final episodes = await ContentPageImportService.inspectAkwamSeries(pageUrl,onIncomplete:(_)=>onPartial?.call());
     final seasonId = await _ensureSeriesSeason(seriesId, seasonNumber);
     for (final episode in episodes) {
       final number = int.tryParse(episode['episode_number']?.toString() ?? '');
@@ -959,7 +982,8 @@ class ShamTVBackgroundImportService {
       final oldEpisode = await AuthService.client.from('episodes')
           .select('id').eq('season_id', seasonId)
           .eq('episode_number', number).maybeSingle();
-      if (missingOnly && (oldEpisode != null || servers.isEmpty)) continue;
+      if (missingOnly && oldEpisode != null) continue;
+      if (missingOnly && servers.isEmpty) {onPartial?.call();continue;}
       final episodeData = <String,dynamic>{
         'source_page_url': episode['source_page_url'],
         'title': 'الحلقة ' + number.toString(),

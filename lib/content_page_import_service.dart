@@ -373,6 +373,16 @@ class ContentPageImportService {
     }
   }
 
+  static int? routeEpisodeNumber(Uri uri) {
+    for(final part in uri.pathSegments.skip(2).toList().reversed){
+      if(RegExp(r'(?:حلقة|episode|\bep)',caseSensitive:false).hasMatch(part)){
+        final n=episodeNumber(part);
+        if(n!=null&&n>0)return n;
+      }
+    }
+    return null;
+  }
+
   static int? episodeNumber(String text) {
     final digits = text.replaceAllMapped(RegExp('[٠-٩۰-۹]'),
         (m) => (m[0]!.codeUnitAt(0) & 15).toString());
@@ -399,7 +409,7 @@ class ContentPageImportService {
       if (uri == null || uri.host.toLowerCase() != seriesUri.host.toLowerCase()) return;
       try { _validatedUri(uri.toString()); } catch (_) { return; }
       final key = uri.removeFragment().toString();
-      final number = episodeNumber(title) ?? episodeNumber(uri.pathSegments.skip(1).join(' '));
+      final number = routeEpisodeNumber(uri) ?? episodeNumber(title);
       if (episodeLinks.containsKey(key) &&
           (number == null || episodeLinks[key]!['number'] != '0')) return;
       episodeLinks[key] = {'title': title, 'number': (number ?? 0).toString()};
@@ -476,9 +486,10 @@ class ContentPageImportService {
   /// authentication, anti-bot challenges, DRM, or protected player controls.
   static Future<List<Map<String, dynamic>>> inspectAkwamSeries(
     String rawUrl, {
+    void Function(int)? onIncomplete,
     Future<List<Map<String, dynamic>>> Function(String url)? dynamicServerResolver,
   }) async {
-    final seriesUri = _validatedUri(rawUrl);
+    final seriesUri = _validatedUri(rawUrl).removeFragment();
     if (seriesUri.host.toLowerCase() != 'akwam.ss' &&
         !seriesUri.host.toLowerCase().endsWith('.akwam.ss')) {
       throw Exception('استيراد الحلقات التلقائي متاح حالياً لصفحات أكوام');
@@ -498,7 +509,7 @@ class ContentPageImportService {
       final episodeHtml = await _fetchPublicHtml(episodeUri);
       final episodePageTitle = _clean(_parseHtml(episodeHtml)['title']);
       final linkTitle = _clean(entry.value['title']);
-      final resolvedEpisodeNumber = episodeNumber(episodePageTitle) ??
+      final resolvedEpisodeNumber = routeEpisodeNumber(episodeUri) ?? episodeNumber(episodePageTitle) ??
           episodeNumber(linkTitle) ?? int.parse(entry.value['number']!);
       if (resolvedEpisodeNumber < 1) throw const FormatException('رقم الحلقة غير واضح');
       final resolvedEpisodeTitle = 'الحلقة $resolvedEpisodeNumber';
@@ -545,7 +556,13 @@ class ContentPageImportService {
       final batch = ordered.skip(start).take(4);
       final inspected = await Future.wait(batch.map((entry) async {
         try {
-          return await inspectEpisode(entry);
+          for(var attempt=0;;attempt++){
+            try { return await inspectEpisode(entry); }
+            catch(_){
+              if(attempt>=2) rethrow;
+              await Future.delayed(Duration(milliseconds:500*(attempt+1)));
+            }
+          }
         } catch (_) {
           failedEpisodeNumbers.add(int.tryParse(entry.value['number'] ?? '') ?? 0);
           return null;
@@ -553,6 +570,7 @@ class ContentPageImportService {
       }));
       episodes.addAll(inspected.whereType<Map<String, dynamic>>());
     }
+    if (failedEpisodeNumbers.isNotEmpty) onIncomplete?.call(failedEpisodeNumbers.length);
     if (episodes.isEmpty && failedEpisodeNumbers.isNotEmpty) {
       throw Exception('تعذر قراءة صفحات الحلقات المتاحة؛ فشل فحص ${failedEpisodeNumbers.length} حلقة');
     }

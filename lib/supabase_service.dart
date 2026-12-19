@@ -98,12 +98,23 @@ class SupabaseService {
 
   static Future<List<Map<String, dynamic>>> getEpisodes(
     String seasonId,
-  ) {
-    return _getRows('episodes', {
-      'season_id': 'eq.$seasonId',
-      'is_published': 'eq.true',
-      'order': 'episode_number.asc',
-    });
+  ) async {
+    final rows=<Map<String,dynamic>>[];
+    while(true){
+      final page=await _getRows('episodes', {
+        'season_id': 'eq.$seasonId','is_published':'eq.true',
+        'order':'episode_number.asc,id.asc','offset':rows.length.toString(),'limit':'500'
+      });
+      rows.addAll(page);
+      if(page.length<500) return rows;
+    }
+  }
+
+  static Map<String,dynamic> playbackRow(Map<String,dynamic> row){
+    final uri=Uri.tryParse(row['stream_url']?.toString()??'');
+    if(uri?.host!='xtream.invalid'||row['id']==null||uri!.pathSegments.length!=3)return row;
+    final extension=uri.pathSegments.last.split('.').last;
+    return {...row,'stream_url':'$projectUrl/functions/v1/sham-stream/${row['id']}.$extension'};
   }
 
   static Future<List<Map<String, dynamic>>> getPlaybackServers({
@@ -134,6 +145,7 @@ class SupabaseService {
       'is_active': 'eq.true',
       'order': 'sort_order.asc,created_at.asc',
     }).then((rows) {
+      rows=rows.map(playbackRow).toList();
       // Movie and episode servers always use sequential S labels.
       // Live-channel labels remain quality-specific and untouched.
       if (contentType != 'movie' && contentType != 'episode') return rows;
