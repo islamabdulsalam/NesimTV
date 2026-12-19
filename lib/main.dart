@@ -1,3 +1,4 @@
+import 'catalogue_order.dart';
 import 'season_numbers.dart';
 
 import 'dart:async';
@@ -4470,7 +4471,7 @@ class _DetailsPageState extends State<DetailsPage> {
           final label=valueOf(member['_groupLabel'],'الموسم $order');
           final explicit=int.tryParse(RegExp(r'(?:الموسم|season)\s*(\d+)',caseSensitive:false).firstMatch(label)?.group(1)??'');
           for(final row in rows){
-            final n=int.tryParse(row['season_number']?.toString()??'')??order;
+            final n=int.tryParse((row['display_season_number']??row['season_number'])?.toString()??'')??order;
             final number=rows.length==1 ? (titledSeason(valueOf(member['title']))??explicit??(n==1?order:n)) : n;
             final group=groups.putIfAbsent(number,()=> <String,dynamic>{
               'id':'merged-$number','season_number':number,
@@ -4483,7 +4484,16 @@ class _DetailsPageState extends State<DetailsPage> {
         for(final n in groups.keys.toList()..sort()){loaded.add(groups[n]!);}
       }else{
         final id=widget.item['id']?.toString();if(id==null||id.isEmpty)return;
-        loaded.addAll(await SupabaseService.getSeasons(id));
+        final original=await SupabaseService.getSeasons(id);
+        for(final season in original.where((row)=>row['display_season_number']==null)){
+          final sources=original.where((r)=>r['display_season_number']==season['season_number']).toList();
+          loaded.add(sources.isEmpty?season:{
+            ...season,'_sourceSeasonRows':[for(final row in [season,...sources]){'season':row,'series':widget.item}]
+          });
+        }
+        for(final row in original.where((r)=>r['display_season_number']!=null)){
+          if(!loaded.any((s)=>s['season_number']==row['display_season_number']))loaded.add(row);
+        }
         final titled=titledSeason(valueOf(widget.item['title']));
         if(loaded.length==1 && titled!=null && valueOf(widget.item['source_page_url']).contains('akwam.ss/series/')){
           loaded.first['season_number']=titled;
@@ -5698,7 +5708,7 @@ class _ChannelsPackagesPageState extends State<ChannelsPackagesPage> {
           .from('content_packages')
           .select('id,name,sort_order')
           .eq('content_type', 'channel')
-          .order('sort_order');
+          .order('sort_order').order('created_at').order('id');
       packages = packageRows.map((row) => Map<String, dynamic>.from(row)).toList();
       packageChannelCounts.clear();
       final allPackageLinks = <Map<String, dynamic>>[];
@@ -5811,153 +5821,15 @@ class _ChannelsPackagesPageState extends State<ChannelsPackagesPage> {
     if (mounted) setState(() => loading = false);
   }
 
-  Future<void> _showChannelReorderDialog() async {
-    final packageId = selectedPackageId;
-    if (!AuthService.isAdmin || packageId == null) return;
-    final links = <Map<String, dynamic>>[];
-    for (var offset = 0;; offset += 500) {
-      final page = await AuthService.client
-          .from('content_package_items')
-          .select('id,content_id,sort_order')
-          .eq('content_type', 'channel')
-          .eq('package_id', packageId)
-          .order('sort_order')
-          .order('id')
-          .range(offset, offset + 499);
-      links.addAll(page.map((row) => Map<String, dynamic>.from(row)));
-      if (page.length < 500) break;
-    }
-    final channelById = <String, Map<String, dynamic>>{
-      for (final channel in allChannels) channel['id'].toString(): channel,
-    };
-    final ordered = <Map<String, dynamic>>[];
-    final controllers = <String, TextEditingController>{};
-    for (var i = 0; i < links.length; i++) {
-      final link = links[i];
-      final channel = channelById[link['content_id'].toString()];
-      if (channel == null) continue;
-      final itemId = link['id'].toString();
-      final currentOrder = (link['sort_order'] as num?)?.toInt() ?? 0;
-      ordered.add({...channel, '_packageItemId': itemId, '_packageSortOrder': currentOrder});
-      controllers[itemId] = TextEditingController(
-        text: currentOrder > 0 ? '$currentOrder' : '${ordered.length}',
-      );
-    }
-    if (!mounted) {
-      for (final controller in controllers.values) { controller.dispose(); }
-      return;
-    }
-    var saving = false;
-    try {
-      await showDialog<void>(
-        context: context,
-        builder: (dialogContext) => StatefulBuilder(
-          builder: (dialogContext, setDialogState) => AlertDialog(
-            backgroundColor: livePanel,
-            title: Text(appText('ترقيم قنوات الباقة', 'Set channel numbers', 'Kanal numaralarını ayarla'),
-                style: TextStyle(color: liveText, fontWeight: FontWeight.bold)),
-            content: SizedBox(
-              width: double.maxFinite,
-              height: MediaQuery.of(dialogContext).size.height * 0.62,
-              child: ordered.isEmpty
-                  ? Center(child: Text(appText('لا توجد قنوات لترقيمها', 'No channels to number', 'Numaralandırılacak kanal yok'),
-                      style: TextStyle(color: liveSecondaryText)))
-                  : ListView.builder(
-                      itemCount: ordered.length,
-                      itemBuilder: (context, index) {
-                        final channel = ordered[index];
-                        final logo = valueOf(channel['logo_url']);
-                        final itemId = channel['_packageItemId'].toString();
-                        return ListTile(
-                          leading: CircleAvatar(
-                            backgroundColor: liveBackground,
-                            backgroundImage: logo.isEmpty ? null : NetworkImage(logo),
-                            child: logo.isEmpty ? Icon(Icons.live_tv, color: livePrimary, size: 18) : null,
-                          ),
-                          title: Text(valueOf(channel['name'], appText('قناة', 'Channel', 'Kanal')),
-                              maxLines: 1, overflow: TextOverflow.ellipsis,
-                              style: TextStyle(color: liveText, fontSize: 13)),
-                          trailing: SizedBox(
-                            width: 76,
-                            child: TextField(
-                              controller: controllers[itemId],
-                              keyboardType: TextInputType.number,
-                              textAlign: TextAlign.center,
-                              decoration: const InputDecoration(labelText: 'الترتيب', isDense: true),
-                            ),
-                          ),
-                        );
-                      },
-                    ),
-            ),
-            actions: [
-              TextButton(
-                onPressed: saving ? null : () => Navigator.pop(dialogContext),
-                child: Text(appText('إلغاء', 'Cancel', 'İptal')),
-              ),
-              FilledButton.icon(
-                onPressed: saving || ordered.isEmpty ? null : () async {
-                  final sortOrders = ordered.map((channel) =>
-                    int.tryParse(controllers[channel['_packageItemId'].toString()]!.text.trim())
-                  ).toList();
-                  if (sortOrders.any((value) => value == null || value < 1) ||
-                      sortOrders.toSet().length != sortOrders.length) {
-                    ScaffoldMessenger.of(dialogContext).showSnackBar(
-                      SnackBar(content: Text(appText('أدخل أرقاماً صحيحة ومختلفة لكل قناة', 'Enter unique positive numbers', 'Benzersiz pozitif sayılar girin'))),
-                    );
-                    return;
-                  }
-                  setDialogState(() => saving = true);
-                  try {
-                    final itemIds = ordered.map((channel) => channel['_packageItemId'].toString()).toList();
-                    final orders = sortOrders.cast<int>();
-                    final result = await AuthService.client.rpc(
-                      'set_channel_package_item_orders',
-                      params: {
-                        'p_package_id': packageId,
-                        'p_item_ids': itemIds,
-                        'p_sort_orders': orders,
-                      },
-                    );
-                    if (result != true) throw Exception('قاعدة البيانات لم تؤكد الحفظ');
-                    final savedRows = await AuthService.client.from('content_package_items')
-                        .select('id,sort_order')
-                        .eq('package_id', packageId)
-                        .eq('content_type', 'channel')
-                        .inFilter('id', itemIds);
-                    final saved = {for (final row in savedRows)
-                      row['id'].toString(): (row['sort_order'] as num).toInt()};
-                    if (savedRows.length != itemIds.length ||
-                        itemIds.asMap().entries.any((entry) => saved[entry.value] != orders[entry.key])) {
-                      throw Exception('فشل التحقق من أرقام الترتيب المحفوظة');
-                    }
-                    if (dialogContext.mounted) Navigator.pop(dialogContext);
-                    await _loadChannels();
-                    if (mounted) {
-                      setState(() {});
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(content: Text(appText('تم حفظ أرقام ترتيب القنوات', 'Channel numbers saved', 'Kanal numaraları kaydedildi'))),
-                      );
-                    }
-                  } catch (e) {
-                    setDialogState(() => saving = false);
-                    if (mounted) ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(content: Text('تعذر حفظ الترتيب: $e')),
-                    );
-                  }
-                },
-                icon: saving
-                    ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
-                    : const Icon(Icons.save),
-                label: Text(appText('حفظ الأرقام', 'Save numbers', 'Sayıları kaydet')),
-              ),
-            ],
-          ),
-        ),
-      );
-    } finally {
-      for (final controller in controllers.values) { controller.dispose(); }
-    }
+  Future<void> _showChannelReorderDialog()async{
+    final id=selectedPackageId;
+    if(!AuthService.isAdmin||id==null)return;
+    try{
+      final rows=await packageChannels(id);
+      if(!mounted||!await editOrder(context,'ترتيب قنوات الباقة',rows,packageId:id)||!mounted)return;
+      await _loadChannels();
+      if(mounted)setState((){_allPackageChannels[id]=List.of(channels);});
+    }catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('تعذر ترتيب القنوات: $e')));}
   }
 
   Future<String> _resolveAloulaLiveUrl(Map<String, dynamic> channel) async {
@@ -7647,7 +7519,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
     final name = await _askLiveText('اسم الباقة الجديدة', '');
     if (name == null || name.trim().isEmpty || !mounted) return;
     try {
-      final nextOrder = _livePackages.isEmpty ? 0 : _livePackages.map((p) => (p['sort_order'] as num?)?.toInt() ?? 0).reduce((a,b) => a > b ? a : b) + 1;
+      final nextOrder = _livePackages.isEmpty ? 1 : _livePackages.map((p) => (p['sort_order'] as num?)?.toInt() ?? 0).reduce((a,b) => a > b ? a : b) + 1;
       final row = await AuthService.client.from('content_packages').insert({'name': name.trim(), 'content_type': 'channel', 'sort_order': nextOrder}).select('id,name,sort_order').single();
       final package = Map<String,dynamic>.from(row);
       if (!mounted) return;
@@ -8160,14 +8032,10 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
         final current = _livePackages.indexWhere((p) => valueOf(p['id']) == id);
         final next = action == 'up' ? current - 1 : current + 1;
         if (current < 0 || next < 0 || next >= _livePackages.length) return;
-        final other = _livePackages[next];
-        final previousOrder = package['sort_order'];
-        await AuthService.client.from('content_packages').update({'sort_order':other['sort_order']}).eq('id',id);
-        await AuthService.client.from('content_packages').update({'sort_order':previousOrder}).eq('id',valueOf(other['id']));
-        package['sort_order'] = other['sort_order'];
-        other['sort_order'] = previousOrder;
-        final updated = List<Map<String,dynamic>>.from(_livePackages);
-        updated[current] = other; updated[next] = package; _livePackages = updated;
+        final updated=_livePackages.map((p)=>Map<String,dynamic>.from(p)).toList();
+        moveToPosition(updated,current,next);
+        await savePackageOrder('channel',updated);
+        _livePackages=updated;
       }
       if (mounted) setState(() {});
       _message('تم حفظ تعديل الباقة');

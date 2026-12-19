@@ -1,9 +1,19 @@
+import '../lib/catalogue_order.dart';
 import '../lib/season_numbers.dart';
 import '../lib/xtream_import.dart';
 import 'package:flutter_test/flutter_test.dart';
 import '../lib/content_page_import_service.dart';
 
 void main(){
+  test('drag down and move by number use ascending one-based positions',(){
+    final rows=<OrderRow>[for(final key in ['a','b','c','d']){'id':key,'sort_order':0}];
+    moveToPosition(rows,0,3);
+    expect(rows.map((r)=>r['id']),['b','c','d','a']);
+    expect(rows.map((r)=>r['sort_order']),[1,2,3,4]);
+    moveToPosition(rows,2,0);
+    expect(rows.map((r)=>r['id']),['d','b','c','a']);
+    expect(rows.map((r)=>r['sort_order']),[1,2,3,4]);
+  });
   test('Arabic compound seasons are not reduced to a single digit',(){
     expect(titledSeason('The Simpsons الموسم الثالث و الثلاثون'),33);
     expect(titledSeason('Family Guy الموسم التاسع عشر'),19);
