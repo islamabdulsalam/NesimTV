@@ -839,7 +839,7 @@ class ShamTVBackgroundImportService {
       final saved = await AuthService.client.from(type == 'series' ? 'series' : 'movies').insert(data).select('id').single();
       final newId = saved['id'].toString();
       for (final packageId in packages) { await AuthService.client.from('content_package_items').insert({'package_id': packageId, 'content_type': type, 'content_id': newId}); }
-      if (type == 'series') { await _saveAkwamEpisodes(newId, item['page_url']?.toString() ?? '', job['publish'] == true, seasonNumber: 1); }
+      if (type == 'series') { await _saveAkwamEpisodes(newId, item['page_url']?.toString() ?? '', job['publish'] == true, seasonNumber: _extractSeasonNumber("${item['title']} ${item['page_url']}")??1); }
       else { final sources = (item['stream_sources'] as List? ?? []).whereType<Map>().map((v) => Map<String, dynamic>.from(v)).where((v) => (v['url']?.toString() ?? '').trim().isNotEmpty).toList(); if (sources.isNotEmpty) await _insertPlaybackServerRows([for (var i = 0; i < sources.length; i++) {'movie_id': newId, 'source_page_url': _nullIfEmpty(item['page_url']), 'server_name': 'S' + (i + 1).toString(), 'stream_url': sources[i]['url'].toString(), 'sort_order': i, 'is_active': true}], parentColumn: 'movie_id', parentId: newId); }
       job['imported'] = ((job['imported'] as num?)?.toInt() ?? 0) + 1;
     } else if (action == 'merge') {

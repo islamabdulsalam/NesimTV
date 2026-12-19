@@ -20,13 +20,18 @@ Deno.serve(async req=>{
     const {data:a}=await db.from("sham_xtream_accounts").select("base_url,login,passcode").eq("id",account).eq("active",true).single();
     if(!a)return fail();
     const u=new URL(a.base_url);
-    if(u.protocol!=="https:"||u.username||u.password||u.search||u.hash||!/^([a-z0-9-]+\.)+[a-z]{2,}$/i.test(u.hostname))return fail();
-    const ips=await Deno.resolveDns(u.hostname,"A");
-    if(!ips.length||ips.some(ip=>/^(0|10|100|127|169|172|192|198|203|22[4-9]|23\d|24\d|25\d)\./.test(ip)))return fail();
+    if(!["http:","https:"].includes(u.protocol)||u.username||u.password||u.search||u.hash)return fail();
+    const literal=/^\d+\.\d+\.\d+\.\d+$/.test(u.hostname);
+    if(!literal&&!/^([a-z0-9-]+\.)+[a-z]{2,}$/i.test(u.hostname))return fail();
+    const ips=literal?[u.hostname]:await Deno.resolveDns(u.hostname,"A");
+    if(!ips.length||ips.some(ip=>/^(?:0\.|10\.|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.|127\.|169\.254\.|172\.(?:1[6-9]|2\d|3[01])\.|192\.(?:0|168)\.|198\.(?:18|19|51)\.|203\.0\.113\.|(?:22[4-9]|2[3-5]\d)\.)/.test(ip)))return fail();
+    const original=u.host;
+    if(u.protocol==="http:")u.hostname=ips[0];
     const route=kind==="episode"?"series":kind==="channel"?"live":"movie";
     u.pathname=u.pathname.replace(/\/+$/,"")+"/"+route+"/"+encodeURIComponent(a.login)+"/"+encodeURIComponent(a.passcode)+"/"+remote+"."+extension;
     const range=req.headers.get("range");
     const headers=new Headers();
+    if(u.protocol==="http:")headers.set("Host",original);
     if(range&&/^bytes=\d*-\d*$/.test(range)) headers.set("range",range);
     const upstream=await fetch(u,{method:req.method,headers,redirect:"manual",signal:req.signal});
     if(![200,206].includes(upstream.status)||!/^((video|audio)\/|application\/octet-stream)/i.test(upstream.headers.get("content-type")??"")){
