@@ -4453,120 +4453,83 @@ class _DetailsPageState extends State<DetailsPage> {
   }
 
   Future<void> _loadSeasons() async {
-    setState(() { seasonsLoading = true; seasonsError = null; });
+    setState(() { seasonsLoading=true; seasonsError=null; });
     try {
-      final loaded = <Map<String, dynamic>>[];
-      if (widget.item['_isSimilarGroup'] == true &&
-          widget.item['_similarGroupType']?.toString() == 'series') {
-        final members = (widget.item['_similarGroupMembers'] as List? ?? const [])
-            .whereType<Map>().map((m) => Map<String, dynamic>.from(m)).toList()
-          ..sort((a, b) => ((a['_groupOrder'] as num?)?.toInt() ?? 0)
-              .compareTo((b['_groupOrder'] as num?)?.toInt() ?? 0));
-        // Preserve each source season independently. Grouping by season_number
-        // merged every season-1 row and mixed the episodes/servers from distinct records.
-        for (final member in members) {
-          final seriesId = member['id']?.toString() ?? '';
-          if (seriesId.isEmpty) continue;
-          final rows = await SupabaseService.getSeasons(seriesId);
-          final memberOrder = (member['_groupOrder'] as num?)?.toInt() ?? loaded.length + 1;
-          final memberLabel = valueOf(member['_groupLabel'], 'الموسم $memberOrder');
-          for (final row in rows) {
-            final sourceSeasonId = valueOf(row['id']);
-            if (sourceSeasonId.isEmpty) continue;
-            final number = int.tryParse(row['season_number']?.toString() ?? '');
-            final rowName = valueOf(row['name'], number == null ? 'الموسم' : 'الموسم $number');
-            final label = rows.length == 1 ? memberLabel : '$memberLabel • $rowName';
-            loaded.add({
-              'id': 'merged-$seriesId-$sourceSeasonId',
-              'season_number': memberOrder,
-              'name': label,
-              '_groupOrder': memberOrder,
-              '_sourceSeasonRows': [{
-                'season': Map<String, dynamic>.from(row),
-                'series': member,
-              }],
+      final loaded=<Map<String,dynamic>>[];
+      if(widget.item['_isSimilarGroup']==true && widget.item['_similarGroupType']?.toString()=='series'){
+        final members=(widget.item['_similarGroupMembers'] as List? ?? const [])
+          .whereType<Map>().map((m)=>Map<String,dynamic>.from(m)).toList()
+          ..sort((x,y)=>((x['_groupOrder'] as num?)?.toInt()??0).compareTo((y['_groupOrder'] as num?)?.toInt()??0));
+        final groups=<int,Map<String,dynamic>>{};
+        for(final member in members){
+          final seriesId=valueOf(member['id']);
+          if(seriesId.isEmpty)continue;
+          final rows=await SupabaseService.getSeasons(seriesId);
+          final order=(member['_groupOrder'] as num?)?.toInt()??groups.length+1;
+          final label=valueOf(member['_groupLabel'],'الموسم $order');
+          final explicit=int.tryParse(RegExp(r'(?:الموسم|season)\s*(\d+)',caseSensitive:false).firstMatch(label)?.group(1)??'');
+          for(final row in rows){
+            final n=int.tryParse(row['season_number']?.toString()??'')??order;
+            final number=rows.length==1 ? (explicit??(n==1?order:n)) : n;
+            final group=groups.putIfAbsent(number,()=> <String,dynamic>{
+              'id':'merged-$number','season_number':number,
+              'name':rows.length==1 && explicit==null ? label : 'الموسم $number',
+              '_sourceSeasonRows':<Map<String,dynamic>>[]
             });
+            (group['_sourceSeasonRows'] as List).add({'season':row,'series':member});
           }
         }
-        loaded.sort((a, b) {
-          final ao = (a['_groupOrder'] as num?)?.toInt() ?? 999999;
-          final bo = (b['_groupOrder'] as num?)?.toInt() ?? 999999;
-          if (ao != bo) return ao.compareTo(bo);
-          final an = int.tryParse(a['season_number']?.toString() ?? '') ?? 999999;
-          final bn = int.tryParse(b['season_number']?.toString() ?? '') ?? 999999;
-          if (an != bn) return an.compareTo(bn);
-          return valueOf(a['id']).compareTo(valueOf(b['id']));
-        });
-      } else {
-        final id = widget.item['id']?.toString();
-        if (id == null || id.isEmpty) return;
+        for(final n in groups.keys.toList()..sort()){loaded.add(groups[n]!);}
+      }else{
+        final id=widget.item['id']?.toString();if(id==null||id.isEmpty)return;
         loaded.addAll(await SupabaseService.getSeasons(id));
-        loaded.sort((a, b) =>
-            (int.tryParse(a['season_number']?.toString() ?? '') ?? 999999)
-                .compareTo(int.tryParse(b['season_number']?.toString() ?? '') ?? 999999));
+        loaded.sort((x,y)=>(int.tryParse(x['season_number']?.toString()??'')??999999)
+          .compareTo(int.tryParse(y['season_number']?.toString()??'')??999999));
       }
-      if (!mounted) return;
-      setState(() {
-        seasons = loaded;
-        selectedSeasonId = loaded.isNotEmpty ? loaded.first['id']?.toString() : null;
-      });
-      if (loaded.isNotEmpty) await _loadEpisodesForSeason(loaded.first);
-    } catch (e) {
-      if (!mounted) return;
-      setState(() => seasonsError = e.toString());
-    } finally {
-      if (mounted) setState(() => seasonsLoading = false);
-    }
+      if(!mounted)return;
+      setState(() { seasons=loaded;selectedSeasonId=loaded.isNotEmpty?loaded.first['id']?.toString():null; });
+      if(loaded.isNotEmpty)await _loadEpisodesForSeason(loaded.first);
+    }catch(e){
+      if(!mounted)return;setState(() { seasonsError=e.toString(); });
+    }finally{if(mounted)setState(() { seasonsLoading=false; });}
   }
-
 
   Future<void> _loadEpisodesForSeason(Map<String, dynamic> season) async {
-    final id = season['id']?.toString() ?? '';
-    if (id.isEmpty) return;
-    setState(() => selectedSeasonId = id);
-    if (_episodesBySeason.containsKey(id) || _loadingEpisodeSeasons.contains(id)) return;
-    setState(() {
-      _loadingEpisodeSeasons.add(id);
-      _episodeSeasonErrors.remove(id);
-    });
-    try {
-      final sources = (season['_sourceSeasonRows'] as List? ?? const [])
-          .whereType<Map>().map((source) => Map<String, dynamic>.from(source)).toList();
-      final rows = <Map<String, dynamic>>[];
-      if (sources.isNotEmpty) {
-        for (final source in sources) {
-          final sourceSeason = Map<String, dynamic>.from(source['season'] as Map);
-          final sourceSeries = Map<String, dynamic>.from(source['series'] as Map);
-          final sourceId = sourceSeason['id']?.toString() ?? '';
-          if (sourceId.isEmpty) continue;
-          final episodes = await SupabaseService.getEpisodes(sourceId);
-          for (final episode in episodes) {
-            rows.add({
-              ...episode,
-              '_sourceSeries': sourceSeries,
-              '_sourceSeasonId': sourceId,
-            });
-          }
+    final id=season['id']?.toString()??'';if(id.isEmpty)return;
+    setState(()=>selectedSeasonId=id);
+    if(_episodesBySeason.containsKey(id)||_loadingEpisodeSeasons.contains(id))return;
+    setState(() { _loadingEpisodeSeasons.add(id);_episodeSeasonErrors.remove(id); });
+    try{
+      final sources=(season['_sourceSeasonRows'] as List? ?? const [])
+        .whereType<Map>().map((s)=>Map<String,dynamic>.from(s)).toList();
+      final rows=<Map<String,dynamic>>[];
+      if(sources.isNotEmpty){
+        for(final source in sources){
+          final sourceSeason=Map<String,dynamic>.from(source['season'] as Map);
+          final sourceSeries=Map<String,dynamic>.from(source['series'] as Map);
+          final sourceId=sourceSeason['id']?.toString()??'';if(sourceId.isEmpty)continue;
+          final episodes=await SupabaseService.getEpisodes(sourceId);
+          for(final episode in episodes){rows.add({...episode,'_sourceSeries':sourceSeries,'_sourceSeasonId':sourceId});}
         }
-        rows.sort((a, b) {
-          final an = int.tryParse(a['episode_number']?.toString() ?? '') ?? 999999;
-          final bn = int.tryParse(b['episode_number']?.toString() ?? '') ?? 999999;
-          if (an != bn) return an.compareTo(bn);
-          return valueOf(a['created_at']).compareTo(valueOf(b['created_at']));
+        rows.sort((x,y){
+          final nx=int.tryParse(x['episode_number']?.toString()??'')??999999;
+          final ny=int.tryParse(y['episode_number']?.toString()??'')??999999;
+          if(nx!=ny)return nx.compareTo(ny);
+          return valueOf(x['created_at']).compareTo(valueOf(y['created_at']));
         });
-      } else {
-        rows.addAll(await SupabaseService.getEpisodes(id));
-      }
-      if (!mounted) return;
-      setState(() => _episodesBySeason[id] = rows);
-    } catch (e) {
-      if (!mounted) return;
-      setState(() => _episodeSeasonErrors[id] = e.toString());
-    } finally {
-      if (mounted) setState(() => _loadingEpisodeSeasons.remove(id));
-    }
+        final unique=<String,Map<String,dynamic>>{};
+        for(final row in rows){
+          final key=(row['episode_number']??row['id']).toString();
+          final primary=unique.putIfAbsent(key,()=>row);
+          if(!identical(primary,row)) (primary.putIfAbsent('_also',()=> <String>[]) as List).add(row['id'].toString());
+        }
+        rows..clear()..addAll(unique.values);
+      }else{rows.addAll(await SupabaseService.getEpisodes(id));}
+      if(!mounted)return;setState(() { _episodesBySeason[id]=rows; });
+    }catch(e){
+      if(!mounted)return;setState(() { _episodeSeasonErrors[id]=e.toString(); });
+    }finally{if(mounted)setState(() { _loadingEpisodeSeasons.remove(id); });}
   }
-
 
   Future<void> _playSeasonEpisode(Map<String, dynamic> episode, List<Map<String, dynamic>> episodes,
       int index, Map<String, dynamic> season) async {
@@ -4604,6 +4567,13 @@ class _DetailsPageState extends State<DetailsPage> {
         contentType: contentType,
         contentId: contentId,
       );
+      if(contentType=='episode' && episodeIndex>=0 && episodeIndex<episodeQueue.length){
+        final seen=servers.map((s)=>s['stream_url']).toSet();
+        for(final id in (episodeQueue[episodeIndex]['_also'] as List? ?? const [])){
+          final extra=await SupabaseService.getPlaybackServers(contentType:'episode',contentId:id);
+          servers.addAll(extra.where((s)=>seen.add(s['stream_url'])));
+        }
+      }
       if (contentType == 'movie' || contentType == 'episode') {
         // Refresh in the background; the player receives the complete cached
         // server list immediately and performs fresh resolution only on failure.

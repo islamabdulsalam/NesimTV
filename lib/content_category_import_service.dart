@@ -15,7 +15,7 @@ class ContentCategoryImportService {
 
   static Future<List<Map<String, dynamic>>> scan(
     String rawUrl, {
-    int pageLimit = maxPages,
+    int pageLimit = 0,
     int itemLimit = maxItems,
     Future<void> Function()? onProgress,
     Future<List<Map<String, dynamic>>> Function(String url)? dynamicServerResolver,
@@ -76,7 +76,8 @@ class ContentCategoryImportService {
       }
       if (isAkwamPaginatedSection) {
         if (!fullSection) continue;
-        discoveredLastPage ??= _findLastPageNumber(html, pageUri);
+        final last = _findLastPageNumber(html, pageUri);
+        if (last != null && (discoveredLastPage == null || last > discoveredLastPage)) discoveredLastPage = last;
         if (discoveredLastPage != null && page >= discoveredLastPage) break;
         if (pageItems.isEmpty || candidates.length == candidateCountBeforePage) break;
         continue;

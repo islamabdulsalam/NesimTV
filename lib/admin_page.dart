@@ -1,3 +1,4 @@
+import 'shamtv_background_import_service.dart' show ShamTVBackgroundImportService;
 
 import 'dart:async';
 import 'background_import_status_page.dart';
@@ -6524,6 +6525,8 @@ final result = await showDialog<Map<String, dynamic>>(
           subtitle: 'كل أدوات الاستيراد والمراقبة الحالية دون تغيير وظائفها',
           icon: Icons.cloud_sync_outlined,
           children: [
+            _homeCard(title:'استكمال حلقات أكوام',subtitle:'فحص المواسم وإضافة الحلقات الناقصة فقط',icon:Icons.playlist_add_check,
+              onTap:()=>Navigator.push(context,MaterialPageRoute(builder:(_)=>const _RepairScreen()))),
             _homeCard(title: 'استيراد المحتوى من المواقع', subtitle: 'اكتشاف الأفلام والمسلسلات من رابط قسم وإضافتها إلى الباقة تلقائياً', icon: Icons.travel_explore,
               onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const ContentImportPage()))),
             _homeCard(title: 'مراقبة السيرفرات', subtitle: 'تحديث سيرفرات الأفلام والمسلسلات ومتابعة تقدم العمليات ونتائجها', icon: Icons.radar,
@@ -7007,3 +7010,31 @@ final result = await showDialog<Map<String, dynamic>>(
 // ==========================================
 
 // آخر تعديل: استبدال إدخال أكواد الألوان بلوحة اختيار ألوان مرئية بالنقر | التاريخ: 2026-11-21 | الوقت: 20:00:00 بتوقيت تركيا,
+
+class _RepairScreen extends StatefulWidget {
+  const _RepairScreen();
+  @override
+  State<_RepairScreen> createState()=>_RepairState();
+}
+class _RepairState extends State<_RepairScreen>{
+  String status='يتم فحص روابط المسلسلات والمواسم المسجلة من أكوام دون تغيير الحلقات الموجودة. اترك الصفحة مفتوحة أثناء الفحص.';
+  bool busy=false,stop=false;
+  void report(String s){if(mounted)setState(()=>status=s);}
+  Future<void> run()async{
+    setState((){busy=true;stop=false;status='جارٍ تجهيز قائمة المسلسلات';});
+    try{
+      await ShamTVBackgroundImportService.repairSeries(report,()=>!mounted||stop);
+      if(stop)report('تم الإيقاف. يمكن إعادة الفحص دون تكرار الحلقات.');
+    }catch(_){report('تعذر استكمال الفحص. تحقق من الاتصال وصلاحية الإدارة.');}
+    finally{if(mounted)setState(()=>busy=false);}
+  }
+  @override
+  Widget build(BuildContext context)=>Scaffold(
+    appBar:AppBar(title:const Text('استكمال الحلقات الناقصة')),
+    body:ListView(padding:const EdgeInsets.all(22),children:[
+      Text(status),const SizedBox(height:20),
+      if(busy)const LinearProgressIndicator(),
+      FilledButton(onPressed:busy?(){stop=true;report('سيتم إيقاف الفحص بعد المسلسل الحالي');}:run,
+        child:Text(busy?'إيقاف':'بدء الفحص'))
+    ]));
+}

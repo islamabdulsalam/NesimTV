@@ -1,0 +1,26 @@
+import 'package:flutter_test/flutter_test.dart';
+import '../lib/content_page_import_service.dart';
+
+void main(){
+  test('collect all 100 in descending pages with 1-28 on page two',()async{
+    var calls=0;
+    final rows=await ContentPageImportService.collectEpisodeLinks(Uri.parse('https://akwam.ss/series/77'),(uri)async{
+      calls++;
+      final first=uri.queryParameters['page']==null;
+      return [
+        for(var n=first?100:28;n>=(first?29:1);n--)
+          '<a href="/episode/${4000+n}">الحلقة $n</a>',
+        '<a href="?page=2">التالي</a><a href="/series/11?page=3">آخر</a>',
+      ].join();
+    });
+    expect(calls,2);
+    expect(rows.length,100);
+    expect(rows.values.map((r)=>int.parse(r['number']!)).toSet(),{for(var n=1;n<=100;n++)n});
+    expect(ContentPageImportService.episodeNumber('الحلقة ١٢٣'),123);
+  });
+  test('500 links including inline copies',()async{
+    final rows=await ContentPageImportService.collectEpisodeLinks(Uri.parse('https://akwam.ss/series/7'),(_)async=>List.generate(500,(i)=>'<a href="/episode/${i+10000}">الحلقة ${i+1}</a>').join());
+    expect(rows.length,500);
+    expect(rows.values.last['number'],'500');
+  });
+}
