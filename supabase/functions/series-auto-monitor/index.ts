@@ -73,17 +73,11 @@ function parseSeason(text: string, fallback: number): number {
   const n = Number(/(?:season|الموسم)\s*[-:#]?\s*(\d{1,2})/i.exec(text)?.[1]);
   return Number.isInteger(n) && n > 0 && n <= 100 ? n : fallback;
 }
-function parseEpisodeNumber(text: string): number | null {
-  for (const pattern of [
-    /(?:episode|الحلقة|حلقة|ep)\s*[-:#_]?\s*(\d{1,4})/i,
-    /(?:episode|ep)[-_](\d{1,4})/i,
-    /-(\d{1,4})(?:[/?#]|$)/i,
-    /\/(?:episode|episodes)\/[^/]*?(\d{1,4})(?:\/|$)/i,
-  ]) {
-    const n = Number(pattern.exec(text)?.[1]);
-    if (Number.isInteger(n) && n > 0 && n <= 9999) return n;
-  }
-  return null;
+function parseEpisodeNumber(text:string):number|null{
+  const normalized=text.replace(/[٠-٩۰-۹]/g,d=>String(d.charCodeAt(0)&15)).trim();
+  const match=/(?:الحلقة|حلقة|\bepisode|\bep)\s*[-:#_]?\s*(\d+)/i.exec(normalized);
+  const n=Number(match?.[1]??(/^\d+$/.test(normalized)?normalized:""));
+  return Number.isSafeInteger(n)&&n>0?n:null;
 }
 function extractEpisodeLinks(html: string, base: URL) {
   const found = new Map<string, { url: string; title: string; number: number }>();
@@ -97,11 +91,13 @@ function extractEpisodeLinks(html: string, base: URL) {
     const title = clean(m[0]);
     if (target.hostname !== base.hostname ||
         (!/(?:episode|episodes|الحلقة)/i.test(target.pathname) && !/(?:episode|الحلقة|حلقة)\s*[-:#_]?\s*\d+/i.test(title))) continue;
-    const number = parseEpisodeNumber(title + " " + target.pathname);
+    let slug="";
+    try { slug=decodeURIComponent(target.pathname.split("/").slice(3).join(" ")); } catch { /* use title */ }
+    const number = (/(?:حلقة|episode|\bep)/i.test(slug)?parseEpisodeNumber(slug):null) ?? parseEpisodeNumber(title);
     if (!number) continue;
     target.search = "";
     found.set(target.toString(), { url: target.toString(), title, number });
-    if (found.size >= 500) break;
+
   }
   return [...found.values()].sort((a,b) => a.number-b.number);
 }
@@ -235,7 +231,7 @@ async function collectEpisodeLinks(startHtml: string, startUrl: URL, host: strin
   let next: string | null = startUrl.toString();
   let html = startHtml;
   let pageUrl = startUrl;
-  for (let pageNo = 0; pageNo < 20 && next && all.size < 5000; pageNo++) {
+  for (let pageNo = 0; next; pageNo++) {
     if (visited.has(next)) break;
     visited.add(next);
     if (pageNo > 0) {
@@ -243,7 +239,9 @@ async function collectEpisodeLinks(startHtml: string, startUrl: URL, host: strin
       html = page.html;
       pageUrl = page.url;
     }
+    const before=all.size;
     for (const link of extractEpisodeLinks(html, pageUrl)) all.set(link.url, link);
+    if(pageNo>0&&all.size===before)break;
     next = findSeriesNext(html, pageUrl);
   }
   return [...all.values()].sort((a,b) => a.number-b.number);
@@ -372,16 +370,18 @@ Deno.serve(async (req: Request) => {
       const visitedPages=new Set<string>();
       let nextPage:string|null=source.toString(),listingTitle="";
       let listingHtml="";
-      for(let pageNo=0;pageNo<20&&nextPage;pageNo++){
+      for(let pageNo=0;nextPage;pageNo++){
         if(visitedPages.has(nextPage))break;
         visitedPages.add(nextPage);
         const listing=await fetchHtml(nextPage,source.hostname);
         if(!listingTitle){listingTitle=titleFromHtml(listing.html);listingHtml=listing.html;}
+        const before=allLinks.size;
         for(const link of extractEpisodeLinks(listing.html,listing.url))allLinks.set(link.url,link);
+        if(pageNo>0&&allLinks.size===before)break;
         nextPage=findSeriesNext(listing.html,listing.url);
       }
       const links=[...allLinks.values()].sort((a,b)=>a.number-b.number);
-      if (!links.length) throw new Error("لم يتم العثور على روابط حلقات عامة واضحة خلال أول 3 صفحات");
+      if (!links.length) throw new Error("لم يتم العثور على روابط حلقات عامة واضحة في صفحات المسلسل");
       const defaultSeason = parseSeason(listingTitle+" "+listingHtml,Number(monitor.season_number)||1);
       const seriesMeta = seriesMetadata(listingHtml,source,listingTitle,"","");
       const seriesUpdates: Record<string,unknown> = {source_page_checked_at:new Date().toISOString(),source_page_last_error:null};

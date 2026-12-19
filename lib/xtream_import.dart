@@ -6,6 +6,9 @@ import 'admin_auth_service.dart' show AuthService;
 typedef RowData = Map<String,dynamic>;
 
 class XtreamImport extends StatefulWidget {
+  static bool acceptsServer(Uri base) =>
+      (base.scheme=='https'||base.scheme=='http')&&base.userInfo.isEmpty&&!base.hasQuery&&!base.hasFragment&&
+      RegExp(r'^(?:([a-z0-9-]+\.)+[a-z]{2,}|(?:[0-9]{1,3}\.){3}[0-9]{1,3})$',caseSensitive:false).hasMatch(base.host);
   const XtreamImport({super.key});
   @override
   State<XtreamImport> createState()=>_XtreamState();
@@ -32,8 +35,7 @@ class _XtreamState extends State<XtreamImport>{
   }
   Future<dynamic> api(RowData a,String action,[Map<String,String> args=const {}])async{
     final base=Uri.parse(a['base_url']);
-    if(base.scheme!='https'||base.userInfo.isNotEmpty||base.hasQuery||base.hasFragment||
-      !RegExp(r'^([a-z0-9-]+\.)+[a-z]{2,}$',caseSensitive:false).hasMatch(base.host))throw const FormatException();
+    if(!XtreamImport.acceptsServer(base))throw const FormatException();
     final u=base.replace(path:base.path.replaceFirst(RegExp(r'/+$'),'')+'/player_api.php',queryParameters:{
       'username':a['login'],'password':a['passcode'],if(action.isNotEmpty)'action':action,...args});
     final client=http.Client();
@@ -54,7 +56,7 @@ class _XtreamState extends State<XtreamImport>{
     final a=source==null?<String,dynamic>{}:await db.from('sham_xtream_accounts').select().eq('id',source['id']).single();
     if(!mounted)return;
     final values=<String,dynamic>{};
-    const fields={'name':'اسم المصدر','base_url':'رابط الخادم https://host:port','login':'اسم المستخدم','passcode':'كلمة المرور'};
+    const fields={'name':'اسم المصدر','base_url':'الخادم http:// أو https:// مع المنفذ','login':'اسم المستخدم','passcode':'كلمة المرور'};
     final ok=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(
       title:const Text('حساب Xtream'),content:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[
         for(final f in fields.entries)TextFormField(initialValue:f.key=='passcode'?'':a[f.key],obscureText:f.key=='passcode',
@@ -66,6 +68,15 @@ class _XtreamState extends State<XtreamImport>{
     final record={...a,...values};
     if(fields.keys.any((k)=>(record[k]??'').toString().isEmpty))return report('أكمل جميع الحقول');
     if(source!=null && values['base_url']!=null && values['base_url']!=a['base_url']&&!values.containsKey('passcode'))return report('أدخل كلمة المرور مجدداً عند تغيير الخادم');
+    if(Uri.tryParse(record['base_url'])?.scheme=='http'){
+      if(!mounted)return;
+      final accepted=await showDialog<bool>(context:context,builder:(c)=>AlertDialog(
+        title:const Text('اتصال HTTP غير مشفّر'),
+        content:const Text('اسم المستخدم وكلمة المرور وبيانات البث ستُنقل دون تشفير عند الفحص والجلب والتشغيل. استخدم HTTPS إذا كان متاحاً.'),
+        actions:[TextButton(onPressed:()=>Navigator.pop(c,false),child:const Text('رجوع')),
+          FilledButton(onPressed:()=>Navigator.pop(c,true),child:const Text('متابعة عبر HTTP'))]));
+      if(accepted!=true)return;
+    }
     await verify(record);
     if(source==null){await db.from('sham_xtream_accounts').insert(values);}
     else if(values.isNotEmpty){await db.from('sham_xtream_accounts').update(values).eq('id',a['id']);}

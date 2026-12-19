@@ -7596,6 +7596,13 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
     setState(() { opening = true; controlsVisible = false; error = null; });
     try {
       final savedServers = await SupabaseService.getPlaybackServers(contentType: 'episode', contentId: id);
+      final seenExtra=savedServers.map((s)=>s['stream_url']).toSet();
+      for(final extraId in (episode['_also'] as List? ?? const [])){
+        try{
+          final extra=await SupabaseService.getPlaybackServers(contentType:'episode',contentId:extraId);
+          savedServers.addAll(extra.where((s)=>seenExtra.add(s['stream_url'])));
+        }catch(_){ /* Primary servers remain usable. */ }
+      }
       if (!mounted) return;
       // Keep the next episode ready immediately from its cached servers.
       // Source refresh runs in the background and failover can request fresh

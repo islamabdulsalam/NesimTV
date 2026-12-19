@@ -1,7 +1,16 @@
+import '../lib/xtream_import.dart';
 import 'package:flutter_test/flutter_test.dart';
 import '../lib/content_page_import_service.dart';
 
 void main(){
+  test('HTTP and HTTPS providers with custom ports',(){
+    for(final url in ['http://example.org:8080','http://203.0.113.22:8000','https://demo.example.org']){
+      expect(XtreamImport.acceptsServer(Uri.parse(url)),isTrue);
+    }
+    for(final url in ['file:///abc','ftp://example.org','http://a:b@example.org','https://example.org/?password=secret']){
+      expect(XtreamImport.acceptsServer(Uri.parse(url)),isFalse);
+    }
+  });
   test('collect all 100 in descending pages with 1-28 on page two',()async{
     var calls=0;
     final rows=await ContentPageImportService.collectEpisodeLinks(Uri.parse('https://akwam.ss/series/77'),(uri)async{
