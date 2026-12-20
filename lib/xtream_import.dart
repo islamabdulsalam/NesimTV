@@ -186,9 +186,9 @@ class _XtreamState extends State<XtreamImport>{
       }
     }
     final catalog=XtreamCatalog(kind,records,owned,seasons,groups:groups);
-    int completed=0,created=0,linked=0,episodes=0,failed=0,reviewCount=0;
+    int completed=0,created=0,linked=0,episodes=0,unchanged=0,failed=0,reviewCount=0;
     final review=<String>[];
-    void statusFor(String prefix)=>report('$prefix\nالأقسام: $completed من ${selected.length}\nمحتوى جديد: $created • ربط موجود: $linked\nالحلقات المحفوظة: $episodes • تعذر: $failed • للمراجعة: $reviewCount'+
+    void statusFor(String prefix)=>report('$prefix\nالأقسام: $completed من ${selected.length}\nمحتوى جديد: $created • ربط موجود: $linked\nالحلقات المحفوظة: $episodes • دون تغيير: $unchanged • تعذر: $failed • للمراجعة: $reviewCount'+
       (review.isEmpty?'':'\n'+review.join('\n')));
     void needsReview(String name,String reason){
       reviewCount++;
@@ -257,11 +257,31 @@ class _XtreamState extends State<XtreamImport>{
                 final possible=catalog.matchingSeasons(match,season);
                 if(possible.length>1){needsReview('$title • الموسم $season','أكثر من موسم مطابق');continue;}
                 final seasonId=possible.isEmpty?null:possible.single['id'].toString();
-                for(final raw in entry.value as List){
+                final rows=entry.value as List;
+                for(var offset=0;offset<rows.length;offset+=100){
                   if(stop||!mounted)break;
-                  try{await save('episode',Map<String,dynamic>.from(raw as Map),pkg,
-                    parent:id,season:season,seasonId:seasonId);episodes++;}
-                  catch(error){failed++;needsReview('$title • الموسم $season',failureReason(error));}
+                  final batch=<RowData>[];
+                  for(final raw in rows.skip(offset).take(100)){
+                    try{
+                      final ep=Map<String,dynamic>.from(raw as Map);
+                      batch.add({'remote':(ep['stream_id']??ep['id']).toString(),
+                        'en':int.tryParse(ep['episode_num'].toString()),
+                        'ext':xtreamExtension('episode',ep,userInfo['allowed_output_formats']),
+                        'direct_url':xtreamDirectUrl(ep)});
+                    }catch(error){failed++;needsReview('$title • الموسم $season',failureReason(error));}
+                  }
+                  if(batch.isEmpty)continue;
+                  try{
+                    final result=Map<String,dynamic>.from(await db.rpc('sham_xtream_batch_episodes',params:{
+                      'p_account':a['id'],'p_package':pkg,'p_parent':id,'p_season':season,
+                      'p_target_season':seasonId,'p_episodes':batch}) as Map);
+                    episodes+=(result['saved'] as num).toInt();
+                    unchanged+=(result['unchanged'] as num).toInt();
+                    final count=(result['failed'] as num).toInt();
+                    failed+=count;
+                    if(count>0){reviewCount+=count;if(review.length<100)review.add('$title • الموسم $season: تعذر حفظ $count حلقة');}
+                  }catch(error){failed+=batch.length;reviewCount+=batch.length;
+                    if(review.length<100)review.add('$title • الموسم $season: ${failureReason(error)}');}
                   statusFor('$name • مسلسل ${done+1} من ${items.length}');
                 }
               }
