@@ -1,0 +1,31 @@
+name: Verify published SHAM TV updates
+on:
+  push:
+    branches: ['work/shamtv-repair-regular-20261220']
+    paths: ['.github/workflows/verify-live-sham-tv-update.yml']
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check both live update manifests
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_PUBLISHABLE_KEY: ${{ secrets.SUPABASE_PUBLISHABLE_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          check() {
+            local app="$1" tag="$2" build="$3" asset="$4" size="$5"
+            local body="$RUNNER_TEMP/published-$app.json"
+            curl --fail-with-body -sS --max-time 25 --retry 2 --retry-delay 2 \
+              -H "apikey: $SUPABASE_PUBLISHABLE_KEY" \
+              "${SUPABASE_URL%/}/functions/v1/github-release-proxy?action=published&app=$app" -o "$body"
+            jq -e --arg tag "$tag" --argjson build "$build" --arg asset "$asset" --argjson size "$size" \
+              '.published == true and .tag_name == $tag and .buildNumber == $build and .force_update == false and .apk_asset.name == $asset and .apk_asset.size == $size and (.download_url | type == "string" and length > 0)' "$body" >/dev/null
+            jq -c '{tag_name,buildNumber,published,force_update,apk_asset:{name:.apk_asset.name,size:.apk_asset.size}}' "$body"
+          }
+          check regular 'v1.0.1+285' 285 SHAM-TV.apk 108913011
+          check plus 'sham-tv-plus-v1.0.1+453' 453 SHAM-TV-Plus.apk 108880055
