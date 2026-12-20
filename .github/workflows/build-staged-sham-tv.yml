@@ -1,0 +1,127 @@
+name: Build staged SHAM TV APK (no release)
+
+on:
+  push:
+    branches:
+      - work/shamtv-repair-regular-20261220
+      - work/shamtv-repair-plus-20261220
+    paths:
+      - '.github/workflows/build-staged-sham-tv.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sham-tv-staged-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.2'
+          channel: stable
+          cache: true
+
+      - name: Get dependencies
+        run: flutter pub get
+
+      - name: Analyze Dart code
+        run: flutter analyze --no-fatal-warnings --no-fatal-infos
+
+      - name: Configure Android release signing
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          set -euo pipefail
+          : "${ANDROID_KEYSTORE_BASE64:?Missing ANDROID_KEYSTORE_BASE64 secret}"
+          : "${ANDROID_KEYSTORE_PASSWORD:?Missing ANDROID_KEYSTORE_PASSWORD secret}"
+          : "${ANDROID_KEY_PASSWORD:?Missing ANDROID_KEY_PASSWORD secret}"
+          : "${ANDROID_KEY_ALIAS:?Missing ANDROID_KEY_ALIAS secret}"
+          umask 077
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > android/app/upload-keystore.jks
+          {
+            printf 'storePassword=%s\n' "$ANDROID_KEYSTORE_PASSWORD"
+            printf 'keyPassword=%s\n' "$ANDROID_KEY_PASSWORD"
+            printf 'keyAlias=%s\n' "$ANDROID_KEY_ALIAS"
+            printf 'storeFile=app/upload-keystore.jks\n'
+          } > android/key.properties
+
+      - name: Read app version and reserve staged build number
+        id: version
+        run: |
+          set -euo pipefail
+          VERSION="$(sed -n 's/^version: *//p' pubspec.yaml | tr -d '[:space:]')"
+          VERSION_NAME="${VERSION%%+*}"
+          case "${GITHUB_REF_NAME}" in
+            work/shamtv-repair-regular-20261220)
+              APP=SHAM-TV; PACKAGE_ID=com.shamtv.app; BUILD_NUMBER=285 ;;
+            work/shamtv-repair-plus-20261220)
+              APP=SHAM-TV-Plus; PACKAGE_ID=com.shamtv.landscape; BUILD_NUMBER=453 ;;
+            *) echo "Refusing to build an unexpected branch"; exit 1 ;;
+          esac
+          test -n "$VERSION_NAME"
+          echo "name=$VERSION_NAME" >> "$GITHUB_OUTPUT"
+          echo "number=$BUILD_NUMBER" >> "$GITHUB_OUTPUT"
+          echo "artifact=$APP-$VERSION_NAME-$BUILD_NUMBER-test" >> "$GITHUB_OUTPUT"
+          echo "APP=$APP" >> "$GITHUB_ENV"
+          echo "PACKAGE_ID=$PACKAGE_ID" >> "$GITHUB_ENV"
+          echo "BUILD_NUMBER=$BUILD_NUMBER" >> "$GITHUB_ENV"
+          echo "VERSION_NAME=$VERSION_NAME" >> "$GITHUB_ENV"
+          echo "Staged build: $APP $VERSION_NAME+$BUILD_NUMBER ($PACKAGE_ID)"
+
+      - name: Build release APK
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_PUBLISHABLE_KEY: ${{ secrets.SUPABASE_PUBLISHABLE_KEY }}
+          SUPABASE_OWNER_USER_ID: ${{ secrets.SUPABASE_OWNER_USER_ID }}
+        run: |
+          set -euo pipefail
+          : "${SUPABASE_URL:?Missing SUPABASE_URL repository secret}"
+          : "${SUPABASE_PUBLISHABLE_KEY:?Missing SUPABASE_PUBLISHABLE_KEY repository secret}"
+          : "${SUPABASE_OWNER_USER_ID:?Missing SUPABASE_OWNER_USER_ID repository secret}"
+          flutter build apk --release \
+            --build-name "${{ steps.version.outputs.name }}" \
+            --build-number "${{ steps.version.outputs.number }}" \
+            --dart-define=SUPABASE_URL="$SUPABASE_URL" \
+            --dart-define=SUPABASE_PUBLISHABLE_KEY="$SUPABASE_PUBLISHABLE_KEY" \
+            --dart-define=SUPABASE_OWNER_USER_ID="$SUPABASE_OWNER_USER_ID"
+
+      - name: Verify APK identity and signature
+        run: |
+          set -euo pipefail
+          APK=build/app/outputs/flutter-apk/app-release.apk
+          test -s "$APK"
+          TOOL="$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -n 1)"
+          "$TOOL/apksigner" verify --verbose --print-certs "$APK"
+          "$TOOL/aapt" dump badging "$APK" > apk-badging.txt
+          head -n 1 apk-badging.txt
+          grep -F "package: name='$PACKAGE_ID' versionCode='$BUILD_NUMBER' versionName='$VERSION_NAME'" apk-badging.txt
+          mkdir -p staged-apk
+          cp "$APK" "staged-apk/$APP-$VERSION_NAME-$BUILD_NUMBER.apk"
+          sha256sum staged-apk/*.apk
+
+      - name: Upload signed staged APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.version.outputs.artifact }}
+          path: staged-apk/*.apk
+          if-no-files-found: error
+          retention-days: 14
