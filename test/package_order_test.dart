@@ -40,14 +40,14 @@ void main() {
       await tester.enterText(find.byType(TextFormField),'١');
       await tester.tap(find.text('نقل'));
       await tester.pumpAndSettle();
-      expect(tester.getTopLeft(find.byKey(const ValueKey('c'))).dy,
-        lessThan(tester.getTopLeft(find.byKey(const ValueKey('a'))).dy));
+      expect(tester.getTopLeft(find.text('Package C')).dy,
+        lessThan(tester.getTopLeft(find.text('Package A')).dy));
       final list=tester.widget<ReorderableListView>(find.byType(ReorderableListView));
       // The drag callback uses Flutter's destination index after the last item.
       list.onReorder?.call(0,3);
       await tester.pumpAndSettle();
-      expect(tester.getTopLeft(find.byKey(const ValueKey('c'))).dy,
-        greaterThan(tester.getTopLeft(find.byKey(const ValueKey('b'))).dy));
+      expect(tester.getTopLeft(find.text('Package C')).dy,
+        greaterThan(tester.getTopLeft(find.text('Package B')).dy));
       await tester.tap(find.text('حفظ الترتيب'));
       await tester.pumpAndSettle();
       expect(result,isTrue);
