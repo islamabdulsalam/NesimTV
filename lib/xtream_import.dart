@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'admin_auth_service.dart' show AuthService;
+import 'xtream_catalog.dart';
 
 typedef RowData = Map<String,dynamic>;
 
@@ -46,11 +47,12 @@ class _XtreamState extends State<XtreamImport>{
       return jsonDecode(await res.stream.bytesToString().timeout(const Duration(seconds:60)));
     }finally{client.close();}
   }
-  Future<void> verify(RowData a)async{
+  Future<RowData> verify(RowData a)async{
     final info=(await api(a,''))['user_info'];
     if(info['auth'].toString()!='1'||info['status'].toString().toLowerCase()!='active')throw const FormatException();
     final expiry=int.tryParse(info['exp_date'].toString());
     report('الاشتراك فعّال'+(expiry==null||expiry==0?'':' حتى '+DateTime.fromMillisecondsSinceEpoch(expiry*1000).toLocal().toString().split(' ').first));
+    return Map<String,dynamic>.from(info as Map);
   }
   Future<void> edit([RowData? source])async{
     final a=source==null?<String,dynamic>{}:await db.from('sham_xtream_accounts').select().eq('id',source['id']).single();
@@ -82,76 +84,182 @@ class _XtreamState extends State<XtreamImport>{
     else if(values.isNotEmpty){await db.from('sham_xtream_accounts').update(values).eq('id',a['id']);}
     await load();
   }
-  Future<void> stateChange(RowData a,bool remove)async{
-    if(remove&&await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(
-      title:Text('حذف ${a['name']}؟'),content:const Text('تُحذف بيانات الحساب وسيرفراته ويختفي محتواه المستقل. تبقى الباقات والسجلات الأصلية.'),
-      actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('إلغاء')),FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('حذف'))]))!=true)return;
-    await db.rpc('sham_xtream_state',params:{'p_id':a['id'],'p_active':!remove&&a['active']!=true,'p_remove':remove});
+  Future<void> stateChange(RowData a,bool remove,{bool clean=false})async{
+    final enable=!remove&&!clean&&a['active']!=true;
+    if(!enable){
+      final ok=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(
+        title:Text(remove?'حذف ${a['name']}؟':'حذف محتوى المصدر المستورد؟'),
+        content:const Text('سيتم حذف سيرفرات هذا الاشتراك والمحتوى الذي أنشأه وحده نهائياً. تبقى باقاتك والمحتوى السابق وسيرفراته المستقلة. عند تفعيل المصدر مجدداً يجب إعادة الجلب.'),
+        actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('إلغاء')),
+          FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:Text(remove?'حذف المصدر':'حذف المحتوى وإيقاف المصدر'))]));
+      if(ok!=true)return;
+    }
+    final result=await db.rpc('sham_xtream_state_v2',params:{'p_id':a['id'],'p_active':enable,'p_remove':remove});
+    report(enable?'تم تفعيل المصدر، اختر الأقسام لجلبها مجدداً':
+      'تم حذف ${result['removed_servers']} سيرفر و${result['removed_items']} سجل تابع للمصدر وحده');
     await load();
   }
-  Future<RowData?> pick(String title,List<RowData> rows,String label)async{
+
+  Future<List<RowData>?> selectCategories(List<RowData> categories)async{
     if(!mounted)return null;
-    if(rows.isEmpty){report('لا توجد خيارات متاحة');return null;}
-    return showDialog<RowData>(context:context,builder:(c)=>SimpleDialog(title:Text(title),children:[
-      for(final r in rows)SimpleDialogOption(onPressed:()=>Navigator.pop(c,r),child:Text(r[label].toString()))
-    ]));
+    if(categories.isEmpty){report('لا توجد أقسام متاحة');return null;}
+    final selected=<String>{};
+    String search='';
+    return showDialog<List<RowData>>(context:context,builder:(ctx)=>StatefulBuilder(builder:(ctx,update){
+      final visible=categories.where((c)=>c['category_name'].toString().toLowerCase().contains(search.trim().toLowerCase())).toList();
+      return AlertDialog(
+        title:const Text('حدد الأقسام التي تريد جلبها'),
+        content:SizedBox(width:520,height:420,child:Column(children:[
+          TextField(decoration:const InputDecoration(prefixIcon:Icon(Icons.search),hintText:'ابحث عن قسم'),
+            onChanged:(s)=>update(()=>search=s)),
+          Row(children:[
+            Expanded(child:Text('تم تحديد ${selected.length} من ${categories.length}')),
+            TextButton(onPressed:()=>update(()=>selected.addAll(visible.map((c)=>c['category_id'].toString()))),
+              child:const Text('تحديد الظاهر')),
+            TextButton(onPressed:()=>update(()=>selected.clear()),child:const Text('إلغاء الكل')),
+          ]),
+          Expanded(child:ListView.builder(itemCount:visible.length,itemBuilder:(_,i){
+            final cat=visible[i],id=cat['category_id'].toString();
+            return CheckboxListTile(value:selected.contains(id),title:Text(cat['category_name'].toString()),
+              onChanged:(value)=>update(()=>value==true?selected.add(id):selected.remove(id)));
+          })),
+          const Text('تُنشأ باقة باسم كل قسم، أو تُستخدم الباقة المرتبطة به إذا سبق جلبه.'),
+        ])),
+        actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('إلغاء')),
+          FilledButton(onPressed:selected.isEmpty?null:()=>Navigator.pop(ctx,categories.where((c)=>selected.contains(c['category_id'].toString())).toList()),
+            child:Text('جلب ${selected.length} قسم'))]);
+    }));
   }
+
+  Future<List<RowData>> readAll(Future<List<RowData>> Function(int,int) fetch)async{
+    final rows=<RowData>[];
+    for(var offset=0;;){
+      if(stop||!mounted)return rows;
+      final page=await fetch(offset,offset+299);
+      if(page.isEmpty)return rows;
+      rows.addAll(page);offset+=page.length;
+    }
+  }
+
   Future<void> sync(RowData source,String kind)async{
     final a=await db.from('sham_xtream_accounts').select().eq('id',source['id']).single();
-    await verify(a);
+    final userInfo=await verify(a);
     final type=kind=='movie'?'vod':kind=='channel'?'live':'series';
-    final cats=await api(a,'get_'+type+'_categories') as List;
-    final cat=await pick('اختر القسم',<RowData>[{'category_name':'جميع الأقسام'},...cats.cast<RowData>()],'category_name');
-    if(cat==null)return;
-    final packages=await db.from('content_packages').select('id,name').eq('content_type',kind).order('sort_order');
-    var pkg=await pick('الباقة المستهدفة',[...packages,{'name':'＋ إنشاء باقة'}],'name');
-    if(pkg==null||!mounted)return;
-    if(pkg['id']==null){
-      String name='';
-      if(await showDialog<bool>(context:context,builder:(c)=>AlertDialog(title:const Text('اسم الباقة'),content:TextField(onChanged:(s)=>name=s.trim()),
-        actions:[FilledButton(onPressed:()=>Navigator.pop(c,name.isNotEmpty),child:const Text('إنشاء'))]))!=true)return;
-      pkg=await db.from('content_packages').insert({'name':name,'content_type':kind}).select('id').single();
+    final cats=xtreamCategories(await api(a,'get_'+type+'_categories'));
+    final selected=await selectCategories(cats);
+    if(selected==null||selected.isEmpty||stop||!mounted)return;
+    report('جارٍ تجهيز فهرس المحتوى الموجود');
+    final table=kind=='movie'?'movies':kind=='channel'?'channels':'series';
+    final fields=kind=='channel'?'id,name':'id,title,release_year';
+    final records=await readAll((start,end)async=>await db.from(table).select(fields).order('id').range(start,end));
+    final refs=await readAll((start,end)async=>await db.from('sham_xtream_catalog_refs')
+      .select('local_id,source_owned').eq('kind',kind).order('account').order('remote_key').range(start,end));
+    final own=await readAll((start,end)async=>await db.from('sham_xtream_items')
+      .select('local_id,remote_key,managed').eq('account',a['id']).eq('kind',kind).order('remote_key').range(start,end));
+    final owned={...refs.where((r)=>r['source_owned']==true).map((r)=>r['local_id'].toString()),
+      ...own.where((r)=>r['managed']==true).map((r)=>r['local_id'].toString())};
+    final mapped={for(final row in own)row['remote_key'].toString():row['local_id'].toString()};
+    final byId={for(final row in records)row['id'].toString():row};
+    final seasons=kind=='series'?await readAll((start,end)async=>await db.from('seasons')
+      .select('id,series_id,season_number,display_season_number').order('id').range(start,end)):<RowData>[];
+    final groups=<RowData>[];
+    if(kind=='series'){
+      final setting=await db.from('app_settings').select('setting_value').eq('setting_key','similar_content_groups').maybeSingle();
+      final raw=setting?['setting_value'];
+      final decoded=raw is String?jsonDecode(raw):raw;
+      if(decoded is Map){
+        groups.addAll((decoded['groups'] as List? ?? []).whereType<Map>()
+          .map((g)=>Map<String,dynamic>.from(g)).where((g)=>g['content_type']=='series'));
+      }
     }
-    final packageId=pkg['id'];
-    final list=await api(a,type=='series'?'get_series':'get_'+type+'_streams',
-      {if(cat['category_id']!=null)'category_id':cat['category_id'].toString()}) as List;
-    int done=0,failed=0,episodes=0;
-    Future<String> save(String k,RowData item,{String? parent,int? season})async{
+    final catalog=XtreamCatalog(kind,records,owned,seasons,groups:groups);
+    int completed=0,created=0,linked=0,episodes=0,failed=0,reviewCount=0;
+    final review=<String>[];
+    void statusFor(String prefix)=>report('$prefix\nالأقسام: $completed من ${selected.length}\nمحتوى جديد: $created • ربط موجود: $linked\nالحلقات المحفوظة: $episodes • تعذر: $failed • للمراجعة: $reviewCount'+
+      (review.isEmpty?'':'\n'+review.join('\n')));
+    void needsReview(String name,String reason){
+      reviewCount++;
+      if(review.length<100)review.add('$name: $reason');
+    }
+    Future<RowData> save(String k,RowData item,String pkg,{String? parent,int? season,String? target,String? seasonId})async{
       final remote=(item['series_id']!=null&&k=='series'?item['series_id']:item['stream_id']??item['id']).toString();
       final image=(item['cover']??item['stream_icon']??'').toString();
       final poster=Uri.tryParse(image);
       final safe=poster!=null&&poster.scheme=='https'&&poster.userInfo.isEmpty&&!poster.hasQuery&&
-        !image.contains(a['passcode'])&&!image.contains(a['login']);
-      final value=await db.rpc('sham_import_item',params:{
-        'a':a['id'],'pkg':packageId,'k':k,'remote':remote,'parent_id':parent,'sn':season,
+        !image.contains(a['passcode'].toString())&&!image.contains(a['login'].toString());
+      final value=await db.rpc('sham_import_item_v2',params:{
+        'a':a['id'],'pkg':pkg,'k':k,'remote':remote,'parent_id':parent,'sn':season,
         'en':int.tryParse(item['episode_num'].toString()),'cover':safe?image:null,
         'title_text':k=='episode'?'الحلقة ${item['episode_num']}':item['name'],
-        'ext':k=='channel'?'ts':(item['container_extension']??'mp4').toString().toLowerCase()
+        'ext':xtreamExtension(k,item,userInfo['allowed_output_formats']),
+        'target_id':target,'target_season':seasonId,'direct_url':xtreamDirectUrl(item),
+        'item_year':k=='movie'||k=='series'?xtreamYear(item):null,
       });
-      return value.toString();
+      return Map<String,dynamic>.from(value as Map);
     }
-    for(final item in list){
+    for(final cat in selected){
       if(stop||!mounted)break;
+      final name=cat['category_name'].toString();
+      final catId=cat['category_id'].toString();
+      statusFor('جارٍ جلب $name');
       try{
-        final id=await save(kind,item);
-        if(kind=='series'){
-          final data=await api(a,'get_series_info',{'series_id':item['series_id'].toString()});
-          final seasons=data['episodes'] as Map;
-          for(final s in seasons.entries){
-            if(stop||!mounted)break;
-            for(final ep in s.value as List){
-              if(stop||!mounted)break;
-              try{await save('episode',ep,parent:id,season:int.tryParse(s.key.toString()));episodes++;}
-              catch(_){failed++;}
-              report('مسلسل ${done+1} من ${list.length} • الحلقات $episodes • تعذر $failed');
+        final list=await api(a,type=='series'?'get_series':'get_'+type+'_streams',{'category_id':catId}) as List;
+        // Some providers ignore category_id; never accidentally import the whole catalogue.
+        final items=list.whereType<Map>().map((m)=>Map<String,dynamic>.from(m)).where((item){
+          final id=item['category_id']?.toString();
+          final ids=item['category_ids'];
+          if(id!=null&&id.isNotEmpty)return id==catId||(ids is List&&ids.any((v)=>v.toString()==catId));
+          if(ids is List&&ids.isNotEmpty)return ids.any((v)=>v.toString()==catId);
+          return true; // Provider response was already requested for precisely this category.
+        }).toList();
+        if(items.isEmpty){completed++;statusFor('لا يوجد محتوى في $name');continue;}
+        final pkg=(await db.rpc('sham_xtream_package_v2',params:{'a':a['id'],'k':kind,'cat':catId,'category_name':name})).toString();
+        var done=0;
+        for(final item in items){
+          if(stop||!mounted)break;
+          final title=(item['name']??'بدون اسم').toString();
+          try{
+            final remote=(kind=='series'?item['series_id']:item['stream_id']??item['id']).toString();
+            final oldId=mapped[remote];
+            final old=oldId==null?null:byId[oldId];
+            final candidate=catalog.match(item);
+            var match=old==null?candidate:kind=='series'&&candidate.records.any((r)=>r['id']==old['id'])
+                ?XtreamMatch([old,...candidate.records.where((r)=>r['id']!=old['id'])])
+                :XtreamMatch([old]);
+            if(match.ambiguous){needsReview(title,'أكثر من سجل مشابه؛ لم يتم إنشاء نسخة مكررة');continue;}
+            final saved=await save(kind,item,pkg,target:match.primaryId);
+            final id=saved['id'].toString();
+            if(saved['created']==true)created++;else linked++;
+            final local=byId.putIfAbsent(id,()=>{'id':id,(kind=='channel'?'name':'title'):title,'release_year':xtreamYear(item)});
+            if(saved['source_owned']==true)owned.add(id);
+            catalog.add(local);mapped[remote]=id;
+            if(kind=='series'){
+              if(match.records.isEmpty)match=XtreamMatch([local]);
+              final data=await api(a,'get_series_info',{'series_id':item['series_id'].toString()});
+              final groups=data['episodes'] as Map;
+              for(final entry in groups.entries){
+                if(stop||!mounted)break;
+                final season=int.tryParse(entry.key.toString());
+                if(season==null){needsReview(title,'رقم موسم غير معروف');continue;}
+                final possible=catalog.matchingSeasons(match,season);
+                if(possible.length>1){needsReview('$title • الموسم $season','أكثر من موسم مطابق');continue;}
+                final seasonId=possible.isEmpty?null:possible.single['id'].toString();
+                for(final raw in entry.value as List){
+                  if(stop||!mounted)break;
+                  try{await save('episode',Map<String,dynamic>.from(raw as Map),pkg,
+                    parent:id,season:season,seasonId:seasonId);episodes++;}
+                  catch(_){failed++;needsReview('$title • الموسم $season','تعذر حفظ إحدى الحلقات');}
+                  statusFor('$name • مسلسل ${done+1} من ${items.length}');
+                }
+              }
             }
-          }
+          }catch(_){failed++;needsReview(title,'تعذر استيراد العنصر');}
+          finally{done++;statusFor('$name • معالجة $done من ${items.length}');}
         }
-      }catch(_){failed++;}
-      done++;
-      report('معالجة $done من ${list.length} • الحلقات $episodes • تعذر $failed');
+        if(!stop)completed++;
+      }catch(_){failed++;needsReview(name,'تعذر جلب القسم أو إنشاء باقته');completed++;}
     }
-    report('${stop?"توقف":"انتهى"} • معالجة $done من ${list.length} • الحلقات $episodes • تعذر $failed');
+    statusFor(stop?'تم الإيقاف':'انتهى الجلب');
   }
   @override
   Widget build(BuildContext context)=>Scaffold(appBar:AppBar(title:const Text('مصادر Xtream'),actions:[
@@ -159,12 +267,13 @@ class _XtreamState extends State<XtreamImport>{
   ]),body:ListView(padding:const EdgeInsets.all(16),children:[
     if(busy)const LinearProgressIndicator(),
     Text(status),if(busy)TextButton(onPressed:()=>stop=true,child:const Text('إيقاف الاستيراد')),
-    if(accounts.isEmpty&&!busy)const Text('أضف حساباً عبر زر + ثم اختر نوع المحتوى والقسم والباقة.'),
+    if(accounts.isEmpty&&!busy)const Text('أضف حساباً عبر زر + ثم حدد الأقسام التي تريد جلبها.'),
     for(final a in accounts)Card(child:Column(children:[
       SwitchListTile(title:Text(a['name']),subtitle:Text(a['base_url']),value:a['active']==true,onChanged:busy?null:(_)=>guard(()=>stateChange(a,false))),
       Wrap(children:[
         if(a['active']==true)for(final k in const {'movie':'أفلام','series':'مسلسلات','channel':'قنوات'}.entries)
           TextButton(onPressed:busy?null:()=>guard(()=>sync(a,k.key)),child:Text('جلب وتحديث '+k.value)),
+        if(a['active']!=true)TextButton(onPressed:busy?null:()=>guard(()=>stateChange(a,false,clean:true)),child:const Text('تنظيف محتوى المصدر المتوقف')),
         TextButton(onPressed:busy?null:()=>guard(()=>edit(a)),child:const Text('تعديل وفحص')),
         IconButton(onPressed:busy?null:()=>guard(()=>stateChange(a,true)),icon:const Icon(Icons.delete_outline)),
       ])

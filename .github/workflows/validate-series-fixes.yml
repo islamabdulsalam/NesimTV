@@ -15,6 +15,11 @@ on:
       - 'lib/catalogue_order.dart'
       - 'lib/admin_packages_page.dart'
       - 'lib/main.dart'
+      - 'lib/xtream*.dart'
+      - 'supabase/pending/xtream_catalog_v2.sql'
+      - 'supabase/functions/sham-stream/**'
+      - 'supabase/tests/xtream*.sql'
+      - 'test/xtream_catalog_test.dart'
 permissions:
   contents: read
 jobs:
@@ -29,4 +34,40 @@ jobs:
           cache: true
       - run: flutter pub get
       - run: flutter analyze --no-fatal-warnings --no-fatal-infos
-      - run: flutter test test/akwam_test.dart test/series_repair_and_similarity_test.dart test/package_order_test.dart
+      - run: flutter test test/akwam_test.dart test/series_repair_and_similarity_test.dart test/package_order_test.dart test/xtream_catalog_test.dart
+
+  xtream-db:
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: shamtv_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      PGHOST: localhost
+      PGUSER: postgres
+      PGPASSWORD: postgres
+      PGDATABASE: shamtv_test
+    steps:
+      - uses: actions/checkout@v5
+      - run: psql -v ON_ERROR_STOP=1 -f supabase/tests/xtream_fixture.sql
+      - run: psql -v ON_ERROR_STOP=1 -f supabase/pending/xtream_catalog_v2.sql
+      - run: psql -v ON_ERROR_STOP=1 -f supabase/tests/xtream_assertions.sql
+  xtream-proxy:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+      - run: deno check supabase/functions/sham-stream/index.ts
+      - run: deno test --allow-net=127.0.0.1 --allow-env supabase/functions/sham-stream/upstream_test.ts
