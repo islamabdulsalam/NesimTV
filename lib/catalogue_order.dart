@@ -29,23 +29,64 @@ Future<List<OrderRow>> packageChannels(String id)async{
   }];
 }
 
+/// Always read every package in its own section, including empty packages.
+Future<List<OrderRow>> loadOrderedPackages(String kind) async {
+  final result = <OrderRow>[];
+  for (var offset = 0;;) {
+    final page = await AuthService.client.from('content_packages')
+        .select('id,name,content_type,sort_order,created_at')
+        .eq('content_type', kind).order('sort_order')
+        .order('created_at').order('id').range(offset, offset + 299);
+    if (page.isEmpty) return result;
+    result.addAll(page.map((row) => Map<String, dynamic>.from(row)));
+    offset += page.length;
+  }
+}
+
+bool matchesPackageOrder(List<OrderRow> expected, List<OrderRow> saved) {
+  if (expected.length != saved.length) return false;
+  for (var i = 0; i < expected.length; i++) {
+    if (expected[i]['id'].toString() != saved[i]['id'].toString() ||
+        saved[i]['sort_order'] != i + 1) return false;
+  }
+  return true;
+}
+
 Future<void> savePackageOrder(String kind,List<OrderRow> rows)async{
   final ok=await AuthService.client.rpc('sham_package_order',params:{
     'kind':kind,'ids':rows.map((r)=>r['id'].toString()).toList()});
   if(ok!=true)throw StateError('تعذر حفظ ترتيب الباقات');
+  final saved = await loadOrderedPackages(kind);
+  if (!matchesPackageOrder(rows, saved)) {
+    throw StateError('ترتيب الباقات المحفوظ لا يطابق الترتيب المطلوب');
+  }
 }
 
-Future<bool> editOrder(BuildContext context,String title,List<OrderRow> items,{String? packageId,String? kind})async{
+/// All administration and playback entry points use the channel-order dialog.
+Future<List<OrderRow>?> editPackageOrder(
+    BuildContext context, String kind, String title) async {
+  if (!AuthService.isAdmin) return null;
+  final rows = await loadOrderedPackages(kind);
+  if (!context.mounted || rows.isEmpty) return null;
+  if (!await editOrder(context, title, rows, kind: kind)) return null;
+  return loadOrderedPackages(kind);
+}
+
+Future<bool> editOrder(BuildContext context,String title,List<OrderRow> items,{
+  String? packageId,String? kind,
+  Future<void> Function(List<OrderRow>)? persist,
+})async{
   if(items.isEmpty)return false;
   return await showDialog<bool>(context:context,barrierDismissible:false,builder:(_)=>
-    _OrderDialog(title,items.map((r)=>Map<String,dynamic>.from(r)).toList(),packageId,kind))??false;
+    _OrderDialog(title,items.map((r)=>Map<String,dynamic>.from(r)).toList(),packageId,kind,persist))??false;
 }
 
 class _OrderDialog extends StatefulWidget{
   final String title;
   final List<OrderRow> rows;
   final String? packageId,kind;
-  const _OrderDialog(this.title,this.rows,this.packageId,this.kind);
+  final Future<void> Function(List<OrderRow>)? persist;
+  const _OrderDialog(this.title,this.rows,this.packageId,this.kind,this.persist);
   @override
   State<_OrderDialog> createState()=>_OrderState();
 }
@@ -74,7 +115,11 @@ class _OrderState extends State<_OrderDialog>{
     if(busy)return;
     setState((){busy=true;error=null;});
     try{
-      if(widget.packageId==null){
+      // Even saving an unchanged list normalizes legacy zero or duplicate positions.
+      for (var i = 0; i < rows.length; i++) { rows[i]['sort_order'] = i + 1; }
+      if (widget.persist != null) {
+        await widget.persist!(rows);
+      } else if(widget.packageId==null){
         await savePackageOrder(widget.kind!,rows);
       }else{
         final ok=await AuthService.client.rpc('reorder_channel_package_items',params:{

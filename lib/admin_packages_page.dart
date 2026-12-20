@@ -41,17 +41,24 @@ class _AdminPackagesPageState extends State<AdminPackagesPage> {
       error = null;
     });
     try {
-      final rows = await AuthService.client
-          .from('content_packages')
-          .select('id,name,content_type,sort_order,created_at')
-          .eq('content_type', widget.contentType)
-          .order('sort_order')
-          .order('created_at');
-      packages = rows.map((row) => Map<String, dynamic>.from(row)).toList();
+      packages = await loadOrderedPackages(widget.contentType);
     } catch (e) {
       error = e.toString();
     }
     if (mounted) setState(() => loading = false);
+  }
+
+  Future<void> _reorderPackages() async {
+    if (loading || !AuthService.isAdmin) return;
+    try {
+      final saved = await editPackageOrder(context, widget.contentType,
+          'ترتيب باقات ${widget.title}');
+      if (saved == null || !mounted) return;
+      setState(() => packages = saved);
+      _message('تم حفظ ترتيب الباقات');
+    } catch (e) {
+      if (mounted) _message('تعذر ترتيب الباقات: $e', isError: true);
+    }
   }
 
   Future<void> _editPackage({Map<String, dynamic>? existing}) async {
@@ -60,7 +67,8 @@ class _AdminPackagesPageState extends State<AdminPackagesPage> {
       builder: (_) => _PackageEditorDialog(
         initialName: existing?['name']?.toString() ?? '',
         initialOrder:
-            existing?['sort_order']?.toString() ?? '${packages.length + 1}',
+            existing == null ? '${packages.length + 1}' :
+              '${packages.indexWhere((p) => p['id'] == existing['id']) + 1}',
         isEditing: existing != null,
         fallbackOrder: packages.length + 1,
       ),
@@ -637,9 +645,18 @@ class _AdminPackagesPageState extends State<AdminPackagesPage> {
         appBar: AppBar(
           backgroundColor: packageBg,
           title: Text('باقات ${widget.title}', style: TextStyle(color: packageGold)),
-          actions: [IconButton(tooltip:'ترتيب الباقات',icon:Icon(Icons.swap_vert,color:packageGold),onPressed:packages.length<2||loading?null:()async{
-            if(await editOrder(context,'ترتيب الباقات',packages,kind:widget.contentType)&&mounted)await _load();
-          }),IconButton(onPressed: _load, icon: Icon(Icons.refresh, color: packageGold))],
+          actions: [IconButton(onPressed: loading ? null : _load, icon: Icon(Icons.refresh, color: packageGold))],
+          bottom: PreferredSize(
+            preferredSize: const Size.fromHeight(52),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(14, 0, 14, 8),
+              child: SizedBox(width: double.infinity, child: OutlinedButton.icon(
+                onPressed: loading || error != null || packages.isEmpty ? null : _reorderPackages,
+                icon: Icon(Icons.swap_vert, color: packageGold),
+                label: const Text('ترتيب الباقات بالسحب أو الرقم'),
+              )),
+            ),
+          ),
         ),
         floatingActionButton: FloatingActionButton.extended(
           backgroundColor: packageGold,
@@ -683,13 +700,17 @@ class _AdminPackagesPageState extends State<AdminPackagesPage> {
                               onTap: widget.contentType == 'channel'
                                   ? () => _openChannelPackage(item)
                                   : null,
-                              leading: CircleAvatar(
-                                backgroundColor: packageGold.withOpacity(0.15),
-                                child: Icon(Icons.folder_open, color: packageGold),
+                              leading: OutlinedButton(
+                                onPressed: _reorderPackages,
+                                style: OutlinedButton.styleFrom(
+                                  minimumSize: const Size(44, 42),
+                                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                                ),
+                                child: Text('${index + 1}'),
                               ),
                               title: Text(item['name']?.toString() ?? 'باقة',
                                   style: TextStyle(color: AppTheme.text, fontWeight: FontWeight.bold)),
-                              subtitle: Text('الترتيب: ${item['sort_order'] ?? 0}',
+                              subtitle: Text('الترتيب: ${index + 1}',
                                   style: TextStyle(color: AppTheme.secondaryText)),
                               trailing: Wrap(children: [
                                 if (widget.contentType == 'channel')
@@ -763,7 +784,8 @@ class _PackageEditorDialogState extends State<_PackageEditorDialog> {
     Navigator.of(context).pop({
       'name': name,
       'sort_order':
-          int.tryParse(_orderController.text.trim()) ?? widget.fallbackOrder,
+          int.tryParse(_orderController.text.trim().replaceAllMapped(
+            RegExp('[٠-٩۰-۹]'), (m) => (m[0]!.codeUnitAt(0) & 15).toString())) ?? widget.fallbackOrder,
     });
   }
 

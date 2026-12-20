@@ -11,6 +11,10 @@ on:
       - 'lib/shamtv_background_import_service.dart'
       - 'lib/content_page_import_service.dart'
       - 'test/series_repair_and_similarity_test.dart'
+      - 'test/package_order_test.dart'
+      - 'lib/catalogue_order.dart'
+      - 'lib/admin_packages_page.dart'
+      - 'lib/main.dart'
 permissions:
   contents: read
 jobs:
@@ -25,4 +29,4 @@ jobs:
           cache: true
       - run: flutter pub get
       - run: flutter analyze --no-fatal-warnings --no-fatal-infos
-      - run: flutter test test/akwam_test.dart test/series_repair_and_similarity_test.dart
+      - run: flutter test test/akwam_test.dart test/series_repair_and_similarity_test.dart test/package_order_test.dart
