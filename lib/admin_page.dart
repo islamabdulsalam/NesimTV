@@ -3255,7 +3255,7 @@ final result = await showDialog<Map<String, dynamic>>(
       final value = row?['setting_value'];
       if (value is Map && mounted) {
         setState(() {
-          playerChannelListWidth = (double.tryParse(value['width']?.toString() ?? '') ?? 300).clamp(220, 420).toDouble();
+          playerChannelListWidth = (double.tryParse(value['width']?.toString() ?? '') ?? 300).clamp(100, 500).toDouble();
           playerChannelListHeight = (double.tryParse(value['height_factor']?.toString() ?? '') ?? 0.88).clamp(0.55, 0.95).toDouble();
           playerChannelFontSize = (double.tryParse(value['font_size']?.toString() ?? '') ?? 14).clamp(11, 22).toDouble();
           playerChannelOpacity = (double.tryParse(value['opacity']?.toString() ?? '') ?? 0.95).clamp(0.20, 1).toDouble();
@@ -3299,7 +3299,7 @@ final result = await showDialog<Map<String, dynamic>>(
           const SizedBox(height: 6),
           Text('تحكم بعرض القائمة وارتفاعها وحجم خط أسماء القنوات وشفافية خلفيتها. تُحفظ الإعدادات مركزياً وتُطبّق على جميع المستخدمين.', style: TextStyle(color: adminSecondaryText, fontSize: 11, height: 1.5)),
           const SizedBox(height: 10),
-          _playerChannelSlider('عرض القائمة', playerChannelListWidth, 220, 420, (v) => setState(() => playerChannelListWidth = v)),
+          _playerChannelSlider('عرض القائمة', playerChannelListWidth, 100, 500, (v) => setState(() => playerChannelListWidth = v)),
           _playerChannelSlider('ارتفاع القائمة', playerChannelListHeight * 100, 55, 95, (v) => setState(() => playerChannelListHeight = v / 100), suffix: '%'),
           _playerChannelSlider('حجم خط أسماء القنوات', playerChannelFontSize, 11, 22, (v) => setState(() => playerChannelFontSize = v)),
           _playerChannelSlider('شفافية خلفية القائمة', playerChannelOpacity * 100, 20, 100, (v) => setState(() => playerChannelOpacity = v / 100), suffix: '%'),

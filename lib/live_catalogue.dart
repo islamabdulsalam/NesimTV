@@ -1,0 +1,130 @@
+import 'dart:convert';
+import 'dart:math' as math;
+
+const liveFavoritesPackageId = '__sham_live_favorites__';
+const liveServerHeaderHeight = 58.0;
+const livePanelMinWidth = 100.0;
+const livePanelMaxWidth = 500.0;
+const livePanelTwoColumnWidth = 270.0;
+
+String liveFavoritesKey(String user) => 'shamtv_live_favorites_$user';
+String liveLastChannelKey(String user) => 'shamtv_live_last_channel_$user';
+String liveId(Map<String, dynamic> row) => row['id']?.toString() ?? '';
+
+class LiveLastChannel {
+  final String channelId;
+  final String packageId;
+  const LiveLastChannel(this.channelId, this.packageId);
+
+  String encode() => jsonEncode({'channel': channelId, 'package': packageId});
+  static LiveLastChannel? decode(String? value) {
+    if (value == null) return null;
+    try {
+      final decoded = jsonDecode(value);
+      if (decoded is Map && decoded['channel'] is String && (decoded['channel'] as String).isNotEmpty) {
+        return LiveLastChannel(decoded['channel'] as String, decoded['package']?.toString() ?? '');
+      }
+    } catch (_) {}
+    return null;
+  }
+}
+
+class LiveLaunchChoice {
+  final String packageId;
+  final List<Map<String, dynamic>> channels;
+  final Map<String, dynamic> channel;
+  const LiveLaunchChoice(this.packageId, this.channels, this.channel);
+}
+
+/// A virtual favorites package: never an ID written to content_package_items.
+/// All real package order and membership are preserved.
+class LiveCatalogue {
+  final List<Map<String, dynamic>> packages;
+  final Map<String, List<Map<String, dynamic>>> packageChannels;
+  final Iterable<String> favoriteIds;
+  final Set<String> hiddenPackages;
+  final Set<String> hiddenChannels;
+  final bool admin;
+
+  const LiveCatalogue({
+    required this.packages, required this.packageChannels,
+    required this.favoriteIds, required this.hiddenPackages,
+    required this.hiddenChannels, required this.admin,
+  });
+
+  List<Map<String, dynamic>> get visiblePackages => packages
+      .where((row) => liveId(row).isNotEmpty && liveId(row) != liveFavoritesPackageId &&
+          (admin || !hiddenPackages.contains(liveId(row)))).toList();
+
+  List<Map<String, dynamic>> get displayPackages => [
+    {'id': liveFavoritesPackageId, 'name': 'المفضلة'},
+    ...visiblePackages,
+  ];
+
+  List<Map<String, dynamic>> _realRows(String packageId) {
+    if (packageId == liveFavoritesPackageId || (!admin && hiddenPackages.contains(packageId))) return [];
+    final seen = <String>{};
+    return (packageChannels[packageId] ?? const <Map<String, dynamic>>[])
+        .where((row) => liveId(row).isNotEmpty &&
+            (admin || (row['is_published'] != false && !hiddenChannels.contains(liveId(row)))) &&
+            seen.add(liveId(row)))
+        .map((row) => <String, dynamic>{...row, '_live_package_id': packageId}).toList();
+  }
+
+  List<Map<String, dynamic>> get allVisibleChannels {
+    final ids = visiblePackages.map(liveId).toList();
+    if (packages.isEmpty) ids.add('');
+    final seen = <String>{};
+    return [
+      for (final id in ids)
+        for (final row in _realRows(id))
+          if (seen.add(liveId(row))) row,
+    ];
+  }
+
+  List<Map<String, dynamic>> channelsFor(String packageId) {
+    if (packageId != liveFavoritesPackageId) return _realRows(packageId);
+    final byId = {for (final row in allVisibleChannels) liveId(row): row};
+    final seen = <String>{};
+    return [
+      for (final id in favoriteIds)
+        if (byId.containsKey(id) && seen.add(id))
+          {...byId[id]!, '_live_source_package_id': byId[id]!['_live_package_id'],
+            '_live_package_id': liveFavoritesPackageId},
+    ];
+  }
+
+  List<Map<String, dynamic>> search(String query) {
+    final q = query.trim().toLowerCase();
+    return allVisibleChannels.where((row) =>
+        [row['name'], row['name_en']].map((v) => v?.toString() ?? '').join(' ').toLowerCase().contains(q)).toList();
+  }
+
+  LiveLaunchChoice? chooseStart(LiveLastChannel? last) {
+    if (last != null) {
+      final original = channelsFor(last.packageId);
+      for (final row in original) {
+        if (liveId(row) == last.channelId) return LiveLaunchChoice(last.packageId, original, row);
+      }
+      for (final row in allVisibleChannels) {
+        if (liveId(row) != last.channelId) continue;
+        final package = row['_live_package_id']?.toString() ?? '';
+        return LiveLaunchChoice(package, channelsFor(package), row);
+      }
+    }
+    // Favorites are a view, not the default startup package.
+    final ids = visiblePackages.map(liveId).toList();
+    if (packages.isEmpty) ids.add('');
+    for (final id in ids) {
+      final rows = channelsFor(id);
+      if (rows.isNotEmpty) return LiveLaunchChoice(id, rows, rows.first);
+    }
+    return null;
+  }
+}
+
+double livePanelWidth(double requested, double available) =>
+    math.min(requested.clamp(livePanelMinWidth, livePanelMaxWidth).toDouble(), math.max(0, available));
+
+double livePanelTop(double height, double safeTop, double factor) =>
+    math.max(safeTop + liveServerHeaderHeight + 4, height * (1 - factor) / 2);
