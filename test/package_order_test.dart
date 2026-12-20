@@ -1,3 +1,7 @@
+import 'dart:convert';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:supabase_flutter/supabase_flutter.dart' show SupabaseClient;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import '../lib/catalogue_order.dart';
@@ -9,6 +13,42 @@ List<OrderRow> packages() => [
 ];
 
 void main() {
+
+  test('real REST package read and save requests use ascending order', () async {
+    var stored = packages();
+    var reads = 0;
+    var saves = 0;
+    final client = SupabaseClient('https://example.org','test-key',httpClient: MockClient((request) async {
+      final responseHeaders = {'content-type':'application/json'};
+      if (request.url.path.endsWith('/rpc/sham_package_order')) {
+        saves++;
+        final body = jsonDecode(request.body) as Map<String,dynamic>;
+        expect(body['kind'],'channel');
+        final ids = (body['ids'] as List).cast<String>();
+        stored = [for(var i=0;i<ids.length;i++)
+          {...stored.singleWhere((row)=>row['id']==ids[i]),'sort_order':i+1}];
+        return http.Response('true',200,headers:responseHeaders);
+      }
+      if (request.url.path.endsWith('/content_packages')) {
+        reads++;
+        final order = request.url.queryParameters['order']!.split(',');
+        expect(order.map((entry)=>entry.split('.').take(2).join('.')).toList(),
+          ['sort_order.asc','created_at.asc','id.asc']);
+        final offset = int.parse(request.url.queryParameters['offset'] ?? '0');
+        return http.Response(jsonEncode(offset == 0 ? stored : <OrderRow>[]),200,headers:responseHeaders);
+      }
+      throw StateError('Unexpected request: ${request.url.path}');
+    }));
+    addTearDown(client.dispose);
+    final rows = await loadOrderedPackages('channel',client:client);
+    moveToPosition(rows,2,0);
+    await savePackageOrder('channel',rows,client:client);
+    expect(stored.map((row)=>row['id']),['c','a','b']);
+    expect(stored.map((row)=>row['sort_order']),[1,2,3]);
+    expect(saves,1);
+    expect(reads,4);
+  });
+
   test('saved order must contain every package in consecutive ascending positions', () {
     final expected = packages();
     moveToPosition(expected,2,0);

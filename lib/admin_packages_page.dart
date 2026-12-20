@@ -292,8 +292,8 @@ class _AdminPackagesPageState extends State<AdminPackagesPage> {
           .select('content_id,sort_order')
           .eq('package_id', packageId)
           .eq('content_type', 'channel')
-          .order('sort_order')
-          .order('id');
+          .order('sort_order', ascending: true)
+          .order('id', ascending: true);
       final existingIds = existingLinks
           .map((row) => row['content_id']?.toString() ?? '')
           .where((id) => id.isNotEmpty)
@@ -304,8 +304,8 @@ class _AdminPackagesPageState extends State<AdminPackagesPage> {
         final page = await AuthService.client
             .from('channels')
             .select('id,name,logo_url')
-            .order('name')
-            .order('id')
+            .order('name', ascending: true)
+            .order('id', ascending: true)
             .range(offset, offset + 499);
         available.addAll(page
             .map((row) => Map<String, dynamic>.from(row))
@@ -431,7 +431,7 @@ class _AdminPackagesPageState extends State<AdminPackagesPage> {
       final rows = await AuthService.client.from('playback_servers')
         .select('id,server_name,stream_url,audio_url,sort_order,is_active,user_agent,referer,origin,cookie,drm_key,license_url,request_headers')
         .eq('channel_id', channelId)
-        .order('sort_order');
+        .order('sort_order', ascending: true);
       servers = rows.map((row) => Map<String, dynamic>.from(row)).toList();
     } catch (e) {
       if (mounted) _message('تعذر تحميل سيرفرات القناة: $e', isError: true);

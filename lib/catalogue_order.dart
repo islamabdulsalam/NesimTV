@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:supabase_flutter/supabase_flutter.dart' show SupabaseClient, PostgrestException;
 import 'admin_auth_service.dart' show AuthService;
 
 typedef OrderRow=Map<String,dynamic>;
@@ -13,7 +14,7 @@ Future<List<OrderRow>> packageChannels(String id)async{
   final links=<OrderRow>[];
   for(var offset=0;;){
     final batch=await AuthService.client.from('content_package_items').select('id,content_id,sort_order')
-      .eq('package_id',id).eq('content_type','channel').order('sort_order').order('id').range(offset,offset+299);
+      .eq('package_id',id).eq('content_type','channel').order('sort_order', ascending: true).order('id', ascending: true).range(offset,offset+299);
     if(batch.isEmpty)break;
     links.addAll(batch);offset+=batch.length;
   }
@@ -30,13 +31,13 @@ Future<List<OrderRow>> packageChannels(String id)async{
 }
 
 /// Always read every package in its own section, including empty packages.
-Future<List<OrderRow>> loadOrderedPackages(String kind) async {
+Future<List<OrderRow>> loadOrderedPackages(String kind, {SupabaseClient? client}) async {
   final result = <OrderRow>[];
   for (var offset = 0;;) {
-    final page = await AuthService.client.from('content_packages')
+    final page = await (client ?? AuthService.client).from('content_packages')
         .select('id,name,content_type,sort_order,created_at')
-        .eq('content_type', kind).order('sort_order')
-        .order('created_at').order('id').range(offset, offset + 299);
+        .eq('content_type', kind).order('sort_order', ascending: true)
+        .order('created_at', ascending: true).order('id', ascending: true).range(offset, offset + 299);
     if (page.isEmpty) return result;
     result.addAll(page.map((row) => Map<String, dynamic>.from(row)));
     offset += page.length;
@@ -52,11 +53,11 @@ bool matchesPackageOrder(List<OrderRow> expected, List<OrderRow> saved) {
   return true;
 }
 
-Future<void> savePackageOrder(String kind,List<OrderRow> rows)async{
-  final ok=await AuthService.client.rpc('sham_package_order',params:{
+Future<void> savePackageOrder(String kind,List<OrderRow> rows,{SupabaseClient? client})async{
+  final ok=await (client ?? AuthService.client).rpc('sham_package_order',params:{
     'kind':kind,'ids':rows.map((r)=>r['id'].toString()).toList()});
   if(ok!=true)throw StateError('تعذر حفظ ترتيب الباقات');
-  final saved = await loadOrderedPackages(kind);
+  final saved = await loadOrderedPackages(kind,client:client);
   if (!matchesPackageOrder(rows, saved)) {
     throw StateError('ترتيب الباقات المحفوظ لا يطابق الترتيب المطلوب');
   }
@@ -127,7 +128,7 @@ class _OrderState extends State<_OrderDialog>{
         if(ok!=true)throw StateError('تعذر حفظ الترتيب');
       }
       if(mounted)Navigator.pop(context,true);
-    }catch(_){if(mounted)setState((){busy=false;error='تعذر الحفظ. تأكد من الاتصال أو أعد فتح القائمة إذا تغيّر محتواها.';});}
+    }catch(e){if(mounted)setState((){busy=false;error=e is StateError ? e.message.toString() : e is PostgrestException && e.message=='package_count_changed' ? 'تغيّر عدد الباقات. أعد فتح القائمة.' : e is PostgrestException && e.message=='admin_only' ? 'لا تملك صلاحية الترتيب.' : 'تعذر الحفظ. تحقق من الاتصال وأعد المحاولة.';});}
   }
 
   @override
