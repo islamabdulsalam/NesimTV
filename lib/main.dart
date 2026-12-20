@@ -1,3 +1,5 @@
+import 'live_request_parser.dart';
+import 'live_audio_url.dart';
 import 'catalogue_order.dart';
 import 'season_numbers.dart';
 
@@ -7244,7 +7246,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
           ? _headersForServer(targetServerIndex) : _headersForServer();
       if (switchingLiveQuality) await player.stop().timeout(const Duration(seconds: 3));
       await player.open(Media(targetUrl, httpHeaders: headers)).timeout(const Duration(seconds: 20));
-      if (switchingLiveQuality) await _waitForLiveStart();
+      if (switchingLiveQuality) { await _attachLiveAudio(targetServerIndex); await _waitForLiveStart(); }
       _currentPlaybackUrl = targetUrl;
       await _savePreferredServer();
       for (int attempt = 0; !switchingLiveQuality && attempt < 8 && player.state.duration <= Duration.zero; attempt++) {
@@ -7266,7 +7268,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
             ? _headersForServer(previousServerIndex) : _headersForServer();
         if (switchingLiveQuality) await player.stop().timeout(const Duration(seconds: 3));
         await player.open(Media(previousUrl, httpHeaders: headers)).timeout(const Duration(seconds: 20));
-        if (switchingLiveQuality) await _waitForLiveStart();
+        if (switchingLiveQuality) { await _attachLiveAudio(previousServerIndex); await _waitForLiveStart(); }
       } catch (_) {}
       if (mounted) setState(() => opening = false);
       if (mounted) _message('تعذر تغيير جودة البث');
@@ -7496,7 +7498,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
   Future<void> _addLiveChannelFromPlayer() async {
     if (!AuthService.isAdmin) return;
     if (_livePackages.isEmpty) { _message('أضف باقة أولاً'); return; }
-    final nameController = TextEditingController(), urlController = TextEditingController();
+    final nameController = TextEditingController(), urlController = TextEditingController(), audioController = TextEditingController();
     var packageId = _livePackages.any((p) => valueOf(p['id']) == _selectedLivePackageId) ? _selectedLivePackageId : valueOf(_livePackages.first['id']);
     final result = await showDialog<Map<String,String>>(context: context, builder: (dialogContext) => StatefulBuilder(
       builder: (dialogContext, setDialogState) => AlertDialog(
@@ -7504,17 +7506,18 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
         content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
           TextField(controller: nameController, style: const TextStyle(color: Colors.white), decoration: const InputDecoration(labelText: 'اسم القناة')),
           TextField(controller: urlController, style: const TextStyle(color: Colors.white), keyboardType: TextInputType.url, decoration: const InputDecoration(labelText: 'رابط البث')),
+          TextField(controller: audioController, keyboardType: TextInputType.url, decoration: const InputDecoration(labelText: 'رابط الصوت المنفصل (اختياري)')),
           DropdownButtonFormField<String>(value: packageId, dropdownColor: AppTheme.color('player_channelBackground'), decoration: const InputDecoration(labelText: 'الباقة'),
             items: _livePackages.map((p) => DropdownMenuItem(value: valueOf(p['id']), child: Text(valueOf(p['name']), style: const TextStyle(color: Colors.white)))).toList(),
             onChanged: (v) { if (v != null) setDialogState(() => packageId = v); }),
         ])),
         actions: [
           TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('إلغاء')),
-          FilledButton(onPressed: () { final n=nameController.text.trim(), u=urlController.text.trim(); if(n.isEmpty || Uri.tryParse(u)?.hasScheme != true) return; Navigator.pop(dialogContext, {'name':n,'url':u,'packageId':packageId}); }, child: const Text('إضافة')),
+          FilledButton(onPressed: () { final n=nameController.text.trim(), u=urlController.text.trim(); if(n.isEmpty || Uri.tryParse(u)?.hasScheme != true || liveAudioUrlError(audioController.text)!=null) return; Navigator.pop(dialogContext, {'name':n,'url':u,'packageId':packageId,'audio':audioController.text.trim()}); }, child: const Text('إضافة')),
         ],
       ),
     ));
-    nameController.dispose(); urlController.dispose();
+    nameController.dispose(); urlController.dispose(); audioController.dispose();
     if (result == null || !mounted) return;
     try {
       final row = await AuthService.client.from('channels').insert({'name':result['name'],'stream_url':result['url'],'is_live':true,'is_published':true}).select().single();
@@ -7529,7 +7532,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
         'content_type': 'channel', 'package_id': targetId,
         'content_id': channel['id'], 'sort_order': nextPackageOrder,
       });
-      await AuthService.client.from('playback_servers').insert({'channel_id':channel['id'],'server_name':'S1','stream_url':result['url'],'sort_order':1,'is_active':true,'request_headers':<String,dynamic>{}});
+      await AuthService.client.from('playback_servers').insert({'channel_id':channel['id'],'server_name':'S1','stream_url':result['url'],'audio_url':optionalLiveAudioUrl(result['audio']),'sort_order':1,'is_active':true,'request_headers':<String,dynamic>{}});
       if (!mounted) return;
       setState(() { _livePackageChannels[targetId] = [...current,channel]; if (_selectedLivePackageId == targetId) _liveChannelQueue = List<Map<String,dynamic>>.from(_livePackageChannels[targetId]!); });
       _message('تمت إضافة القناة إلى الباقة المحددة');
@@ -7657,7 +7660,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
     if (channelId.isEmpty) return;
     List<Map<String, dynamic>> servers = [];
     Future<void> load() async {
-      final rows = await AuthService.client.from('playback_servers').select('id,server_name,stream_url,sort_order,is_active,user_agent,referer,origin,cookie,drm_key,license_url,request_headers').eq('channel_id', channelId).order('sort_order');
+      final rows = await AuthService.client.from('playback_servers').select('id,server_name,stream_url,audio_url,sort_order,is_active,user_agent,referer,origin,cookie,drm_key,license_url,request_headers').eq('channel_id', channelId).order('sort_order');
       servers = rows.map((r) => Map<String, dynamic>.from(r)).toList();
     }
     try { await load(); } catch (e) { _message('تعذر تحميل السيرفرات: ' + e.toString()); return; }
@@ -7700,7 +7703,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
     ));
     if (_currentChannelId == channelId && mounted) {
       try {
-        final rows = await AuthService.client.from('playback_servers').select('id,server_name,stream_url,sort_order,is_active,user_agent,referer,origin,cookie,drm_key,license_url,request_headers').eq('channel_id', channelId).eq('is_active', true).order('sort_order');
+        final rows = await AuthService.client.from('playback_servers').select('id,server_name,stream_url,audio_url,sort_order,is_active,user_agent,referer,origin,cookie,drm_key,license_url,request_headers').eq('channel_id', channelId).eq('is_active', true).order('sort_order');
         final oldId = _runtimeServers.isNotEmpty && currentServerIndex < _runtimeServers.length ? valueOf(_runtimeServers[currentServerIndex]['id']) : '';
         final fresh = rows.map((r) => SupabaseService.playbackRow(Map<String,dynamic>.from(r))).toList();
         if (fresh.isNotEmpty) setState(() { _runtimeServers = fresh; final found = fresh.indexWhere((s) => valueOf(s['id']) == oldId); currentServerIndex = found < 0 ? 0 : found; });
@@ -7722,6 +7725,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
     final name = TextEditingController(text: valueOf(existing?['server_name']));
     final url = TextEditingController(text: valueOf(existing?['stream_url']));
     final order = TextEditingController(text: '$nextOrder');
+    final audio = TextEditingController(text: existing?['audio_url']?.toString() ?? '');
     final userAgent = TextEditingController(text: valueOf(existing?['user_agent']));
     final referer = TextEditingController(text: valueOf(existing?['referer']));
     final origin = TextEditingController(text: valueOf(existing?['origin']));
@@ -7738,8 +7742,19 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
         backgroundColor: AppTheme.color('player_serverBackground'),
         title: Text(existing == null ? 'إضافة سيرفر' : 'تعديل السيرفر', style: TextStyle(color: AppTheme.color('player_button'))),
         content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
-          TextField(controller: name, decoration: const InputDecoration(labelText: 'اسم السيرفر (اختياري)')),
+          TextButton.icon(icon: const Icon(Icons.content_paste), label: const Text('لصق معلومات السيرفر'), onPressed: () async {
+                final parsed = await pasteLiveHttpRequest(context, initialScheme: Uri.tryParse(url.text)?.scheme ?? 'https');
+                if (parsed == null) return;
+                url.text = parsed['stream_url'] as String;
+                if (parsed.containsKey('user_agent')) userAgent.text = parsed['user_agent'] as String;
+                if (parsed.containsKey('referer')) referer.text = parsed['referer'] as String;
+                if (parsed.containsKey('origin')) origin.text = parsed['origin'] as String;
+                if (parsed.containsKey('cookie')) cookie.text = parsed['cookie'] as String;
+                headersText.text = liveHeaderText(parsed['request_headers']);
+              }),
+              TextField(controller: name, decoration: const InputDecoration(labelText: 'اسم السيرفر (اختياري)')),
           TextField(controller: url, keyboardType: TextInputType.url, decoration: const InputDecoration(labelText: 'رابط التشغيل')),
+              TextField(controller: audio, keyboardType: TextInputType.url, decoration: const InputDecoration(labelText: 'رابط الصوت المنفصل (اختياري)')),
           TextField(controller: order, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'رقم ترتيب السيرفر')),
           TextField(controller: userAgent, decoration: const InputDecoration(labelText: 'User-Agent')),
           TextField(controller: referer, decoration: const InputDecoration(labelText: 'Referer')),
@@ -7754,6 +7769,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
           FilledButton(onPressed: () {
             final raw = url.text.trim();
             final orderValue = int.tryParse(order.text.trim());
+                if (liveAudioUrlError(audio.text) != null) { _message('رابط الصوت غير صالح'); return; }
             if (raw.isEmpty || Uri.tryParse(raw)?.hasScheme != true || orderValue == null || orderValue < 1) {
               _message('أدخل رابطاً صحيحاً ورقم ترتيب يبدأ من 1'); return;
             }
@@ -7768,6 +7784,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
             Navigator.pop(d, {
               'server_name': name.text.trim().isEmpty || name.text.trim() == 'سيرفر' || name.text.trim() == 'السيرفر' || name.text.trim().toLowerCase() == 'server' || (name.text.trim().toUpperCase().startsWith('S') && int.tryParse(name.text.trim().substring(1)) != null) ? 'S$orderValue' : name.text.trim(),
               'stream_url': raw.replaceFirst(RegExp(r'[.]mp4#$', caseSensitive: false), '.mp4'),
+              'audio_url': optionalLiveAudioUrl(audio.text),
               'sort_order': orderValue,
               'is_active': active,
               'user_agent': userAgent.text.trim(),
@@ -7781,7 +7798,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
           }, child: const Text('حفظ'))],
       )),
     ));
-    name.dispose(); url.dispose(); order.dispose();
+    name.dispose(); url.dispose(); order.dispose(); audio.dispose();
     userAgent.dispose(); referer.dispose(); origin.dispose(); cookie.dispose();
     drmKey.dispose(); licenseUrl.dispose(); headersText.dispose();
     if (data == null) return null;
@@ -7800,12 +7817,12 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
       if (existing == null) {
         final rows = await AuthService.client.from('playback_servers')
           .insert({...data, 'channel_id': channelId})
-          .select('id,server_name,stream_url,sort_order,is_active,user_agent,referer,origin,cookie,drm_key,license_url,request_headers');
+          .select('id,server_name,stream_url,audio_url,sort_order,is_active,user_agent,referer,origin,cookie,drm_key,license_url,request_headers');
         return rows.isEmpty ? null : Map<String, dynamic>.from(rows.first);
       }
       final rows = await AuthService.client.from('playback_servers')
         .update(data).eq('id', valueOf(existing['id'])).eq('channel_id', channelId)
-        .select('id,server_name,stream_url,sort_order,is_active,user_agent,referer,origin,cookie,drm_key,license_url,request_headers');
+        .select('id,server_name,stream_url,audio_url,sort_order,is_active,user_agent,referer,origin,cookie,drm_key,license_url,request_headers');
       return rows.isEmpty ? null : Map<String, dynamic>.from(rows.first);
     } catch (e) { _message('تعذر حفظ السيرفر: ' + e.toString()); return null; }
   }
@@ -8054,6 +8071,14 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
     throw TimeoutException('لم يبدأ البث');
   }
 
+  Future<void> _attachLiveAudio(int index) async {
+    if (widget.contentType != 'channel' || index < 0 || index >= _runtimeServers.length) return;
+    final audio = optionalLiveAudioUrl(_runtimeServers[index]['audio_url']);
+    if (audio != null) {
+      await player.setAudioTrack(AudioTrack.uri(audio)).timeout(const Duration(seconds: 10));
+    }
+  }
+
   Future<bool> _tryLiveServer(int index) async {
     if (!mounted || index < 0 || index >= _runtimeServers.length) return false;
     final raw = valueOf(_runtimeServers[index]['stream_url']).trim();
@@ -8074,6 +8099,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
       await player.open(Media(prepared,
           httpHeaders: _headersForServer(index, prepared)))
           .timeout(const Duration(seconds: 10));
+      await _attachLiveAudio(index);
       await _waitForLiveStart();
       if (!mounted) return false;
       _currentPlaybackUrl = prepared;
