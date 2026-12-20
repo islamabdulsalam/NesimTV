@@ -41,7 +41,7 @@ jobs:
           cache: true
       - run: flutter pub get
       - run: flutter analyze --no-fatal-warnings --no-fatal-infos
-      - run: flutter test test/akwam_test.dart test/series_repair_and_similarity_test.dart test/package_order_test.dart test/xtream_catalog_test.dart test/live_failover_test.dart test/live_catalogue_test.dart test/episode_identity_and_overlay_test.dart
+      - run: flutter test test/akwam_test.dart test/series_repair_and_similarity_test.dart test/package_order_test.dart test/xtream_catalog_test.dart test/live_failover_test.dart test/live_catalogue_test.dart test/episode_identity_and_overlay_test.dart test/live_audio_url_test.dart test/live_request_parser_test.dart
 
   xtream-db:
     runs-on: ubuntu-24.04
@@ -70,6 +70,10 @@ jobs:
       - run: psql -v ON_ERROR_STOP=1 -f supabase/pending/xtream_catalog_v2.sql
       - run: psql -v ON_ERROR_STOP=1 -f supabase/migrations/20261220083157_xtream_mapping_delete_permission.sql
       - run: psql -v ON_ERROR_STOP=1 -f supabase/tests/xtream_assertions.sql
+      - run: psql -v ON_ERROR_STOP=1 -f supabase/migrations/20261220113139_sham_append_new_packages_and_lock_order.sql
+      - run: psql -v ON_ERROR_STOP=1 -c 'CREATE TRIGGER sham_append_package BEFORE INSERT ON public.content_packages FOR EACH ROW EXECUTE FUNCTION sham_append_package()'
+      - run: psql -v ON_ERROR_STOP=1 -f supabase/pending/sham_package_cleanup_and_live_audio.sql
+      - run: psql -v ON_ERROR_STOP=1 -f supabase/tests/sham_package_cleanup_and_live_audio_test.sql
   xtream-proxy:
     runs-on: ubuntu-24.04
     steps:

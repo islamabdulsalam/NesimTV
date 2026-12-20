@@ -1,3 +1,5 @@
+import 'live_request_parser.dart';
+import 'live_audio_url.dart';
 import 'xtream_import.dart';
 import 'shamtv_background_import_service.dart' show ShamTVBackgroundImportService;
 
@@ -2285,6 +2287,7 @@ class _AdminPageState extends State<AdminPage> {
         final values = <String, dynamic>{
           'server_name': name.isNotEmpty && name != 'سيرفر' && name != 'السيرفر' && name.toLowerCase() != 'server' && !(name.toUpperCase().startsWith('S') && int.tryParse(name.substring(1)) != null) ? name : 'S${int.tryParse(draft['sort_order']?.toString() ?? '') ?? index + 1}',
           'stream_url': cleanUrl,
+          'audio_url': optionalLiveAudioUrl(draft['audio_url']),
           'sort_order': int.tryParse(draft['sort_order']?.toString() ?? '') ?? index + 1,
           'is_active': draft['is_active'] != false,
           'user_agent': draft['user_agent']?.toString() ?? '',
@@ -2576,7 +2579,7 @@ final tmdbController = TextEditingController(
       try {
         final savedServers = await AuthService.client
             .from('playback_servers')
-            .select('id,server_name,stream_url,sort_order,is_active,user_agent,referer,origin,cookie,drm_key,license_url,request_headers')
+            .select('id,server_name,stream_url,audio_url,sort_order,is_active,user_agent,referer,origin,cookie,drm_key,license_url,request_headers')
             .eq('channel_id', existing['id'].toString())
             .order('sort_order');
         channelServerDrafts.addAll(savedServers.map((row) =>
@@ -2823,31 +2826,37 @@ final result = await showDialog<Map<String, dynamic>>(
                                             ),
                                         ],
                                       ),
+                                      TextButton.icon(icon: const Icon(Icons.content_paste), label: const Text('لصق معلومات السيرفر'), onPressed: () async {
+                                        final parsed = await pasteLiveHttpRequest(dialogContext, initialScheme: Uri.tryParse(draft['stream_url']?.toString() ?? '')?.scheme ?? 'https');
+                                        if (parsed == null || !dialogContext.mounted) return;
+                                        setDialogState(() { draft.addAll(parsed); draft['_paste_rev'] = ((draft['_paste_rev'] as int?) ?? 0) + 1; });
+                                      }),
                                       TextFormField(
                                         initialValue: draft['server_name'],
                                         decoration: const InputDecoration(labelText: 'اسم السيرفر'),
                                         onChanged: (value) => draft['server_name'] = value,
                                       ),
                                       TextFormField(
-                                        initialValue: draft['stream_url'],
+                                        key: ValueKey('$index-stream_url-${draft['_paste_rev'] ?? 0}'), initialValue: draft['stream_url'],
                                         keyboardType: TextInputType.url,
                                         decoration: const InputDecoration(labelText: 'رابط السيرفر'),
                                         onChanged: (value) => draft['stream_url'] = value,
                                       ),
+                                      TextFormField(initialValue: draft['audio_url']?.toString() ?? '', keyboardType: TextInputType.url, decoration: const InputDecoration(labelText: 'رابط الصوت المنفصل (اختياري)'), onChanged: (v) => draft['audio_url'] = v, validator: (v) => liveAudioUrlError(v)),
                                       TextFormField(
                                         initialValue: draft['sort_order']?.toString() ?? '${index + 1}',
                                         keyboardType: TextInputType.number,
                                         decoration: const InputDecoration(labelText: 'رقم ترتيب السيرفر'),
                                         onChanged: (value) => draft['sort_order'] = value,
                                       ),
-                                      TextFormField(initialValue: draft['user_agent']?.toString() ?? '', decoration: const InputDecoration(labelText: 'User-Agent'), onChanged: (v) => draft['user_agent'] = v),
-                                      TextFormField(initialValue: draft['referer']?.toString() ?? '', decoration: const InputDecoration(labelText: 'Referer'), onChanged: (v) => draft['referer'] = v),
-                                      TextFormField(initialValue: draft['origin']?.toString() ?? '', decoration: const InputDecoration(labelText: 'Origin'), onChanged: (v) => draft['origin'] = v),
-                                      TextFormField(initialValue: draft['cookie']?.toString() ?? '', maxLines: 2, decoration: const InputDecoration(labelText: 'Cookie'), onChanged: (v) => draft['cookie'] = v),
+                                      TextFormField(key: ValueKey('$index-user_agent-${draft['_paste_rev'] ?? 0}'), initialValue: draft['user_agent']?.toString() ?? '', decoration: const InputDecoration(labelText: 'User-Agent'), onChanged: (v) => draft['user_agent'] = v),
+                                      TextFormField(key: ValueKey('$index-referer-${draft['_paste_rev'] ?? 0}'), initialValue: draft['referer']?.toString() ?? '', decoration: const InputDecoration(labelText: 'Referer'), onChanged: (v) => draft['referer'] = v),
+                                      TextFormField(key: ValueKey('$index-origin-${draft['_paste_rev'] ?? 0}'), initialValue: draft['origin']?.toString() ?? '', decoration: const InputDecoration(labelText: 'Origin'), onChanged: (v) => draft['origin'] = v),
+                                      TextFormField(key: ValueKey('$index-cookie-${draft['_paste_rev'] ?? 0}'), initialValue: draft['cookie']?.toString() ?? '', maxLines: 2, decoration: const InputDecoration(labelText: 'Cookie'), onChanged: (v) => draft['cookie'] = v),
                                       TextFormField(initialValue: draft['drm_key']?.toString() ?? '', decoration: const InputDecoration(labelText: 'DRM Key (اختياري)'), onChanged: (v) => draft['drm_key'] = v),
                                       TextFormField(initialValue: draft['license_url']?.toString() ?? '', decoration: const InputDecoration(labelText: 'رابط DRM License (اختياري)'), onChanged: (v) => draft['license_url'] = v),
                                       TextFormField(
-                                        initialValue: draft['request_headers'] is Map
+                                        key: ValueKey('$index-request_headers-${draft['_paste_rev'] ?? 0}'), initialValue: draft['request_headers'] is Map
                                             ? (draft['request_headers'] as Map).entries.map((entry) => '${entry.key}: ${entry.value}').join('\n')
                                             : '',
                                         minLines: 2,
@@ -2965,6 +2974,7 @@ final result = await showDialog<Map<String, dynamic>>(
                             if (draft['id'] != null) 'id': draft['id'],
                             'server_name': draft['server_name']?.toString() ?? '',
                             'stream_url': draft['stream_url']?.toString() ?? '',
+                            'audio_url': draft['audio_url']?.toString() ?? '',
                             'sort_order': draft['sort_order'] ?? 1,
                             'is_active': draft['is_active'] != false,
                             'user_agent': draft['user_agent']?.toString() ?? '',

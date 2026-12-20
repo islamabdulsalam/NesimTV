@@ -1,3 +1,5 @@
+import 'live_request_parser.dart';
+import 'live_audio_url.dart';
 import 'catalogue_order.dart';
 import 'package:flutter/material.dart';
 
@@ -83,6 +85,10 @@ class _AdminPackagesPageState extends State<AdminPackagesPage> {
           'name':result['name'],'content_type':widget.contentType,'sort_order':updated.length+1
         }).select('id,name,sort_order').single();
         updated.add(inserted);from=updated.length-1;
+        if (!mounted) return;
+        await _load();
+        if (mounted) _message('تمت إضافة الباقة في آخر القائمة');
+        return;
       }else{
         await AuthService.client.from('content_packages').update({'name':result['name']}).eq('id',existing['id']);
       }
@@ -189,7 +195,7 @@ class _AdminPackagesPageState extends State<AdminPackagesPage> {
       builder: (dialogContext) => AlertDialog(
         backgroundColor: packagePanel,
         title: Text('حذف الباقة؟', style: TextStyle(color: packageGold)),
-        content: Text('سيتم حذف باقة «${item['name']}» وإزالة ربطها بالمحتوى.',
+        content: Text('سيتم حذف باقة «${item['name']}» وإزالة ارتباطاتها. تُحذف قنوات Xtream الخاصة بها فقط إذا لم تكن مرتبطة بباقات أخرى أو بسيرفرات يدوية.',
             style: TextStyle(color: AppTheme.secondaryText)),
         actions: [
           TextButton(onPressed: () => Navigator.pop(dialogContext, false),
@@ -423,7 +429,7 @@ class _AdminPackagesPageState extends State<AdminPackagesPage> {
     List<Map<String, dynamic>> servers = [];
     try {
       final rows = await AuthService.client.from('playback_servers')
-        .select('id,server_name,stream_url,sort_order,is_active,user_agent,referer,origin,cookie,drm_key,license_url,request_headers')
+        .select('id,server_name,stream_url,audio_url,sort_order,is_active,user_agent,referer,origin,cookie,drm_key,license_url,request_headers')
         .eq('channel_id', channelId)
         .order('sort_order');
       servers = rows.map((row) => Map<String, dynamic>.from(row)).toList();
@@ -519,6 +525,7 @@ class _AdminPackagesPageState extends State<AdminPackagesPage> {
     }
     final name = TextEditingController(text: existing?['server_name']?.toString() ?? '');
     final url = TextEditingController(text: existing?['stream_url']?.toString() ?? '');
+    final audio = TextEditingController(text: existing?['audio_url']?.toString() ?? '');
     final order = TextEditingController(text: '$nextOrder');
     final userAgent = TextEditingController(text: existing?['user_agent']?.toString() ?? '');
     final referer = TextEditingController(text: existing?['referer']?.toString() ?? '');
@@ -540,8 +547,19 @@ class _AdminPackagesPageState extends State<AdminPackagesPage> {
             backgroundColor: packagePanel,
             title: Text(existing == null ? 'إضافة سيرفر للقناة' : 'تعديل السيرفر', style: TextStyle(color: packageGold)),
             content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
+              TextButton.icon(icon: const Icon(Icons.content_paste), label: const Text('لصق معلومات السيرفر'), onPressed: () async {
+                final parsed = await pasteLiveHttpRequest(context, initialScheme: Uri.tryParse(url.text)?.scheme ?? 'https');
+                if (parsed == null) return;
+                url.text = parsed['stream_url'] as String;
+                if (parsed.containsKey('user_agent')) userAgent.text = parsed['user_agent'] as String;
+                if (parsed.containsKey('referer')) referer.text = parsed['referer'] as String;
+                if (parsed.containsKey('origin')) origin.text = parsed['origin'] as String;
+                if (parsed.containsKey('cookie')) cookie.text = parsed['cookie'] as String;
+                headersText.text = liveHeaderText(parsed['request_headers']);
+              }),
               TextField(controller: name, decoration: const InputDecoration(labelText: 'اسم السيرفر (اختياري)')),
               TextField(controller: url, keyboardType: TextInputType.url, decoration: const InputDecoration(labelText: 'رابط التشغيل')),
+              TextField(controller: audio, keyboardType: TextInputType.url, decoration: const InputDecoration(labelText: 'رابط الصوت المنفصل (اختياري)')),
               TextField(controller: order, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'رقم ترتيب السيرفر')),
               TextField(controller: userAgent, decoration: const InputDecoration(labelText: 'User-Agent')),
               TextField(controller: referer, decoration: const InputDecoration(labelText: 'Referer')),
@@ -559,6 +577,7 @@ class _AdminPackagesPageState extends State<AdminPackagesPage> {
                 final raw = url.text.trim();
                 final cleaned = raw.replaceFirst(RegExp(r'[.]mp4#$', caseSensitive: false), '.mp4');
                 final orderValue = int.tryParse(order.text.trim());
+                if (liveAudioUrlError(audio.text) != null) { _message('رابط الصوت غير صالح', isError: true); return; }
                 if (cleaned.isEmpty || orderValue == null || orderValue < 1) {
                   _message('أدخل رابطاً صحيحاً ورقم ترتيب يبدأ من 1', isError: true);
                   return;
@@ -574,6 +593,7 @@ class _AdminPackagesPageState extends State<AdminPackagesPage> {
                 Navigator.pop(dialogContext, {
                   'server_name': name.text.trim().isEmpty || name.text.trim() == 'سيرفر' || name.text.trim() == 'السيرفر' || name.text.trim().toLowerCase() == 'server' || (name.text.trim().toUpperCase().startsWith('S') && int.tryParse(name.text.trim().substring(1)) != null) ? 'S$orderValue' : name.text.trim(),
                   'stream_url': cleaned,
+              'audio_url': optionalLiveAudioUrl(audio.text),
                   'sort_order': orderValue,
                   'is_active': active,
                   'user_agent': userAgent.text.trim(),
@@ -590,7 +610,7 @@ class _AdminPackagesPageState extends State<AdminPackagesPage> {
         ),
       ),
     );
-    name.dispose(); url.dispose(); order.dispose();
+    name.dispose(); url.dispose(); order.dispose(); audio.dispose();
     userAgent.dispose(); referer.dispose(); origin.dispose(); cookie.dispose();
     drmKey.dispose(); licenseUrl.dispose(); headersText.dispose();
     if (data == null) return null;
@@ -609,12 +629,12 @@ class _AdminPackagesPageState extends State<AdminPackagesPage> {
       if (existing == null) {
         final rows = await AuthService.client.from('playback_servers')
           .insert({...data, 'channel_id': channelId})
-          .select('id,server_name,stream_url,sort_order,is_active,user_agent,referer,origin,cookie,drm_key,license_url,request_headers');
+          .select('id,server_name,stream_url,audio_url,sort_order,is_active,user_agent,referer,origin,cookie,drm_key,license_url,request_headers');
         return rows.isEmpty ? null : Map<String, dynamic>.from(rows.first);
       } else {
         final rows = await AuthService.client.from('playback_servers')
           .update(data).eq('id', existing['id'].toString()).eq('channel_id', channelId)
-          .select('id,server_name,stream_url,sort_order,is_active,user_agent,referer,origin,cookie,drm_key,license_url,request_headers');
+          .select('id,server_name,stream_url,audio_url,sort_order,is_active,user_agent,referer,origin,cookie,drm_key,license_url,request_headers');
         return rows.isEmpty ? null : Map<String, dynamic>.from(rows.first);
       }
     } catch (e) {
@@ -813,7 +833,7 @@ class _PackageEditorDialogState extends State<_PackageEditorDialog> {
               onSubmitted: (_) => _save(),
             ),
             const SizedBox(height: 12),
-            TextField(
+            if (widget.isEditing) TextField(
               controller: _orderController,
               keyboardType: TextInputType.number,
               style: TextStyle(color: AppTheme.text),
