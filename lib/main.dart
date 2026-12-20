@@ -32,6 +32,7 @@ import 'shamtv_background_import_service.dart';
 import 'stream_source_detector.dart';
 import 'tv_channel_overlay.dart';
 import 'live_failover.dart';
+import 'live_catalogue.dart';
 
 final GlobalKey<ScaffoldMessengerState> messengerKey =
     GlobalKey<ScaffoldMessengerState>();
@@ -5540,7 +5541,11 @@ class _ChannelsPackagesPageState extends State<ChannelsPackagesPage> {
   bool starting = false;
   bool _didAutoLaunchFirstChannel = false;
   bool _autoLaunchPending = false;
+  Map<String, dynamic>? _initialLiveChannel;
   final Map<String, List<Map<String, dynamic>>> _allPackageChannels = {};
+  List<String> _launchFavorites = [];
+  Set<String> _launchHiddenPackages = {};
+  Set<String> _launchHiddenChannels = {};
   final TextEditingController _searchController = TextEditingController();
   final FocusNode _searchFocusNode = FocusNode();
   String _searchQuery = '';
@@ -5755,7 +5760,8 @@ class _ChannelsPackagesPageState extends State<ChannelsPackagesPage> {
         final id = link['package_id']?.toString() ?? '';
         if (id.isNotEmpty) packageChannelCounts[id] = (packageChannelCounts[id] ?? 0) + 1;
       }
-      selectedPackageId = packages.isEmpty ? null : packages.first['id'].toString();
+      // Load the catalogue once; startup selection uses the actual package links.
+      selectedPackageId = null;
       await _loadChannels();
       _allPackageChannels.clear();
       final byId = {for (final channel in allChannels) channel['id'].toString(): channel};
@@ -5765,6 +5771,32 @@ class _ChannelsPackagesPageState extends State<ChannelsPackagesPage> {
         if (packageId.isNotEmpty && channel != null) {
           _allPackageChannels.putIfAbsent(packageId, () => <Map<String, dynamic>>[]).add(channel);
         }
+      }
+      if (packages.isEmpty) _allPackageChannels[''] = List<Map<String, dynamic>>.from(allChannels);
+      final user = AuthService.client.auth.currentUser?.id ?? 'guest';
+      LiveLastChannel? last;
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        _launchFavorites = prefs.getStringList(liveFavoritesKey(user)) ?? [];
+        last = LiveLastChannel.decode(prefs.getString(liveLastChannelKey(user)));
+      } catch (_) {}
+      try {
+        final row = await AuthService.client.from('app_settings').select('setting_value')
+            .eq('setting_key', 'live_tv_hidden_items').maybeSingle().timeout(const Duration(seconds: 5));
+        final value = row?['setting_value'];
+        if (value is Map) {
+          _launchHiddenPackages = (value['packages'] as List? ?? []).map((e) => e.toString()).toSet();
+          _launchHiddenChannels = (value['channels'] as List? ?? []).map((e) => e.toString()).toSet();
+        }
+      } catch (_) {}
+      final catalogue = LiveCatalogue(packages: packages, packageChannels: _allPackageChannels,
+          favoriteIds: _launchFavorites, hiddenPackages: _launchHiddenPackages,
+          hiddenChannels: _launchHiddenChannels, admin: AuthService.isAdmin);
+      final choice = catalogue.chooseStart(_didAutoLaunchFirstChannel ? null : last);
+      selectedPackageId = choice == null || choice.packageId.isEmpty ? null : choice.packageId;
+      channels = choice?.channels ?? [];
+      if (!_didAutoLaunchFirstChannel && choice != null) {
+        _initialLiveChannel = choice.channel;
       }
     } catch (e) {
       error = e.toString();
@@ -5782,7 +5814,7 @@ class _ChannelsPackagesPageState extends State<ChannelsPackagesPage> {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
         if (!starting && channels.isNotEmpty) {
-          unawaited(_playChannel(channels.first, cinemaMode: true));
+          unawaited(_playChannel(_initialLiveChannel ?? channels.first, cinemaMode: true));
         } else {
           setState(() => _autoLaunchPending = false);
         }
@@ -6027,13 +6059,13 @@ class _ChannelsPackagesPageState extends State<ChannelsPackagesPage> {
           // The cached link may still work. The player tries every server.
         }
       }
-      if (servers.isEmpty) {
+      if (servers.isEmpty && !cinemaMode) {
         if (mounted) ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('رابط القناة غير متوفر حالياً')),
         );
         return;
       }
-      final url = valueOf(servers.first['stream_url']).trim();
+      final url = servers.isEmpty ? '' : valueOf(servers.first['stream_url']).trim();
       // History is auxiliary: a local-history write failure must never
       // prevent a channel from opening (admin preview does not write history).
       try {
@@ -6064,6 +6096,9 @@ class _ChannelsPackagesPageState extends State<ChannelsPackagesPage> {
         livePackages: List<Map<String, dynamic>>.from(packages),
         livePackageChannels: _allPackageChannels,
         livePackageId: selectedPackageId ?? '',
+        initialLiveFavorites: _launchFavorites,
+        initialHiddenLivePackages: _launchHiddenPackages,
+        initialHiddenLiveChannels: _launchHiddenChannels,
         embedded: false,
       );
       if (cinemaMode && widget.cinemaLaunch) {
@@ -6442,6 +6477,9 @@ class ShamTVPlayerPage extends StatefulWidget {
   final List<Map<String, dynamic>> livePackages;
   final Map<String, List<Map<String, dynamic>>> livePackageChannels;
   final String livePackageId;
+  final List<String> initialLiveFavorites;
+  final Set<String> initialHiddenLivePackages;
+  final Set<String> initialHiddenLiveChannels;
   final bool embedded;
   final VoidCallback? onClose;
   final Map<String, String> headers;
@@ -6463,6 +6501,9 @@ class ShamTVPlayerPage extends StatefulWidget {
     this.livePackages = const [],
     this.livePackageChannels = const {},
     this.livePackageId = '',
+    this.initialLiveFavorites = const [],
+    this.initialHiddenLivePackages = const {},
+    this.initialHiddenLiveChannels = const {},
     this.embedded = false,
     this.onClose,
     this.headers = const {},
@@ -6511,6 +6552,10 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
   final Set<String> _hiddenLiveChannelIds = <String>{};
   final Set<String> _hiddenLivePackageIds = <String>{};
   String _channelSearchQuery = '';
+  bool _channelSearchOpen = false;
+  bool _compactShowingPackages = false;
+  bool _liveFavoritesChanged = false;
+  final _liveSearchController = TextEditingController();
   final Set<int> _failedServers = <int>{};
   bool _failoverInProgress = false;
   final _liveWatchdog = LiveStallWatchdog();
@@ -6548,6 +6593,9 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
     _livePackages = widget.livePackages.map((e) => Map<String, dynamic>.from(e)).toList();
     _livePackageChannels = widget.livePackageChannels.map((key, value) => MapEntry(key, value.map((e) => Map<String, dynamic>.from(e)).toList()));
     _selectedLivePackageId = widget.livePackageId;
+    _favoriteLiveChannelIds.addAll(widget.initialLiveFavorites);
+    _hiddenLivePackageIds.addAll(widget.initialHiddenLivePackages);
+    _hiddenLiveChannelIds.addAll(widget.initialHiddenLiveChannels);
     _currentChannelTitle = widget.title;
     _currentChannelId = widget.contentType == 'channel' ? widget.contentId : '';
     currentServerIndex = _runtimeServers.isEmpty
@@ -6613,7 +6661,36 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
     if (saved == true) await _loadCurrentChannelOverlay();
   }
 
-  String get _liveFavoritesKey => 'shamtv_live_favorites_${AuthService.client.auth.currentUser?.id ?? 'guest'}';
+  String get _liveUser => AuthService.client.auth.currentUser?.id ?? 'guest';
+  String get _liveFavoritesKey => liveFavoritesKey(_liveUser);
+  LiveCatalogue get _liveCatalogue => LiveCatalogue(
+    packages: _livePackages,
+    packageChannels: {..._livePackageChannels, if (_livePackages.isEmpty) '': _livePackageChannels[''] ?? widget.channelQueue},
+    favoriteIds: _favoriteLiveChannelIds,
+    hiddenPackages: _hiddenLivePackageIds, hiddenChannels: _hiddenLiveChannelIds, admin: AuthService.isAdmin,
+  );
+
+  void _syncFavoritesQueue() {
+    if (_selectedLivePackageId != liveFavoritesPackageId || _failoverInProgress) return;
+    _liveChannelQueue = _liveCatalogue.channelsFor(liveFavoritesPackageId);
+    _currentChannelIndex = _liveChannelQueue.indexWhere((row) => liveId(row) == _currentChannelId);
+  }
+
+  Future<void> _rememberLiveChannel() async {
+    // Admin previews without browsing packages do not overwrite last viewing.
+    if ((!widget.liveTvCinemaMode && _livePackages.isEmpty) || _currentChannelId.isEmpty) return;
+    var package = _selectedLivePackageId;
+    if (!_liveCatalogue.channelsFor(package).any((row) => liveId(row) == _currentChannelId)) {
+      for (final row in _liveCatalogue.allVisibleChannels) {
+        if (liveId(row) == _currentChannelId) {
+          package = row['_live_package_id']?.toString() ?? '';
+          break;
+        }
+      }
+    }
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(liveLastChannelKey(_liveUser), LiveLastChannel(_currentChannelId, package).encode());
+  }
 
   Future<void> _loadLiveHiddenItems() async {
     try {
@@ -6628,6 +6705,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
         _hiddenLiveChannelIds
           ..clear()
           ..addAll((value['channels'] as List? ?? const []).map((e) => e.toString()));
+        _syncFavoritesQueue();
       });
       if (!AuthService.isAdmin && _hiddenLivePackageIds.contains(_selectedLivePackageId)) {
         for (final package in _livePackages) {
@@ -6684,11 +6762,12 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
     try {
       final prefs = await SharedPreferences.getInstance();
       final saved = prefs.getStringList(_liveFavoritesKey) ?? const <String>[];
-      if (!mounted) return;
+      if (!mounted || _liveFavoritesChanged) return;
       setState(() {
         _favoriteLiveChannelIds
           ..clear()
           ..addAll(saved);
+        _syncFavoritesQueue();
       });
     } catch (_) {}
   }
@@ -6697,12 +6776,14 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
     final id = valueOf(channel['id']).trim();
     if (id.isEmpty) return;
     final added = !_favoriteLiveChannelIds.contains(id);
+    _liveFavoritesChanged = true;
     setState(() {
       if (added) {
         _favoriteLiveChannelIds.add(id);
       } else {
         _favoriteLiveChannelIds.remove(id);
       }
+      _syncFavoritesQueue();
     });
     try {
       final prefs = await SharedPreferences.getInstance();
@@ -6713,58 +6794,53 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
   }
 
   List<Map<String, dynamic>> get _visibleLiveChannels {
-    final query = _channelSearchQuery.trim().toLowerCase();
-    final allChannels = _livePackageChannels.entries.expand((entry) =>
-        entry.value.map((channel) =>
-            <String, dynamic>{...channel, '_live_package_id': entry.key})).toList();
-    final source = query.isEmpty
-        ? <Map<String, dynamic>>[
-            ...allChannels.where((channel) =>
-                _favoriteLiveChannelIds.contains(valueOf(channel['id']))),
-            ..._liveChannelQueue,
-          ]
-        : allChannels;
-    final seen = <String>{};
-    final items = source.where((channel) {
-      final id = valueOf(channel['id']);
-      if (!seen.add(id)) return false;
-      final packageId = valueOf(channel['_live_package_id'], _selectedLivePackageId);
-      if (!AuthService.isAdmin &&
-          (_hiddenLiveChannelIds.contains(id) || _hiddenLivePackageIds.contains(packageId))) return false;
-      if (query.isEmpty) return true;
-      return valueOf(channel['name']).toLowerCase().contains(query);
-    }).toList();
-    items.sort((a, b) {
-      final aFav = _favoriteLiveChannelIds.contains(valueOf(a['id']));
-      final bFav = _favoriteLiveChannelIds.contains(valueOf(b['id']));
-      return aFav == bFav ? 0 : (aFav ? -1 : 1);
-    });
-    return items;
+    if (_channelSearchQuery.trim().isNotEmpty) return _liveCatalogue.search(_channelSearchQuery);
+    if (_selectedLivePackageId == liveFavoritesPackageId) return _liveCatalogue.channelsFor(liveFavoritesPackageId);
+    return _liveChannelQueue.where((row) => AuthService.isAdmin ||
+        (!_hiddenLiveChannelIds.contains(liveId(row)) &&
+         !_hiddenLivePackageIds.contains(_selectedLivePackageId))).toList();
+  }
+
+  void _closeLiveSearch() {
+    _liveSearchController.clear();
+    _channelSearchQuery = '';
+    _channelSearchOpen = false;
   }
 
   Future<void> _selectLiveChannelFromList(Map<String, dynamic> channel) async {
-    final packageId = valueOf(channel['_live_package_id'], _selectedLivePackageId);
-    if (packageId != _selectedLivePackageId) {
-      final channels = _livePackageChannels[packageId] ?? const <Map<String, dynamic>>[];
-      setState(() {
+    final packageId = channel['_live_package_id']?.toString() ?? _selectedLivePackageId;
+    if (packageId != _selectedLivePackageId && (_failoverInProgress || opening)) return;
+    setState(() {
+      if (packageId != _selectedLivePackageId) {
         _selectedLivePackageId = packageId;
-        _liveChannelQueue = channels.map((e) => Map<String, dynamic>.from(e)).toList();
-      });
-    }
-    final index = _liveChannelQueue.indexWhere((item) => valueOf(item['id']) == valueOf(channel['id']));
+        _liveChannelQueue = _liveCatalogue.channelsFor(packageId);
+        _currentChannelIndex = _liveChannelQueue.indexWhere((row) => liveId(row) == _currentChannelId);
+      }
+      _closeLiveSearch();
+      _compactShowingPackages = false;
+    });
+    final index = _liveChannelQueue.indexWhere((item) => liveId(item) == liveId(channel));
     if (index >= 0) await _selectChannelInPlayer(index);
   }
 
   Future<void> _showLiveChannelActionsFromList(Map<String, dynamic> channel) async {
-    final packageId = valueOf(channel['_live_package_id'], _selectedLivePackageId);
+    if (_failoverInProgress || opening) return;
+    final packageId = channel['_live_package_id']?.toString() ?? _selectedLivePackageId;
+    // Favorites do not have real database links. Keep server management
+    // available but never move/reorder a virtual package in the database.
+    if (packageId == liveFavoritesPackageId) {
+      await _manageLiveChannelServers(channel);
+      return;
+    }
     if (packageId != _selectedLivePackageId) {
-      final channels = _livePackageChannels[packageId] ?? const <Map<String, dynamic>>[];
       setState(() {
         _selectedLivePackageId = packageId;
-        _liveChannelQueue = channels.map((e) => Map<String, dynamic>.from(e)).toList();
+        _liveChannelQueue = _liveCatalogue.channelsFor(packageId);
+        _currentChannelIndex = _liveChannelQueue.indexWhere((row) => liveId(row) == _currentChannelId);
+        _closeLiveSearch();
       });
     }
-    final index = _liveChannelQueue.indexWhere((item) => valueOf(item['id']) == valueOf(channel['id']));
+    final index = _liveChannelQueue.indexWhere((item) => liveId(item) == liveId(channel));
     if (index >= 0) await _showLiveChannelActions(index);
   }
 
@@ -6779,7 +6855,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
       final value = row?['setting_value'];
       if (value is Map && mounted) {
         setState(() {
-          _channelListWidth = (double.tryParse(value['width']?.toString() ?? '') ?? 300).clamp(220, 420).toDouble();
+          _channelListWidth = (double.tryParse(value['width']?.toString() ?? '') ?? 300).clamp(100, 500).toDouble();
           _channelListHeightFactor = (double.tryParse(value['height_factor']?.toString() ?? '') ?? 0.88).clamp(0.55, 0.95).toDouble();
           _channelListFontSize = (double.tryParse(value['font_size']?.toString() ?? '') ?? 14).clamp(11, 22).toDouble();
           _channelListOpacity = (double.tryParse(value['opacity']?.toString() ?? '') ?? 0.95).clamp(0.20, 1).toDouble();
@@ -7379,6 +7455,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
         _failoverInProgress = false;
         _qualityLoading = false;
         _liveWatchdog.reset();
+        if (mounted && _selectedLivePackageId == liveFavoritesPackageId) setState(_syncFavoritesQueue);
         final pending = _pendingLiveChannelId;
         _pendingLiveChannelId = null;
         if (mounted && pending != null) {
@@ -8120,16 +8197,17 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
 
   Future<void> _selectLivePackageInPlayer(String packageId) async {
     if (_failoverInProgress || opening) return;
-    if (!AuthService.isAdmin && _hiddenLivePackageIds.contains(packageId)) return;
-    final nextChannels = (_livePackageChannels[packageId] ?? const <Map<String, dynamic>>[])
-        .where((channel) => AuthService.isAdmin || !_hiddenLiveChannelIds.contains(valueOf(channel['id'])))
-        .toList();
-    if (nextChannels.isEmpty) return;
+    if (packageId != liveFavoritesPackageId && !AuthService.isAdmin && _hiddenLivePackageIds.contains(packageId)) return;
+    final nextChannels = _liveCatalogue.channelsFor(packageId);
     setState(() {
       _selectedLivePackageId = packageId;
-      _liveChannelQueue = nextChannels.map((e) => Map<String, dynamic>.from(e)).toList();
-      _currentChannelIndex = -1;
+      _liveChannelQueue = nextChannels;
+      _currentChannelIndex = nextChannels.indexWhere((row) => liveId(row) == _currentChannelId);
+      _closeLiveSearch();
+      _compactShowingPackages = false;
     });
+    // Empty favorites remain accessible and never switch off the playing channel.
+    if (nextChannels.isEmpty || packageId == liveFavoritesPackageId) return;
     await _selectChannelInPlayer(0);
   }
 
@@ -8186,6 +8264,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
       _qualityLoading = false;
       _dashQualityTracks = const [];
       try { await _savePreferredServer(); } catch (_) {}
+      try { await _rememberLiveChannel(); } catch (_) {}
       if (!mounted) return false;
       setState(() {
         opening = false;
@@ -8293,6 +8372,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
     } finally {
       _failoverInProgress = false;
       _liveWatchdog.reset();
+      if (mounted && _selectedLivePackageId == liveFavoritesPackageId) setState(_syncFavoritesQueue);
       final pending = _pendingLiveChannelId;
       _pendingLiveChannelId = null;
       if (mounted && pending != null) {
@@ -8670,9 +8750,9 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
     controlsTimer?.cancel();
     if (!mounted) return;
     setState(() => controlsVisible = true);
-    if (player.state.playing && !opening && error == null && !controlsLocked) {
+    if (player.state.playing && !opening && error == null && !controlsLocked && !(widget.contentType == 'channel' && _channelListVisible)) {
       controlsTimer = Timer(const Duration(seconds: 4), () {
-        if (mounted && player.state.playing && !seeking) {
+        if (mounted && player.state.playing && !seeking && !(widget.contentType == 'channel' && _channelListVisible)) {
           setState(() => controlsVisible = false);
         }
       });
@@ -8681,8 +8761,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
 
   void _toggleControls() {
     if (widget.liveTvCinemaMode) {
-      setState(() => _channelListVisible = !_channelListVisible);
-      if (_channelListVisible) _showControls();
+      _toggleLivePanel();
       return;
     }
     if (controlsLocked) {
@@ -9082,6 +9161,235 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
     await _open(url);
   }
 
+  bool get _hasLiveChannelList => widget.contentType == 'channel' &&
+      (_liveChannelQueue.isNotEmpty || _livePackages.isNotEmpty || widget.liveTvCinemaMode);
+
+  void _hideLivePanel() {
+    setState(() {
+      _channelListVisible = false;
+      _closeLiveSearch();
+    });
+    _showControls();
+  }
+
+  void _toggleLivePanel() {
+    if (_channelListVisible) {
+      _hideLivePanel();
+    } else {
+      setState(() => _channelListVisible = true);
+      _showControls();
+    }
+  }
+
+  Widget _liveHeaderButton(IconData icon, String tooltip, VoidCallback action) =>
+      SizedBox(width: 40, height: 44, child: IconButton(
+        tooltip: tooltip, padding: EdgeInsets.zero,
+        icon: Icon(icon, color: AppTheme.color('player_button'), size: 23),
+        onPressed: action,
+      ));
+
+  Widget _livePlayerHeader() => SizedBox(
+    height: liveServerHeaderHeight,
+    child: LayoutBuilder(builder: (context, constraints) {
+      final showTitle = constraints.maxWidth >= 480;
+      return Row(
+        textDirection: TextDirection.ltr,
+        children: [
+          if (_hasLiveChannelList)
+            _liveHeaderButton(_channelListVisible ? Icons.menu_open_rounded : Icons.menu_rounded,
+                'قائمة الباقات والقنوات', _toggleLivePanel),
+          Expanded(
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(mainAxisSize: MainAxisSize.min, children: [
+                for (var i = 0; i < _runtimeServers.length; i++) _serverButton(i),
+              ]),
+            ),
+          ),
+          if (showTitle)
+            SizedBox(width: constraints.maxWidth >= 760 ? 145 : 95,
+                child: Text(_currentChannelTitle, maxLines: 1, overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.center, style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.bold))),
+          if (AuthService.isAdmin)
+            _liveHeaderButton(Icons.layers_rounded, 'تعديل طبقات البث لهذه القناة', _editCurrentChannelOverlay),
+          if (!widget.embedded)
+            _liveHeaderButton(Icons.home_rounded, 'الرئيسية', () => Navigator.of(context).popUntil((route) => route.isFirst)),
+          _liveHeaderButton(widget.embedded ? Icons.close_rounded : Icons.arrow_back_rounded,
+              'رجوع', widget.embedded ? (widget.onClose ?? () {}) : () => Navigator.pop(context)),
+        ],
+      );
+    }),
+  );
+
+  Widget _livePanelButton(IconData icon, String tooltip, VoidCallback action) =>
+      SizedBox(width: 30, height: 34, child: IconButton(
+        padding: EdgeInsets.zero, tooltip: tooltip,
+        icon: Icon(icon, size: 20, color: AppTheme.color('player_button')),
+        onPressed: action,
+      ));
+
+  Widget _livePackageList() {
+    final packages = _liveCatalogue.displayPackages;
+    return ListView.builder(
+      padding: const EdgeInsets.symmetric(vertical: 5, horizontal: 4),
+      itemCount: packages.length,
+      itemBuilder: (context, index) {
+        final package = packages[index];
+        final packageId = liveId(package);
+        final favorite = packageId == liveFavoritesPackageId;
+        final active = packageId == _selectedLivePackageId;
+        return Padding(
+          padding: const EdgeInsets.only(bottom: 5),
+          child: Material(
+            color: active ? AppTheme.color('player_channelSelected').withOpacity(0.22)
+                : AppTheme.color('player_channelBackground').withOpacity(0.65),
+            borderRadius: BorderRadius.circular(7),
+            child: InkWell(
+              onTap: () => _selectLivePackageInPlayer(packageId),
+              onLongPress: AuthService.isAdmin && !favorite ? () => _showLivePackageActions(package) : null,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 8),
+                child: Row(children: [
+                  if (favorite) const Padding(padding: EdgeInsetsDirectional.only(end: 4),
+                    child: Icon(Icons.favorite_rounded, color: Colors.redAccent, size: 15)),
+                  Expanded(child: Text(valueOf(package['name'], 'باقة'), maxLines: 2, overflow: TextOverflow.ellipsis,
+                    style: TextStyle(color: active ? AppTheme.color('player_selectedText') : AppTheme.color('player_channelText'),
+                      fontSize: 11, fontWeight: active ? FontWeight.bold : FontWeight.normal))),
+                  if (!favorite && AuthService.isAdmin && _hiddenLivePackageIds.contains(packageId))
+                    const Icon(Icons.visibility_off_rounded, color: Colors.orangeAccent, size: 13),
+                ]),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _liveChannelsList({required bool narrow}) {
+    final visible = _visibleLiveChannels;
+    if (visible.isEmpty) return Center(child: Padding(
+      padding: const EdgeInsets.all(5),
+      child: Text(_channelSearchQuery.trim().isNotEmpty ? 'لا توجد نتائج'
+          : _selectedLivePackageId == liveFavoritesPackageId ? 'المفضلة فارغة' : 'لا توجد قنوات',
+        textAlign: TextAlign.center, style: TextStyle(color: AppTheme.color('player_channelText'), fontSize: 12)),
+    ));
+    return ListView.builder(
+      padding: const EdgeInsets.symmetric(vertical: 2),
+      itemCount: visible.length,
+      itemBuilder: (context, index) {
+        final channel = visible[index];
+        final active = liveId(channel) == _currentChannelId;
+        final favorite = _favoriteLiveChannelIds.contains(liveId(channel));
+        return Material(
+          color: active ? AppTheme.color('player_channelSelected').withOpacity(0.16) : Colors.transparent,
+          child: InkWell(
+            onTap: () => _selectLiveChannelFromList(channel),
+            onLongPress: AuthService.isAdmin ? () => _showLiveChannelActionsFromList(channel) : null,
+            child: Padding(
+              padding: EdgeInsets.symmetric(horizontal: narrow ? 3 : 8, vertical: 2),
+              child: Row(children: [
+                if (!narrow) ...[
+                  Icon(active ? Icons.equalizer_rounded : Icons.play_arrow_rounded,
+                      color: active ? AppTheme.color('player_button') : Colors.white54, size: 18),
+                  const SizedBox(width: 5),
+                ],
+                Expanded(
+                  child: Text(valueOf(channel['name'], 'قناة ${index + 1}'),
+                    maxLines: narrow ? 2 : 1, overflow: TextOverflow.ellipsis,
+                    style: TextStyle(color: active ? AppTheme.color('player_selectedText') : AppTheme.color('player_channelText'),
+                      fontSize: _channelListFontSize, fontWeight: active ? FontWeight.bold : FontWeight.w500)),
+                ),
+                SizedBox(width: 30, height: 34, child: IconButton(
+                  tooltip: favorite ? 'إزالة من المفضلة' : 'إضافة للمفضلة',
+                  padding: EdgeInsets.zero,
+                  onPressed: () => _toggleLiveFavorite(channel),
+                  icon: Icon(favorite ? Icons.favorite_rounded : Icons.favorite_border_rounded,
+                      color: favorite ? Colors.redAccent : AppTheme.color('player_button'), size: 19),
+                )),
+                if (!narrow && AuthService.isAdmin && _hiddenLiveChannelIds.contains(liveId(channel)))
+                  const Icon(Icons.visibility_off_rounded, color: Colors.orangeAccent, size: 13),
+              ]),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _liveChannelPanel() => LayoutBuilder(
+    builder: (context, constraints) {
+      final twoColumns = widget.liveTvCinemaMode && constraints.maxWidth >= livePanelTwoColumnWidth;
+      final compact = !twoColumns;
+      final showPackages = compact && widget.liveTvCinemaMode && _compactShowingPackages && !_channelSearchOpen;
+      return Material(
+        color: AppTheme.color('player_channelBackground').withOpacity(_channelListOpacity),
+        elevation: 12,
+        child: Column(children: [
+          Wrap(
+            spacing: 1, runSpacing: 0, alignment: WrapAlignment.center,
+            children: [
+              _livePanelButton(_channelSearchOpen ? Icons.search_off_rounded : Icons.search_rounded, 'بحث',
+                () => setState(() {
+                  if (_channelSearchOpen) { _closeLiveSearch(); }
+                  else { _channelSearchOpen = true; _compactShowingPackages = false; }
+                })),
+              if (widget.liveTvCinemaMode && compact)
+                _livePanelButton(showPackages ? Icons.list_rounded : Icons.folder_rounded,
+                    showPackages ? 'عرض القنوات' : 'عرض الباقات', () => setState(() {
+                  _closeLiveSearch();
+                  _compactShowingPackages = !showPackages;
+                })),
+              if (AuthService.isAdmin)
+                SizedBox(width: 30, height: 34, child: PopupMenuButton<String>(
+                  tooltip: 'إدارة الباقات والقنوات', color: AppTheme.color('player_channelBackground'),
+                  padding: EdgeInsets.zero,
+                  icon: Icon(Icons.add_circle_outline_rounded, size: 20, color: AppTheme.color('player_button')),
+                  onSelected: (value) {
+                    if (value == 'package') _addLivePackageFromPlayer();
+                    if (value == 'channel') _addLiveChannelFromPlayer();
+                    if (value == 'order') _reorderLivePackages();
+                  },
+                  itemBuilder: (_) => const [
+                    PopupMenuItem(value: 'package', child: Text('إضافة باقة', style: TextStyle(color: Colors.white))),
+                    PopupMenuItem(value: 'channel', child: Text('إضافة قناة', style: TextStyle(color: Colors.white))),
+                    PopupMenuItem(value: 'order', child: Text('ترتيب الباقات', style: TextStyle(color: Colors.white))),
+                  ],
+                )),
+              _livePanelButton(Icons.close_rounded, 'إغلاق', _hideLivePanel),
+            ],
+          ),
+          if (_channelSearchOpen)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(4, 2, 4, 4),
+              child: TextField(
+                controller: _liveSearchController,
+                autofocus: true,
+                onChanged: (value) => setState(() => _channelSearchQuery = value),
+                style: const TextStyle(color: Colors.white, fontSize: 12),
+                decoration: InputDecoration(
+                  hintText: 'بحث عن قناة', hintStyle: const TextStyle(color: Colors.white54, fontSize: 11),
+                  isDense: true, filled: true, fillColor: Colors.white.withOpacity(0.07),
+                  contentPadding: const EdgeInsets.symmetric(vertical: 8, horizontal: 5),
+                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(7), borderSide: BorderSide.none),
+                ),
+              ),
+            ),
+          Divider(height: 1, color: AppTheme.color('player_divider')),
+          Expanded(
+            child: twoColumns
+                ? Row(textDirection: TextDirection.ltr, children: [
+                    SizedBox(width: (constraints.maxWidth * .30).clamp(90.0, 132.0).toDouble(), child: _livePackageList()),
+                    VerticalDivider(width: 1, color: AppTheme.color('player_divider')),
+                    Expanded(child: _liveChannelsList(narrow: constraints.maxWidth < 340)),
+                  ])
+                : showPackages ? _livePackageList() : _liveChannelsList(narrow: constraints.maxWidth < 220),
+          ),
+        ]),
+      );
+    },
+  );
+
   Widget _serverButton(int index) {
     final active = index == currentServerIndex;
     final name = _serverDisplayName(_runtimeServers[index], index);
@@ -9098,8 +9406,8 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
             customBorder: const CircleBorder(),
             onTap: () => _switchServer(index),
             child: SizedBox(
-              width: 36,
-              height: 36,
+              width: widget.contentType == 'channel' ? 43 : 36,
+              height: widget.contentType == 'channel' ? 43 : 36,
               child: Center(
                 child: Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 2),
@@ -9111,7 +9419,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
                         color: active
                             ? AppTheme.color('player_serverSelectedText')
                             : AppTheme.color('player_serverText'),
-                        fontSize: 12,
+                        fontSize: widget.contentType == 'channel' ? 13 : 12,
                         fontWeight: FontWeight.bold,
                       ),
                     ),
@@ -9189,6 +9497,7 @@ void _toggleControlsLock() {
   void dispose() {
     controlsTimer?.cancel();
     _liveWatchdogTimer?.cancel();
+    _liveSearchController.dispose();
     _playbackErrorSubscription?.cancel();
     _positionSubscription?.cancel();
     _tracksSubscription?.cancel();
@@ -9203,10 +9512,17 @@ void _toggleControlsLock() {
 
   @override
   Widget build(BuildContext context) {
+    final media = MediaQuery.of(context);
+    final live = widget.contentType == 'channel';
+    final panelVisible = _hasLiveChannelList && _channelListVisible;
+    final showPlayerControls = controlsVisible || (live && panelVisible);
+    final panelWidth = livePanelWidth(_channelListWidth, media.size.width - media.padding.horizontal - 4);
+    final headerBottom = media.padding.top + liveServerHeaderHeight + 4;
     return Directionality(
       textDirection: appLocaleNotifier.value.languageCode == 'ar' ? TextDirection.rtl : TextDirection.ltr,
       child: Scaffold(
         backgroundColor: AppTheme.color('player_background'),
+        resizeToAvoidBottomInset: live ? false : null,
         body: GestureDetector(
                 behavior: HitTestBehavior.opaque,
                 onTap: _toggleControls,
@@ -9289,10 +9605,10 @@ void _toggleControlsLock() {
                       )
                     else
                       AnimatedOpacity(
-                        opacity: controlsVisible ? 1 : 0,
+                        opacity: showPlayerControls ? 1 : 0,
                         duration: const Duration(milliseconds: 250),
                         child: IgnorePointer(
-                          ignoring: !controlsVisible,
+                          ignoring: !showPlayerControls,
                           child: Container(
                             decoration: const BoxDecoration(
                               gradient: LinearGradient(
@@ -9311,7 +9627,7 @@ void _toggleControlsLock() {
                             child: SafeArea(
                               child: Column(
                                 children: [
-                                  SizedBox(
+                                  if (live) _livePlayerHeader() else SizedBox(
                                     height: 50,
                                     child: Stack(
                                       children: [
@@ -9601,206 +9917,30 @@ void _toggleControlsLock() {
                           ),
                         ),
                       ),
-                    if (_channelListVisible && _liveChannelQueue.isNotEmpty)
-                      Positioned.fill(
+                    // Both the dimming touch layer and the channel panel
+                    // begin below the server header, leaving every server
+                    // visible and tappable for the entire time the list is open.
+                    if (panelVisible)
+                      Positioned(
+                        top: headerBottom, bottom: 0, left: 0, right: 0,
                         child: GestureDetector(
-                          onTap: () => setState(() => _channelListVisible = false),
+                          onTap: _hideLivePanel,
                           child: Container(color: Colors.black45),
                         ),
                       ),
-                    AnimatedPositioned(
-                      duration: const Duration(milliseconds: 220),
-                      curve: Curves.easeOutCubic,
-                      left: _channelListVisible && _liveChannelQueue.isNotEmpty
-                          ? 0
-                          : -MediaQuery.sizeOf(context).width,
-                      top: _channelListVisible
-                          ? MediaQuery.sizeOf(context).height * (1 - _channelListHeightFactor) / 2
-                          : 0,
-                      bottom: _channelListVisible
-                          ? MediaQuery.sizeOf(context).height * (1 - _channelListHeightFactor) / 2
-                          : 0,
-                      width: (widget.liveTvCinemaMode ? _channelListWidth * 1.6 : _channelListWidth).clamp(220.0, MediaQuery.sizeOf(context).width * 0.92).toDouble(),
-                      child: IgnorePointer(
-                        ignoring: !_channelListVisible || _liveChannelQueue.isEmpty,
-                        child: Material(
-                          color: AppTheme.color('player_channelBackground').withOpacity(_channelListOpacity),
-                          elevation: 18,
-                          child: SafeArea(
-                            child: Column(
-                              children: [
-                                Padding(
-                                  padding: const EdgeInsets.fromLTRB(14, 12, 10, 10),
-                                  child: Row(
-                                    children: [
-                                      Icon(Icons.live_tv_rounded, color: AppTheme.color('player_button'), size: 21),
-                                      const SizedBox(width: 9),
-                                      Expanded(
-                                        child: Text(
-                                          appText('قنوات الباقة', 'Package Channels', 'Paket Kanalları'),
-                                          style: const TextStyle(
-                                            color: Colors.white,
-                                            fontSize: 15,
-                                            fontWeight: FontWeight.bold,
-                                          ),
-                                        ),
-                                      ),
-                                      if (AuthService.isAdmin)
-                                        PopupMenuButton<String>(
-                                          tooltip: 'إضافة', color: AppTheme.color('player_channelBackground'),
-                                          icon: Icon(Icons.add_circle_outline_rounded, color: AppTheme.color('player_button')),
-                                          onSelected: (value) { if (value == 'package') _addLivePackageFromPlayer(); if (value == 'channel') _addLiveChannelFromPlayer(); },
-                                          itemBuilder: (_) => const [
-                                            PopupMenuItem(value: 'package', child: Text('إضافة باقة', style: TextStyle(color: Colors.white))),
-                                            PopupMenuItem(value: 'channel', child: Text('إضافة قناة', style: TextStyle(color: Colors.white))),
-                                          ],
-                                        ),
-                                      IconButton(
-                                        tooltip: appText('إغلاق', 'Close', 'Kapat'),
-                                        onPressed: () => setState(() => _channelListVisible = false),
-                                        icon: const Icon(Icons.close_rounded, color: Colors.white70),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                                Divider(height: 1, color: AppTheme.color('player_divider')),
-                                Padding(
-                                  padding: const EdgeInsets.fromLTRB(10, 8, 10, 4),
-                                  child: TextField(
-                                    onChanged: (value) => setState(() => _channelSearchQuery = value),
-                                    style: const TextStyle(color: Colors.white, fontSize: 13),
-                                    decoration: InputDecoration(
-                                      hintText: 'ابحث عن قناة ضمن جميع الباقات...',
-                                      hintStyle: const TextStyle(color: Colors.white54, fontSize: 12),
-                                      prefixIcon: Icon(Icons.search_rounded, color: AppTheme.color('player_button'), size: 20),
-                                      isDense: true,
-                                      filled: true,
-                                      fillColor: Colors.white.withOpacity(0.07 * _channelListOpacity),
-                                      contentPadding: const EdgeInsets.symmetric(vertical: 9, horizontal: 10),
-                                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(9), borderSide: BorderSide.none),
-                                    ),
-                                  ),
-                                ),
-                                Expanded(
-                                  child: Row(
-                                    textDirection: TextDirection.ltr,
-                                    children: [
-                                      if (widget.liveTvCinemaMode && _livePackages.isNotEmpty)
-                                        SizedBox(
-                                          width: 132,
-                                          child: ListView(
-                                            padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 5),
-                                            children: [
-                                              if (AuthService.isAdmin)
-                                                TextButton.icon(
-                                                  onPressed: _reorderLivePackages,
-                                                  icon: Icon(Icons.swap_vert, color: AppTheme.color('player_button'), size: 18),
-                                                  label: const Text('ترتيب الباقات', style: TextStyle(fontSize: 11, color: Colors.white)),
-                                                ),
-                                              ..._livePackages.where((package) => AuthService.isAdmin || !_hiddenLivePackageIds.contains(valueOf(package['id']))).map((package) {
-                                              final packageId = package['id']?.toString() ?? '';
-                                              final activePackage = packageId == _selectedLivePackageId;
-                                              return Padding(
-                                                padding: const EdgeInsets.only(bottom: 6),
-                                                child: Material(
-                                                  color: activePackage ? AppTheme.color('player_channelSelected').withOpacity(0.22 * _channelListOpacity) : AppTheme.color('player_channelBackground').withOpacity(0.65 * _channelListOpacity),
-                                                  borderRadius: BorderRadius.circular(7),
-                                                  child: InkWell(
-                                                    onTap: () => _selectLivePackageInPlayer(packageId),
-                                                    onLongPress: AuthService.isAdmin ? () => _showLivePackageActions(package) : null,
-                                                    child: Padding(
-                                                      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 6),
-                                                      child: Row(
-                                                        children: [
-                                                          Expanded(child: Text(package['name']?.toString() ?? 'باقة', maxLines: 2, overflow: TextOverflow.ellipsis,
-                                                            style: TextStyle(color: activePackage ? AppTheme.color('player_selectedText') : AppTheme.color('player_channelText'), fontSize: 11, fontWeight: activePackage ? FontWeight.bold : FontWeight.normal))),
-                                                          if (AuthService.isAdmin && _hiddenLivePackageIds.contains(packageId))
-                                                            const Icon(Icons.visibility_off_rounded, color: Colors.orangeAccent, size: 14),
-                                                        ],
-                                                      ),
-                                                    ),
-                                                  ),
-                                                ),
-                                              );
-                                            }),
-                                            ],
-                                          ),
-                                        ),
-                                      if (widget.liveTvCinemaMode)
-                                        VerticalDivider(width: 1, color: AppTheme.color('player_divider')),
-                                      Expanded(
-                                        child: ListView.separated(
-                                          padding: const EdgeInsets.symmetric(vertical: 2),
-                                          itemCount: _visibleLiveChannels.length,
-                                    separatorBuilder: (_, __) => const SizedBox.shrink(),
-                                    itemBuilder: (context, index) {
-                                      final channel = _visibleLiveChannels[index];
-                                      final active = valueOf(channel['id']) == _currentChannelId;
-                                      final channelName = valueOf(
-                                        channel['name'],
-                                        appText('قناة ${index + 1}', 'Channel ${index + 1}', 'Kanal ${index + 1}'),
-                                      );
-                                      return Material(
-                                        color: active ? AppTheme.color('player_channelSelected').withOpacity(0.16 * _channelListOpacity) : Colors.transparent,
-                                        child: InkWell(
-                                          onTap: () => _selectLiveChannelFromList(channel),
-                                          onLongPress: AuthService.isAdmin ? () => _showLiveChannelActionsFromList(channel) : null,
-                                          child: Padding(
-                                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
-                                            child: Row(
-                                              children: [
-                                                if (active)
-                                                  Icon(Icons.equalizer_rounded, color: AppTheme.color('player_button'), size: 19)
-                                                else
-                                                  const Icon(Icons.play_arrow_rounded, color: Colors.white54, size: 19),
-                                                const SizedBox(width: 10),
-                                                Expanded(
-                                                  child: Text(
-                                                    channelName,
-                                                    maxLines: 1,
-                                                    overflow: TextOverflow.ellipsis,
-                                                    style: TextStyle(
-                                                      color: active ? AppTheme.color('player_selectedText') : AppTheme.color('player_channelText'),
-                                                      fontSize: _channelListFontSize,
-                                                      fontWeight: active ? FontWeight.bold : FontWeight.w500,
-                                                    ),
-                                                  ),
-                                                ),
-                                                IconButton(
-                                                  tooltip: _favoriteLiveChannelIds.contains(valueOf(channel['id'])) ? 'إزالة من المفضلة' : 'إضافة للمفضلة',
-                                                  visualDensity: VisualDensity.compact,
-                                                  onPressed: () => _toggleLiveFavorite(channel),
-                                                  icon: Icon(
-                                                    _favoriteLiveChannelIds.contains(valueOf(channel['id'])) ? Icons.star_rounded : Icons.star_border_rounded,
-                                                    color: AppTheme.color('player_button'),
-                                                    size: 19,
-                                                  ),
-                                                ),
-                                                if (AuthService.isAdmin && _hiddenLiveChannelIds.contains(valueOf(channel['id'])))
-                                                  const Icon(Icons.visibility_off_rounded, color: Colors.orangeAccent, size: 15),
-                                                if (active)
-                                                  Container(
-                                                    width: 6,
-                                                    height: 6,
-                                                    decoration: BoxDecoration(color: AppTheme.color('player_button'), shape: BoxShape.circle),
-                                                  ),
-                                              ],
-                                            ),
-                                          ),
-                                        ),
-                                      );
-                                          },
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
+                    if (_hasLiveChannelList)
+                      AnimatedPositioned(
+                        duration: const Duration(milliseconds: 220),
+                        curve: Curves.easeOutCubic,
+                        left: panelVisible ? media.padding.left : -panelWidth - media.padding.left - 8,
+                        top: livePanelTop(media.size.height, media.padding.top, _channelListHeightFactor),
+                        bottom: (media.size.height * (1 - _channelListHeightFactor) / 2),
+                        width: panelWidth,
+                        child: IgnorePointer(
+                          ignoring: !panelVisible,
+                          child: _liveChannelPanel(),
                         ),
                       ),
-                    ),
                     if (_welcomeVisible)
                       Positioned.fill(
                         child: Material(

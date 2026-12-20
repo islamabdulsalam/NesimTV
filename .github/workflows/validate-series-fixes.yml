@@ -22,6 +22,9 @@ on:
       - 'test/xtream_catalog_test.dart'
       - 'lib/live_failover.dart'
       - 'test/live_failover_test.dart'
+      - 'test/live_catalogue_test.dart'
+      - 'lib/live_catalogue.dart'
+      - 'lib/admin_page.dart'
 permissions:
   contents: read
 jobs:
@@ -36,7 +39,7 @@ jobs:
           cache: true
       - run: flutter pub get
       - run: flutter analyze --no-fatal-warnings --no-fatal-infos
-      - run: flutter test test/akwam_test.dart test/series_repair_and_similarity_test.dart test/package_order_test.dart test/xtream_catalog_test.dart test/live_failover_test.dart
+      - run: flutter test test/akwam_test.dart test/series_repair_and_similarity_test.dart test/package_order_test.dart test/xtream_catalog_test.dart test/live_failover_test.dart test/live_catalogue_test.dart
 
   xtream-db:
     runs-on: ubuntu-24.04
