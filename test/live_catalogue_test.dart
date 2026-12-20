@@ -76,6 +76,58 @@ void main() {
     expect(livePanelWidth(500, 320), 320);
     expect(livePanelWidth(100, 80), 80);
   });
+  test('independent widths show both lists even at their minimum', () {
+    final min = const LivePanelWidths(packageWidth: 100, channelWidth: 100).fit(800, hasPackages: true);
+    expect(min.twoColumns, isTrue);
+    expect(min.width, 201);
+    expect(min.packageWidth, 100);
+    expect(min.channelWidth, 100);
+    final exact = const LivePanelWidths(packageWidth: 120, channelWidth: 250).fit(800, hasPackages: true);
+    expect(exact.width, 371);
+    expect(exact.packageWidth, 120);
+    expect(exact.channelWidth, 250);
+    final changedPackage = const LivePanelWidths(packageWidth: 300, channelWidth: 250).fit(800, hasPackages: true);
+    expect(changedPackage.packageWidth, 300);
+    expect(changedPackage.channelWidth, 250);
+    final changedChannel = const LivePanelWidths(packageWidth: 120, channelWidth: 400).fit(800, hasPackages: true);
+    expect(changedChannel.packageWidth, 120);
+    expect(changedChannel.channelWidth, 400);
+    final max = const LivePanelWidths(packageWidth: 500, channelWidth: 500).fit(1200, hasPackages: true);
+    expect(max.width, 1001);
+  });
+  test('small viewport retains both lists until they genuinely cannot fit', () {
+    final asymmetric = const LivePanelWidths(packageWidth: 100, channelWidth: 500).fit(400, hasPackages: true);
+    expect(asymmetric.packageWidth, 100);
+    expect(asymmetric.channelWidth, 299);
+    expect(asymmetric.width, 400);
+    final both = const LivePanelWidths(packageWidth: 500, channelWidth: 500).fit(600, hasPackages: true);
+    expect(both.twoColumns, isTrue);
+    expect(both.packageWidth, closeTo(299.5, .001));
+    expect(both.channelWidth, closeTo(299.5, .001));
+    expect(both.width, 600);
+    final compact = const LivePanelWidths().fit(180, hasPackages: true);
+    expect(compact.twoColumns, isFalse);
+    expect(compact.width, 180);
+    final standalone = const LivePanelWidths(packageWidth: 500, channelWidth: 160).fit(800, hasPackages: false);
+    expect(standalone.twoColumns, isFalse);
+    expect(standalone.width, 160);
+  });
+  test('old width migrates safely and new widths persist separately', () {
+    final old = LivePanelWidths.fromSettings({'width': 300});
+    expect(old.packageWidth, 100);
+    expect(old.channelWidth, 199);
+    final migrated = LivePanelWidths.fromSettings({'width': 100});
+    expect(migrated.packageWidth, 100);
+    expect(migrated.channelWidth, 100);
+    final settings = const LivePanelWidths(packageWidth: 150, channelWidth: 450).toSettings();
+    expect(settings['width'], 500);
+    final read = LivePanelWidths.fromSettings(settings);
+    expect(read.packageWidth, 150);
+    expect(read.channelWidth, 450);
+    final invalid = LivePanelWidths.fromSettings({'package_width': 'NaN', 'channel_width': 999});
+    expect(invalid.packageWidth, 120);
+    expect(invalid.channelWidth, 500);
+  });
   test('channel list begins below the live server header even at maximum height', () {
     for (final factor in [.55, .88, .95]) {
       expect(livePanelTop(390, 16, factor), greaterThanOrEqualTo(16 + liveServerHeaderHeight + 4));

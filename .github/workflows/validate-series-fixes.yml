@@ -4,6 +4,8 @@ on:
     branches:
       - work/shamtv-repair-regular-20261220
       - work/shamtv-repair-plus-20261220
+      - work/shamtv-widths-regular-20261220
+      - work/shamtv-widths-plus-20261220
   pull_request:
     paths:
       - 'lib/similar*'
@@ -39,7 +41,7 @@ jobs:
           cache: true
       - run: flutter pub get
       - run: flutter analyze --no-fatal-warnings --no-fatal-infos
-      - run: flutter test test/akwam_test.dart test/series_repair_and_similarity_test.dart test/package_order_test.dart test/xtream_catalog_test.dart test/live_failover_test.dart test/live_catalogue_test.dart
+      - run: flutter test test/akwam_test.dart test/series_repair_and_similarity_test.dart test/package_order_test.dart test/xtream_catalog_test.dart test/live_failover_test.dart test/live_catalogue_test.dart test/episode_identity_and_overlay_test.dart
 
   xtream-db:
     runs-on: ubuntu-24.04
@@ -66,6 +68,7 @@ jobs:
       - uses: actions/checkout@v5
       - run: psql -v ON_ERROR_STOP=1 -f supabase/tests/xtream_fixture.sql
       - run: psql -v ON_ERROR_STOP=1 -f supabase/pending/xtream_catalog_v2.sql
+      - run: psql -v ON_ERROR_STOP=1 -f supabase/migrations/20261220083157_xtream_mapping_delete_permission.sql
       - run: psql -v ON_ERROR_STOP=1 -f supabase/tests/xtream_assertions.sql
   xtream-proxy:
     runs-on: ubuntu-24.04

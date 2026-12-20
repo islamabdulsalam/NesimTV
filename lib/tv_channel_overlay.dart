@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'transparent_overlay_image.dart';
 
 const String _overlayBucket = 'tv-channel-overlays';
 
@@ -186,8 +187,8 @@ class TvChannelOverlayLayer extends StatelessWidget {
     final actualWidth = (width * viewportWidth).clamp(1.0, viewportWidth).toDouble();
     final actualHeight = (height * viewportHeight).clamp(1.0, viewportHeight).toDouble();
     final child = item['type']=='blur' ? _blurRegion(item,viewportWidth) : item['type'] == 'image'
-        ? Image.network(item['url']?.toString() ?? '', fit: BoxFit.contain,
-            errorBuilder: (_, __, ___) => const SizedBox.shrink())
+        ? TransparentOverlayImage.network(item['url']?.toString() ?? '',
+            opacity: opacity, removeBlackBackground: item['remove_black_background'] != false)
         : FittedBox(
             fit: BoxFit.scaleDown,
             child: Text(item['text']?.toString() ?? '', maxLines: 2,
@@ -201,7 +202,7 @@ class TvChannelOverlayLayer extends StatelessWidget {
             ),
           );
     return Positioned(left: left, top: top, width: actualWidth, height: actualHeight,
-      child: Opacity(opacity: opacity, child: child));
+      child: item['type'] == 'image' ? child : Opacity(opacity: opacity, child: child));
   }
 }
 
@@ -305,7 +306,7 @@ class _TvChannelOverlayEditorPageState extends State<TvChannelOverlayEditorPage>
       if (!mounted) return;
       setState(() {
         _items.add({'id':'image-${DateTime.now().microsecondsSinceEpoch}','type':'image','url':url,
-          'x':.72,'y':.05,'w':.18,'h':.18,'opacity':1.0,'visible':true});
+          'x':.72,'y':.05,'w':.18,'h':.18,'opacity':1.0,'visible':true,'remove_black_background':true});
         _selected = _items.length - 1;
       });
       _syncPreview();
@@ -387,6 +388,7 @@ class _TvChannelOverlayEditorPageState extends State<TvChannelOverlayEditorPage>
                           width: _n(_items[i]['w'], .18) * size.width,
                           height: _n(_items[i]['h'], .12) * size.height,
                           child: GestureDetector(
+                            behavior: HitTestBehavior.translucent,
                             onPanUpdate: _preview
                                 ? null
                                 : (details) {
@@ -400,16 +402,13 @@ class _TvChannelOverlayEditorPageState extends State<TvChannelOverlayEditorPage>
                                     ? Border.all(color: const Color(0xFFD6AC55), width: 2)
                                     : null,
                               ),
-                              child: Opacity(
+                              child: _items[i]['type'] == 'image'
+                                  ? TransparentOverlayImage.network(_items[i]['url'].toString(),
+                                      opacity: _n(_items[i]['opacity'], 1),
+                                      removeBlackBackground: _items[i]['remove_black_background'] != false)
+                                  : Opacity(
                                 opacity: _n(_items[i]['opacity'], 1).clamp(0.0, 1.0).toDouble(),
-                                child: _items[i]['type']=='blur' ? _blurRegion(_items[i],size.width) : _items[i]['type'] == 'image'
-                                    ? Image.network(
-                                        _items[i]['url'].toString(),
-                                        fit: BoxFit.contain,
-                                        errorBuilder: (_, __, ___) =>
-                                            const Icon(Icons.broken_image, color: Colors.white),
-                                      )
-                                    : FittedBox(
+                                child: _items[i]['type']=='blur' ? _blurRegion(_items[i],size.width) : FittedBox(
                                         fit: BoxFit.scaleDown,
                                         child: Text(
                                           _items[i]['text']?.toString() ?? '',
@@ -603,6 +602,14 @@ class _TvChannelOverlayEditorPageState extends State<TvChannelOverlayEditorPage>
                       else
                       _slider('الشفافية', _n(item['opacity'], 1), .1, 1,
                         (v) { setState(() => item['opacity'] = v); _syncPreview(); }),
+                      if (item['type']=='image')
+                        SwitchListTile(
+                          dense: true,
+                          contentPadding: EdgeInsets.zero,
+                          title: const Text('إزالة الخلفية السوداء',style: TextStyle(color: Colors.white,fontSize:12)),
+                          value: item['remove_black_background'] != false,
+                          onChanged: (v) { setState(() => item['remove_black_background'] = v); _syncPreview(); },
+                        ),
                       if (isText)
                         _slider('حجم الخط', _n(item['fontSize'], 24), 10, 72,
                           (v) { setState(() => item['fontSize'] = v); _syncPreview(); }),
