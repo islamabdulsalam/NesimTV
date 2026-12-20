@@ -9564,7 +9564,7 @@ void _toggleControlsLock() {
                                     },
                                   ),
                                   const Spacer(),
-                                  Padding(
+                                  if (widget.contentType != 'channel') Padding(
                                     padding: const EdgeInsets.fromLTRB(22, 0, 22, 12),
                                     child: StreamBuilder<Duration>(
                                       stream: player.stream.position,
