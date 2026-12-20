@@ -1,6 +1,7 @@
 import 'live_request_parser.dart';
 import 'live_audio_url.dart';
 import 'catalogue_order.dart';
+import 'live_name_format.dart';
 import 'package:flutter/material.dart';
 
 import 'admin_auth_service.dart' show AuthService;
@@ -787,7 +788,7 @@ class _PackageEditorDialogState extends State<_PackageEditorDialog> {
   @override
   void initState() {
     super.initState();
-    _nameController = TextEditingController(text: widget.initialName);
+    _nameController = TextEditingController(text: uppercaseEnglishName(widget.initialName));
     _orderController = TextEditingController(text: widget.initialOrder);
   }
 
@@ -799,7 +800,7 @@ class _PackageEditorDialogState extends State<_PackageEditorDialog> {
   }
 
   void _save() {
-    final name = _nameController.text.trim();
+    final name = uppercaseEnglishName(_nameController.text.trim());
     if (name.isEmpty) return;
     Navigator.of(context).pop({
       'name': name,
@@ -824,6 +825,7 @@ class _PackageEditorDialogState extends State<_PackageEditorDialog> {
           children: [
             TextField(
               controller: _nameController,
+              inputFormatters: const [UppercaseEnglishNameFormatter()],
               autofocus: true,
               style: TextStyle(color: AppTheme.text),
               decoration: InputDecoration(

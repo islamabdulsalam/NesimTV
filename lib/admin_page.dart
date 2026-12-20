@@ -1,5 +1,6 @@
 import 'live_request_parser.dart';
 import 'live_audio_url.dart';
+import 'live_name_format.dart';
 import 'xtream_import.dart';
 import 'shamtv_background_import_service.dart' show ShamTVBackgroundImportService;
 
@@ -2542,7 +2543,7 @@ class _AdminPageState extends State<AdminPage> {
   }) async {
     final isSeries = section == 'series';
     final titleController = TextEditingController(
-      text: existing?[isSeries ? 'title' : 'name']?.toString() ?? '',
+      text: isSeries ? (existing?['title']?.toString() ?? '') : uppercaseEnglishName(existing?['name']?.toString() ?? ''),
     );
     final posterController = TextEditingController(
       text: existing?[isSeries ? 'poster_url' : 'logo_url']?.toString() ?? '',
@@ -2630,7 +2631,7 @@ final result = await showDialog<Map<String, dynamic>>(
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    adminField(titleController, isSeries ? 'اسم المسلسل' : 'اسم القناة', required: true),
+                    adminField(titleController, isSeries ? 'اسم المسلسل' : 'اسم القناة', required: true, uppercaseEnglish: !isSeries),
                     if (isSeries) ...[
                       adminField(pageUrlController, 'رابط صفحة المسلسل من أي موقع'),
                       SizedBox(
@@ -2949,7 +2950,7 @@ final result = await showDialog<Map<String, dynamic>>(
                     return;
                   }
                   final data = <String, dynamic>{
-                    (isSeries ? 'title' : 'name'): titleController.text.trim(),
+                    (isSeries ? 'title' : 'name'): isSeries ? titleController.text.trim() : uppercaseEnglishName(titleController.text.trim()),
                     (isSeries ? 'poster_url' : 'logo_url'): posterController.text.trim().isEmpty ? null : posterController.text.trim(),
                     'category': categoryController.text.trim().isEmpty ? null : categoryController.text.trim(),
                     'is_published': true,
@@ -6032,6 +6033,7 @@ final result = await showDialog<Map<String, dynamic>>(
     int maxLines = 1,
     TextInputType? keyboard,
     bool required = false,
+    bool uppercaseEnglish = false,
   }) {
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
@@ -6039,6 +6041,7 @@ final result = await showDialog<Map<String, dynamic>>(
         controller: controller,
         maxLines: maxLines,
         keyboardType: keyboard,
+        inputFormatters: uppercaseEnglish ? const [UppercaseEnglishNameFormatter()] : null,
         textDirection: TextDirection.rtl,
         style: TextStyle(
           color: adminText,

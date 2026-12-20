@@ -7,6 +7,10 @@ on:
       - work/shamtv-auto-plus-20261220
     paths:
       - '.github/workflows/build-staged-sham-tv.yml'
+      - 'lib/main.dart'
+      - 'lib/live_name_format.dart'
+      - 'lib/admin_page.dart'
+      - 'lib/admin_packages_page.dart'
   workflow_dispatch:
 
 permissions:
