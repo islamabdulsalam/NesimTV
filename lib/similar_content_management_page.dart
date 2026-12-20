@@ -1,4 +1,5 @@
 import 'season_numbers.dart';
+import 'similar_families.dart';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'admin_auth_service.dart';
@@ -19,6 +20,7 @@ class _SimilarContentManagementPageState extends State<SimilarContentManagementP
   List<Map<String, dynamic>> _groups = [];
   final Set<String> _selected = <String>{};
   final Map<String, int> _seasonNumbers = <String, int>{};
+  final Map<String, Set<int>> _seasonLists = {};
 
   Color get _bg => const Color(0xFF101010);
   Color get _panel => const Color(0xFF1C1C1C);
@@ -30,18 +32,7 @@ class _SimilarContentManagementPageState extends State<SimilarContentManagementP
     _load();
   }
 
-  String _normalize(String value) {
-    final digits = normalizeSeasonWords(value).replaceAll('٠','0').replaceAll('١','1').replaceAll('٢','2')
-      .replaceAll('٣','3').replaceAll('٤','4').replaceAll('٥','5').replaceAll('٦','6')
-      .replaceAll('٧','7').replaceAll('٨','8').replaceAll('٩','9');
-    return digits.toLowerCase().replaceAll(RegExp(r'[\u064B-\u065F\u0670]'),'')
-      .replaceAll('أ','ا').replaceAll('إ','ا').replaceAll('آ','ا')
-      .replaceAll('ى','ي').replaceAll('ة','ه').replaceAll('ـ','')
-      .replaceAll(RegExp(r'[\s._-]*(?:الموسم|موسم|season|sezon|الجزء|جزء|part)\s*[-_:#.]?\s*(?:الاول|الاولى|الثاني|الثانية|الثالث|الثالثة|الرابع|الرابعة|الخامس|الخامسة|السادس|السابعة|السابع|الثامن|الثامنة|التاسع|التاسعة|العاشر|العاشرة|first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|\d{1,3})',caseSensitive:false),'')
-      .replaceAll(RegExp(r'\bS\s*[-_.#]?\s*\d{1,3}\b',caseSensitive:false),'')
-      .replaceAll(RegExp(r'\b\d{1,3}\s*\.?\s*(?:season|sezon)\b',caseSensitive:false),'')
-      .replaceAll(RegExp(r'[^a-z0-9\u0600-\u06FF]+'),'');
-  }
+  String _normalize(String value) => similarTitleKey(value);
 
   int? _variantNumber(String value) {
     final text=normalizeSeasonWords(value).toLowerCase().replaceAll(RegExp(r'[\u064B-\u065F\u0670]'),'')
@@ -75,24 +66,18 @@ class _SimilarContentManagementPageState extends State<SimilarContentManagementP
     return _explicitSeasonNumber(record) ?? fallback;
   }
 
-  String _baseTitle(String value){
-    var title=normalizeSeasonWords(value).trim().replaceAll('أ','ا').replaceAll('إ','ا').replaceAll('آ','ا')
-      .replaceAll('١','1').replaceAll('٢','2').replaceAll('٣','3').replaceAll('٤','4')
-      .replaceAll('٥','5').replaceAll('٦','6').replaceAll('٧','7').replaceAll('٨','8')
-      .replaceAll('٩','9').replaceAll('٠','0');
-    title=title.replaceAll(RegExp(r'[\s._-]*(?:الموسم|موسم|season|sezon|الجزء|جزء|part)\s*[-_:#.]?\s*(?:الاول|الاولى|الثاني|الثانية|الثالث|الثالثة|الرابع|الرابعة|الخامس|الخامسة|السادس|السادسة|السابع|السابعة|الثامن|الثامنة|التاسع|التاسعة|العاشر|العاشرة|first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|\d{1,3})',caseSensitive:false),'');
-    title=title.replaceAll(RegExp(r'\bS\s*[-_.#]?\s*\d{1,3}\b',caseSensitive:false),'');
-    title=title.replaceAll(RegExp(r'\b\d{1,3}\s*\.?\s*(?:season|sezon)\b',caseSensitive:false),'');
-    return title.replaceAll(RegExp(r'[\s\-_.:|]+$'),'').trim();
-  }
+  String _baseTitle(String value) => similarBaseTitle(value);
 
   Future<void> _load() async {
     if (mounted) setState(() { _loading = true; _selected.clear(); });
     try {
       final table = _type == 'movie' ? 'movies' : 'series';
-      final rows = await AuthService.client.from(table)
+      final rows = await fetchAllSimilarPages<Map<String, dynamic>>(
+        (start, end) async => await AuthService.client.from(table)
           .select('id,title,poster_url,release_year,source_page_url,created_at')
-          .order('created_at', ascending: false);
+          .order('id').range(start, end));
+      rows.sort((a, b) => (b['created_at']?.toString() ?? '')
+          .compareTo(a['created_at']?.toString() ?? ''));
       final settings = await AuthService.client.from('app_settings')
           .select('setting_value').eq('setting_key', _settingKey).maybeSingle();
       final raw = settings?['setting_value'];
@@ -105,13 +90,17 @@ class _SimilarContentManagementPageState extends State<SimilarContentManagementP
       final groups = groupRows.whereType<Map>().map((e) => Map<String, dynamic>.from(e))
           .where((e) => e['content_type']?.toString() == _type).toList();
       final seasons = _type == 'series'
-          ? await AuthService.client.from('seasons').select('series_id,season_number')
+          ? await fetchAllSimilarPages<Map<String, dynamic>>(
+              (start, end) async => await AuthService.client.from('seasons')
+                .select('series_id,season_number').order('id').range(start, end))
           : <dynamic>[];
       final seasonNumbers = <String, int>{};
+      final seasonLists = <String, Set<int>>{};
       for (final season in seasons) {
         final id = season['series_id']?.toString() ?? '';
         final number = int.tryParse(season['season_number']?.toString() ?? '');
         if (id.isNotEmpty && number != null) {
+          seasonLists.putIfAbsent(id, () => <int>{}).add(number);
           final old = seasonNumbers[id];
           if (old == null || number < old) seasonNumbers[id] = number;
         }
@@ -123,6 +112,7 @@ class _SimilarContentManagementPageState extends State<SimilarContentManagementP
         _seasonNumbers
           ..clear()
           ..addAll(seasonNumbers);
+        _seasonLists..clear()..addAll(seasonLists);
         _loading = false;
       });
     } catch (e) {
@@ -132,43 +122,49 @@ class _SimilarContentManagementPageState extends State<SimilarContentManagementP
     }
   }
 
-  List<List<Map<String, dynamic>>> get _suggestedGroups {
-    final grouped = <String, List<Map<String, dynamic>>>{};
-    final groupedIds = _groups.expand((g) => (g['members'] as List? ?? const [])
-        .whereType<Map>().map((m) => m['id']?.toString() ?? '')).toSet();
-    for (final record in _records) {
-      final id = record['id']?.toString() ?? '';
-      if (id.isEmpty || groupedIds.contains(id)) continue;
-      final key = _normalize(record['title']?.toString() ?? '');
-      if (key.isEmpty) continue;
-      grouped.putIfAbsent(key, () => []).add(record);
-    }
-    return grouped.values.where((items) => items.length > 1).toList();
+  List<List<Map<String, dynamic>>> get _suggestedGroups =>
+      similarFamilies(_records, _groups)
+        ..sort((a, b) => b.length.compareTo(a.length));
+
+  List<List<Map<String,dynamic>>> _automaticCandidates(
+      List<Map<String,dynamic>> groups) =>
+      similarFamilies(_records, groups, automatic: true)
+          .where((items) {
+        final numbers = items.map((record) => _variantNumber(
+          '${record['title'] ?? ''} ${record['source_page_url'] ?? ''}'))
+          .whereType<int>().toSet();
+        return numbers.length > 1;
+      }).toList();
+
+  List<Map<String,dynamic>> _orderedFamily(List<Map<String,dynamic>> family) =>
+      [...family]..sort((x, y) {
+        final nx = _recordSeasonNumber(x, 999999);
+        final ny = _recordSeasonNumber(y, 999999);
+        if (nx != ny) return nx.compareTo(ny);
+        return (x['created_at']?.toString() ?? '').compareTo(y['created_at']?.toString() ?? '');
+      });
+
+  String _seasonSummary(Map<String, dynamic> record) {
+    if (_type != 'series') return record['release_year']?.toString() ?? '';
+    final seasons = (_seasonLists[record['id'].toString()] ?? <int>{}).toList()..sort();
+    return seasons.length > 1
+        ? 'المواسم ${seasons.join('، ')}'
+        : _memberLabel(record, seasons.isEmpty ? 1 : seasons.first);
   }
 
-
-  List<List<Map<String,dynamic>>> get _autoGroupCandidates {
-    final groupedIds=_groups.expand((group)=>(group['members'] as List? ?? const [])
-      .whereType<Map>().map((member)=>member['id']?.toString()??''))
-      .where((id)=>id.isNotEmpty).toSet();
-    final grouped=<String,List<Map<String,dynamic>>>{};
-    for(final record in _records){
-      final id=record['id']?.toString()??'';
-      if(id.isEmpty||groupedIds.contains(id))continue;
-      final key=_normalize(record['title']?.toString()??'');
-      if(key.isEmpty)continue;
-      grouped.putIfAbsent(key,()=>[]).add(record);
+  String _familySummary(List<Map<String, dynamic>> family) {
+    if (_type != 'series') return '${family.length} سجل';
+    final seasons = <int>{};
+    for (final record in family) {
+      final actual = _seasonLists[record['id'].toString()] ?? <int>{};
+      if (actual.length > 1) {
+        seasons.addAll(actual);
+      } else {
+        final number = _explicitSeasonNumber(record);
+        if (number != null) seasons.add(number);
+      }
     }
-    return grouped.values.where((items) {
-      if(items.length<2)return false;
-      // Automatic grouping is intentionally conservative: only explicit season/part
-      // markers in the title or source URL can prove that records are one series.
-      // A seasons-table row (often numbered 1 on every imported record) is not proof.
-      final actualSeasonNumbers=items.map((record)=>_variantNumber(
-        '${record['title']??''} ${record['source_page_url']??''}'))
-        .whereType<int>().toSet();
-      return actualSeasonNumbers.length>1;
-    }).toList();
+    return '${family.length} سجل • ${seasons.length} موسم معروف';
   }
 
   String _autoGroupTitle(List<Map<String,dynamic>> records){
@@ -178,7 +174,7 @@ class _SimilarContentManagementPageState extends State<SimilarContentManagementP
 
   Future<void> _autoGroupSimilarContent() async {
     if(_saving)return;
-    final candidates=_autoGroupCandidates;
+    final candidates=_automaticCandidates(_groups);
     if(candidates.isEmpty){
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('لا توجد مجموعات جديدة مؤهلة للدمج التلقائي')));
       return;
@@ -186,7 +182,7 @@ class _SimilarContentManagementPageState extends State<SimilarContentManagementP
     final approved=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(
       backgroundColor:_panel,title:Text('مراجعة الدمج التلقائي',style:TextStyle(color:_gold)),
       content:SizedBox(width:480,height:420,child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
-        const Text('سيتم جمع السجلات المتطابقة بعد إزالة رقم الموسم من الاسم. المجموعات اليدوية الموجودة لن تتغير، ولن تُحذف أي سجلات أو حلقات أو سيرفرات.',style:TextStyle(color:Colors.white70)),
+        const Text('سيتم جمع السجلات المتطابقة بعد إزالة رقم الموسم من الاسم. سيتم أيضاً توحيد المجموعات التلقائية المجزّأة للعنوان نفسه. المجموعات اليدوية لن تتغير، ولن تُحذف أي سجلات أو حلقات أو سيرفرات.',style:TextStyle(color:Colors.white70)),
         const SizedBox(height:12),Expanded(child:ListView(children:[
           for(final items in candidates) Card(color:const Color(0xFF292929),child:ListTile(
             title:Text(_baseTitle(items.first['title']?.toString()??''),style:const TextStyle(color:Colors.white)),
@@ -204,18 +200,16 @@ class _SimilarContentManagementPageState extends State<SimilarContentManagementP
     setState(()=>_saving=true);
     try{
       final allGroups=await _loadAllGroups();
-      final alreadyGrouped=allGroups.where((g)=>g['content_type']?.toString()==_type)
-        .expand((g)=>(g['members'] as List? ?? const []).whereType<Map>().map((m)=>m['id']?.toString()??''))
-        .where((id)=>id.isNotEmpty).toSet();
+      final latestCandidates = _automaticCandidates(allGroups
+          .where((g) => g['content_type']?.toString() == _type).toList());
+      final absorbed = <String>{};
       final created=<Map<String,dynamic>>[];
-      for(final candidate in candidates){
-        final members=candidate.where((r)=>!alreadyGrouped.contains(r['id']?.toString())).toList();
-        if(members.length<2)continue;
-        members.sort((x,y){
-          final nx=_recordSeasonNumber(x,999999),ny=_recordSeasonNumber(y,999999);
-          if(nx!=ny)return nx.compareTo(ny);
-          return (x['created_at']?.toString()??'').compareTo(y['created_at']?.toString()??'');
-        });
+      for (final candidate in candidates) {
+        final ids = candidate.map((r) => r['id'].toString()).toSet();
+        if (!latestCandidates.any((current) =>
+            current.length == ids.length &&
+            current.every((r) => ids.contains(r['id'].toString())))) continue;
+        final members = _orderedFamily(candidate);
         final primary=members.first;
         final title=_baseTitle(primary['title']?.toString()??'');
         created.add({
@@ -227,10 +221,16 @@ class _SimilarContentManagementPageState extends State<SimilarContentManagementP
             'id':members[i]['id'].toString(),'order':i+1,'label':_memberLabel(members[i],i+1)
           }]
         });
-        alreadyGrouped.addAll(members.map((r)=>r['id'].toString()));
+        for (final group in allGroups) {
+          if (group['content_type'] == _type &&
+              group['merge_mode'] == 'automatic' &&
+              similarGroupMemberIds(group).any(ids.contains)) {
+            absorbed.add(group['id'].toString());
+          }
+        }
       }
       if(created.isEmpty)throw StateError('لم يتم إنشاء مجموعات جديدة؛ ربما أُضيفت السجلات إلى مجموعات أخرى.');
-      await _persistGroups([...allGroups,...created]);
+      await _persistGroups([...allGroups.where((g) => !absorbed.contains(g['id'].toString())),...created]);
       if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('تم إنشاء ${created.length} مجموعة تلقائياً مع الحفاظ على جميع البيانات.')));
       await _load();
     }catch(e){
@@ -275,10 +275,15 @@ class _SimilarContentManagementPageState extends State<SimilarContentManagementP
 
   Future<void> _createGroup() async {
     if (_selected.length < 2 || _saving) return;
-    final selectedRecords = _records.where((r) => _selected.contains(r['id']?.toString())).toList();
+    final selectedIds = expandSimilarSelection(_selected, _groups);
+    final selectedRecords = _records.where((r) => selectedIds.contains(r['id']?.toString())).toList();
+    if (selectedRecords.length != selectedIds.length) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('بعض عناصر المجموعة غير متاحة. حدّث القائمة قبل الدمج.')));
+      return;
+    }
     if (selectedRecords.length < 2) return;
-    final nameController = TextEditingController(text: selectedRecords.first['title']?.toString() ?? '');
-    var ordered = List<Map<String, dynamic>>.from(selectedRecords);
+    var ordered = _orderedFamily(selectedRecords);
+    final nameController = TextEditingController(text: _baseTitle(ordered.first['title']?.toString() ?? ''));
     var primaryId = ordered.first['id'].toString();
     final result = await showDialog<Map<String, dynamic>>(
       context: context,
@@ -358,6 +363,13 @@ class _SimilarContentManagementPageState extends State<SimilarContentManagementP
         ],
       };
       final allGroups = await _loadAllGroups();
+      final ids = orderedRecords.map((r) => r['id'].toString()).toSet();
+      final touched = allGroups.where((g) => g['content_type'] == _type &&
+          similarGroupMemberIds(g).any(ids.contains)).toList();
+      if (touched.any((g) => !ids.containsAll(similarGroupMemberIds(g)))) {
+        throw StateError('تغيّرت إحدى المجموعات أثناء المراجعة. حدّث القائمة وأعد المحاولة.');
+      }
+      allGroups.removeWhere(touched.contains);
       allGroups.add(group);
       await _persistGroups(allGroups);
       if (mounted) {
@@ -525,7 +537,8 @@ class _SimilarContentManagementPageState extends State<SimilarContentManagementP
             for (final id in existingMembers) {
               if (ids.add(id)) {
                 final record = byId[id];
-                if (record != null) orderedRecords.add(Map<String, dynamic>.from(record));
+                if (record == null) throw StateError('بعض عناصر المجموعة غير متاحة. حدّث القائمة قبل الدمج.');
+                orderedRecords.add(Map<String, dynamic>.from(record));
                 changed = true;
               }
             }
@@ -623,6 +636,7 @@ class _SimilarContentManagementPageState extends State<SimilarContentManagementP
   @override
   Widget build(BuildContext context) {
     final suggestions = _suggestedGroups;
+    final groupedIds = _groups.expand(similarGroupMemberIds).toSet();
     return Directionality(
       textDirection: TextDirection.rtl,
       child: Scaffold(
@@ -710,13 +724,29 @@ class _SimilarContentManagementPageState extends State<SimilarContentManagementP
                     Text('المحتويات المتشابهة', style: TextStyle(color: _gold, fontWeight: FontWeight.bold)),
                     const SizedBox(height: 8),
                     if (suggestions.isEmpty)
-                      const Padding(padding: EdgeInsets.all(24), child: Text('لا توجد مجموعات متشابهة غير مدمجة حالياً', textAlign: TextAlign.center, style: TextStyle(color: Colors.white60))),
+                      const Padding(padding: EdgeInsets.all(24), child: Text('لا توجد مجموعات متشابهة تحتاج إلى توحيد حالياً', textAlign: TextAlign.center, style: TextStyle(color: Colors.white60))),
                     for (final group in suggestions) ...[
                       Card(color: _panel, child: Padding(
                         padding: const EdgeInsets.all(10),
                         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                          Text(group.first['title']?.toString() ?? '', style: TextStyle(color: _gold, fontWeight: FontWeight.bold)),
-                          for (final record in group)
+                          Row(children: [
+                            Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                              Text(_autoGroupTitle(group), style: TextStyle(color: _gold, fontWeight: FontWeight.bold)),
+                              Text(_familySummary(group), style: const TextStyle(color: Colors.white60)),
+                            ])),
+                            TextButton(
+                              onPressed: _saving ? null : () => setState(() {
+                                final ids = group.map((r) => r['id'].toString()).toSet();
+                                if (_selected.containsAll(ids)) {
+                                  _selected.removeAll(ids);
+                                } else {
+                                  _selected.addAll(ids);
+                                }
+                              }),
+                              child: Text(group.every((r) => _selected.contains(r['id'].toString())) ? 'إلغاء التحديد' : 'تحديد الكل'),
+                            ),
+                          ]),
+                          for (final record in _orderedFamily(group))
                             CheckboxListTile(
                               dense: true,
                               value: _selected.contains(record['id']?.toString()),
@@ -725,7 +755,7 @@ class _SimilarContentManagementPageState extends State<SimilarContentManagementP
                                 if (v == true) _selected.add(id); else _selected.remove(id);
                               }),
                               title: Text(record['title']?.toString() ?? '', style: const TextStyle(color: Colors.white)),
-                              subtitle: Text(record['release_year']?.toString() ?? _memberLabel(record, 1), style: const TextStyle(color: Colors.white54)),
+                              subtitle: Text('${_seasonSummary(record)}${groupedIds.contains(record['id'].toString()) ? ' • مدمج سابقاً' : ''}', style: const TextStyle(color: Colors.white54)),
                               controlAffinity: ListTileControlAffinity.leading,
                             ),
                         ]),

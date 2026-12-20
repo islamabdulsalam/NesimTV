@@ -7036,7 +7036,6 @@ class _RepairState extends State<_RepairScreen>{
     setState((){busy=true;stop=false;status='جارٍ تجهيز قائمة المسلسلات';});
     try{
       await ShamTVBackgroundImportService.repairSeries(report,()=>!mounted||stop,singles:singles);
-      if(stop)report('تم الإيقاف. يمكن إعادة الفحص دون تكرار الحلقات.');
     }catch(_){report('تعذر استكمال الفحص. تحقق من الاتصال وصلاحية الإدارة.');}
     finally{if(mounted)setState(()=>busy=false);}
   }
@@ -7044,10 +7043,11 @@ class _RepairState extends State<_RepairScreen>{
   Widget build(BuildContext context)=>Scaffold(
     appBar:AppBar(title:const Text('استكمال الحلقات الناقصة')),
     body:ListView(padding:const EdgeInsets.all(22),children:[
-      Text(status),const SizedBox(height:20),
       if(busy)const LinearProgressIndicator(),
       if(!busy)FilledButton(onPressed:()=>run(singles:true),child:const Text('فحص المسلسلات المحفوظة بحلقة واحدة فقط')),
-      FilledButton(onPressed:busy?(){stop=true;report('سيتم إيقاف الفحص بعد المسلسل الحالي');}:()=>run(),
-        child:Text(busy?'إيقاف':'فحص كل المسلسلات'))
+      FilledButton(onPressed:busy?(stop?null:(){setState(()=>stop=true);}):()=>run(),
+        child:Text(busy?(stop?'جارٍ إيقاف الفحص بعد المصدر الحالي':'إيقاف'):'فحص كل المسلسلات')),
+      const SizedBox(height:20),
+      SelectableText(status),
     ]));
 }
