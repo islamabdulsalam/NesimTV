@@ -1,0 +1,72 @@
+name: Publish verified SHAM TV APKs
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/publish-staged-sham-tv.yml']
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: sham-tv-release-promotion
+  cancel-in-progress: false
+jobs:
+  promote:
+    if: ${{ contains(github.event.head_commit.message, '[promote staged APK]') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      PLUS_PROMOTION_SHA: '05c3ad7fea3ce96e946ea6df691bfef3ddc7d464'
+    steps:
+      - name: Download already tested regular build
+        uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: '50597519195'
+          name: SHAM-TV-1.0.1-285-test
+          path: staged/regular
+      - name: Download already tested Plus build
+        uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: '50597522727'
+          name: SHAM-TV-Plus-1.0.1-453-test
+          path: staged/plus
+      - name: Verify original APK hashes and code revision
+        shell: bash
+        run: |
+          set -euo pipefail
+          cp staged/regular/SHAM-TV-1.0.1-285.apk SHAM-TV.apk
+          cp staged/plus/SHAM-TV-Plus-1.0.1-453.apk SHAM-TV-Plus.apk
+          printf '%s\n' 'cf8633682708e99c0bbd1f029df46147c7f9928f1d4d856cd03e4796a6ed0996  SHAM-TV.apk' '690b78668efbf6b8025f1bdc02819a05f542fe1f8b6eaa94c952ab1507265de1  SHAM-TV-Plus.apk' | sha256sum --check
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/variant/sham-tv-landscape" --jq '.object.sha')" = "$PLUS_PROMOTION_SHA"
+      - name: Smoke-test deployed stream handler
+        shell: bash
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+        run: |
+          set -euo pipefail
+          : "${SUPABASE_URL:?Missing SUPABASE_URL}"
+          status=$(curl -sS --max-time 25 --retry 2 --retry-delay 2 -o "$RUNNER_TEMP/stream-smoke-body" -w '%{http_code}' "${SUPABASE_URL%/}/functions/v1/sham-stream/00000000-0000-4000-8000-000000000000.ts")
+          echo "Missing-stream HTTP status: $status"
+          test "$status" = "404"
+          test ! -s "$RUNNER_TEMP/stream-smoke-body"
+      - name: Create and publish official releases
+        shell: bash
+        run: |
+          set -euo pipefail
+          REGULAR_TAG='v1.0.1+285'
+          PLUS_TAG='sham-tv-plus-v1.0.1+453'
+          for tag in "$REGULAR_TAG" "$PLUS_TAG"; do
+            if gh release view "$tag" >/dev/null 2>&1; then
+              echo "Release tag already exists: $tag"
+              exit 1
+            fi
+          done
+          gh release create "$REGULAR_TAG" SHAM-TV.apk --target "$GITHUB_SHA" --draft --title 'SHAM TV 1.0.1 (Build 285)' --notes 'Improved episode retrieval, series matching, package ordering, Xtream imports, and live playback controls and recovery.'
+          gh release create "$PLUS_TAG" SHAM-TV-Plus.apk --target "$PLUS_PROMOTION_SHA" --draft --title 'SHAM TV Plus 1.0.1 (Build 453)' --notes 'Improved episode retrieval, series matching, package ordering, Xtream imports, and live playback controls and recovery.'
+          gh release edit "$REGULAR_TAG" --draft=false --latest
+          gh release edit "$PLUS_TAG" --draft=false --latest=false
+          gh release view "$REGULAR_TAG" --json tagName,isDraft,assets
+          gh release view "$PLUS_TAG" --json tagName,isDraft,assets
