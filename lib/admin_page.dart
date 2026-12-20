@@ -2581,7 +2581,7 @@ final tmdbController = TextEditingController(
             .from('playback_servers')
             .select('id,server_name,stream_url,audio_url,sort_order,is_active,user_agent,referer,origin,cookie,drm_key,license_url,request_headers')
             .eq('channel_id', existing['id'].toString())
-            .order('sort_order');
+            .order('sort_order', ascending: true);
         channelServerDrafts.addAll(savedServers.map((row) =>
             Map<String, dynamic>.from(row)));
       } catch (e) {

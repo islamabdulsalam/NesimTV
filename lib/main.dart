@@ -1026,7 +1026,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               .from('content_package_items')
               .select('content_id')
               .eq('package_id', packageId)
-              .order('id')
+              .order('id', ascending: true)
               .range(offset, offset + 499);
           links.addAll(page.map((row) => Map<String, dynamic>.from(row)));
           if (page.length < 500) break;
@@ -2171,7 +2171,7 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
               .select()
               .eq('is_published', true)
               .order('created_at', ascending: false)
-              .order('id')
+              .order('id', ascending: true)
               .range(offset, offset + 499);
           rows.addAll(page.map((row) => Map<String, dynamic>.from(row)));
           if (page.length < 500) break;
@@ -2332,7 +2332,7 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
           .select('content_id')
           .eq('package_id', packageId)
           .eq('content_type', widget.contentType)
-          .order('id')
+          .order('id', ascending: true)
           .range(offset, offset + _packagePageSize - 1);
       final ids = links
           .map((row) => row['content_id'].toString())
@@ -2446,7 +2446,7 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
                 .select('content_id')
                 .eq('package_id', packageId)
                 .eq('content_type', widget.contentType)
-                .order('id')
+                .order('id', ascending: true)
                 .range(linkOffset, linkOffset + 499);
             links.addAll(page.map((row) => Map<String, dynamic>.from(row)));
             if (page.length < 500) break;
@@ -2457,7 +2457,7 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
               .select('content_id')
               .eq('package_id', packageId)
               .eq('content_type', widget.contentType)
-              .order('id')
+              .order('id', ascending: true)
               .range(0, _packagePageSize - 1);
           links.addAll(page.map((row) => Map<String, dynamic>.from(row)));
         }
@@ -5567,7 +5567,7 @@ class _ChannelsPackagesPageState extends State<ChannelsPackagesPage> {
             .from('content_package_items')
             .select('package_id,content_id,sort_order')
             .eq('content_type', 'channel')
-            .order('sort_order').order('id')
+            .order('sort_order', ascending: true).order('id', ascending: true)
             .range(offset, offset + 499);
         allPackageLinks.addAll(
           page.map((row) => Map<String, dynamic>.from(row)),
@@ -5645,9 +5645,9 @@ class _ChannelsPackagesPageState extends State<ChannelsPackagesPage> {
     for (var offset = 0;; offset += 500) {
       final page = AuthService.isAdmin
           ? await AuthService.client.from('channels').select()
-              .order('name').order('id').range(offset, offset + 499)
+              .order('name', ascending: true).order('id', ascending: true).range(offset, offset + 499)
           : await AuthService.client.from('channels').select()
-              .eq('is_published', true).order('name').order('id')
+              .eq('is_published', true).order('name', ascending: true).order('id', ascending: true)
               .range(offset, offset + 499);
       allChannelRows.addAll(
         page.map((row) => Map<String, dynamic>.from(row)),
@@ -5666,8 +5666,8 @@ class _ChannelsPackagesPageState extends State<ChannelsPackagesPage> {
           .select('id,content_id,sort_order')
           .eq('content_type', 'channel')
           .eq('package_id', selectedPackageId!)
-          .order('sort_order')
-          .order('id')
+          .order('sort_order', ascending: true)
+          .order('id', ascending: true)
           .range(offset, offset + 499);
       links.addAll(page.map((row) => Map<String, dynamic>.from(row)));
       if (page.length < 500) break;
@@ -7564,8 +7564,8 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
         .from('playback_servers')
         .select('id,server_name,sort_order')
         .eq('channel_id', sourceId)
-        .order('sort_order')
-        .order('id');
+        .order('sort_order', ascending: true)
+        .order('id', ascending: true);
     final targetServers = await AuthService.client
         .from('playback_servers')
         .select('sort_order')
@@ -7660,7 +7660,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
     if (channelId.isEmpty) return;
     List<Map<String, dynamic>> servers = [];
     Future<void> load() async {
-      final rows = await AuthService.client.from('playback_servers').select('id,server_name,stream_url,audio_url,sort_order,is_active,user_agent,referer,origin,cookie,drm_key,license_url,request_headers').eq('channel_id', channelId).order('sort_order');
+      final rows = await AuthService.client.from('playback_servers').select('id,server_name,stream_url,audio_url,sort_order,is_active,user_agent,referer,origin,cookie,drm_key,license_url,request_headers').eq('channel_id', channelId).order('sort_order', ascending: true);
       servers = rows.map((r) => Map<String, dynamic>.from(r)).toList();
     }
     try { await load(); } catch (e) { _message('تعذر تحميل السيرفرات: ' + e.toString()); return; }
@@ -7703,7 +7703,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
     ));
     if (_currentChannelId == channelId && mounted) {
       try {
-        final rows = await AuthService.client.from('playback_servers').select('id,server_name,stream_url,audio_url,sort_order,is_active,user_agent,referer,origin,cookie,drm_key,license_url,request_headers').eq('channel_id', channelId).eq('is_active', true).order('sort_order');
+        final rows = await AuthService.client.from('playback_servers').select('id,server_name,stream_url,audio_url,sort_order,is_active,user_agent,referer,origin,cookie,drm_key,license_url,request_headers').eq('channel_id', channelId).eq('is_active', true).order('sort_order', ascending: true);
         final oldId = _runtimeServers.isNotEmpty && currentServerIndex < _runtimeServers.length ? valueOf(_runtimeServers[currentServerIndex]['id']) : '';
         final fresh = rows.map((r) => SupabaseService.playbackRow(Map<String,dynamic>.from(r))).toList();
         if (fresh.isNotEmpty) setState(() { _runtimeServers = fresh; final found = fresh.indexWhere((s) => valueOf(s['id']) == oldId); currentServerIndex = found < 0 ? 0 : found; });
@@ -7928,8 +7928,8 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
             .select('id,content_id,sort_order')
             .eq('content_type', 'channel')
             .eq('package_id', _selectedLivePackageId)
-            .order('sort_order')
-            .order('id');
+            .order('sort_order', ascending: true)
+            .order('id', ascending: true);
         final orderedLinks = rows
             .map((row) => Map<String, dynamic>.from(row))
             .toList();
@@ -7959,8 +7959,8 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
             .select('content_id,sort_order')
             .eq('content_type', 'channel')
             .eq('package_id', _selectedLivePackageId)
-            .order('sort_order')
-            .order('id');
+            .order('sort_order', ascending: true)
+            .order('id', ascending: true);
         final verifiedIds = verifiedRows.map((row) => valueOf(row['content_id'])).toList();
         final expectedIds = orderedLinks.map((row) => valueOf(row['content_id'])).toList();
         if (verifiedIds.length != expectedIds.length ||

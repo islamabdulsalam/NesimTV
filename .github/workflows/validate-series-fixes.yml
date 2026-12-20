@@ -6,6 +6,8 @@ on:
       - work/shamtv-repair-plus-20261220
       - work/shamtv-widths-regular-20261220
       - work/shamtv-widths-plus-20261220
+      - work/shamtv-order-regular-20261220
+      - work/shamtv-order-plus-20261220
   pull_request:
     paths:
       - 'lib/similar*'
