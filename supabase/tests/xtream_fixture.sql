@@ -32,6 +32,8 @@ create table public.sham_xtream_items(account uuid not null references sham_xtre
  kind text not null,remote_key text not null,local_id uuid not null,managed boolean not null,primary key(account,kind,remote_key));
 
 grant select,insert,update,delete on all tables in schema public to authenticated;
+-- Model the production legacy grant, missing DELETE until the follow-up migration.
+revoke delete on public.sham_xtream_items from authenticated;
 alter table sham_xtream_accounts enable row level security;
 create policy xtream_admin_own on sham_xtream_accounts for all to authenticated
 using(owner_id=auth.uid() and is_app_admin()) with check(owner_id=auth.uid() and is_app_admin());

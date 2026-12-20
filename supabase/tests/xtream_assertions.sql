@@ -31,7 +31,11 @@ begin
  if (select upstream_url from sham_xtream_items where account=a and remote_key='55')<>'http://provider.example.com:8080/movie/user/pass/55.mkv' then raise exception 'source URL rewritten'; end if;
  if exists(select 1 from playback_servers where stream_url like '%/user/pass/%') then raise exception 'credentials leaked'; end if;
  perform sham_import_item_v2(a,'channel','88','Manual channel',chpkg,target_id=>native_channel,ext=>'m3u8');
- perform sham_import_item_v2(a,'series','99','Manual series',spkg,target_id=>manual_series);
+ -- A legacy source points to a deleted series. Reimport must remove the stale mapping then relink.
+ insert into sham_xtream_items(account,kind,remote_key,local_id,managed) values(a,'series','99','00000000-0000-4000-8000-000000000099',true);
+ insert into sham_xtream_catalog_refs(account,kind,remote_key,local_id,source_owned) values(a,'series','99','00000000-0000-4000-8000-000000000099',true);
+ result:=sham_import_item_v2(a,'series','99','Manual series',spkg,target_id=>manual_series);
+ if (result->>'id')::uuid<>manual_series or (result->>'source_owned')::boolean then raise exception 'stale reference not safely relinked'; end if;
  result:=sham_import_item_v2(a,'episode','101','Existing episode',spkg,parent_id=>manual_series,sn=>3,en=>1,target_season=>native_season);
  if (result->>'id')::uuid<>manual_ep then raise exception 'episode not linked'; end if;
  result:=sham_import_item_v2(a,'episode','102','New episode',spkg,parent_id=>manual_series,sn=>3,en=>2,target_season=>native_season);
@@ -62,6 +66,7 @@ begin
 end $$;
 reset role;
 do $$ begin
+ if not has_table_privilege('authenticated','sham_xtream_items','delete') or has_table_privilege('anon','sham_xtream_items','delete') then raise exception 'mapping grant incorrect'; end if;
  if has_table_privilege('anon','sham_xtream_items','select') or has_table_privilege('anon','sham_xtream_catalog_refs','select')
  then raise exception 'public credentials or reference metadata exposed'; end if;
  if has_function_privilege('anon','public.sham_import_item_v2(uuid,text,text,text,uuid,uuid,int,int,text,text,uuid,uuid,text,int)','execute')

@@ -33,6 +33,7 @@ import 'stream_source_detector.dart';
 import 'tv_channel_overlay.dart';
 import 'live_failover.dart';
 import 'live_catalogue.dart';
+import 'episode_identity.dart';
 
 final GlobalKey<ScaffoldMessengerState> messengerKey =
     GlobalKey<ScaffoldMessengerState>();
@@ -4404,21 +4405,9 @@ class _DetailsPageState extends State<DetailsPage> {
           final episodes=await SupabaseService.getEpisodes(sourceId);
           for(final episode in episodes){rows.add({...episode,'_sourceSeries':sourceSeries,'_sourceSeasonId':sourceId});}
         }
-        rows.sort((x,y){
-          final nx=int.tryParse(x['episode_number']?.toString()??'')??999999;
-          final ny=int.tryParse(y['episode_number']?.toString()??'')??999999;
-          if(nx!=ny)return nx.compareTo(ny);
-          return valueOf(x['created_at']).compareTo(valueOf(y['created_at']));
-        });
-        final unique=<String,Map<String,dynamic>>{};
-        for(final row in rows){
-          final key=(row['episode_number']??row['id']).toString();
-          final primary=unique.putIfAbsent(key,()=>row);
-          if(!identical(primary,row)) (primary.putIfAbsent('_also',()=> <String>[]) as List).add(row['id'].toString());
-        }
-        rows..clear()..addAll(unique.values);
       }else{rows.addAll(await SupabaseService.getEpisodes(id));}
-      if(!mounted)return;setState(() { _episodesBySeason[id]=rows; });
+      final visible = visibleSeasonEpisodes(rows, mergeEqualNumbers: sources.isNotEmpty);
+      if(!mounted)return;setState(() { _episodesBySeason[id]=visible; });
     }catch(e){
       if(!mounted)return;setState(() { _episodeSeasonErrors[id]=e.toString(); });
     }finally{if(mounted)setState(() { _loadingEpisodeSeasons.remove(id); });}
@@ -4924,7 +4913,7 @@ class _DetailsPageState extends State<DetailsPage> {
           style: const TextStyle(color: Colors.white70))
       else
         Container(
-          height: 390,
+          height: (MediaQuery.sizeOf(context).height - MediaQuery.paddingOf(context).vertical - kToolbarHeight - 36).clamp(200.0, 390.0).toDouble(),
           decoration: BoxDecoration(
             color: panel,
             borderRadius: BorderRadius.circular(12),
@@ -4944,7 +4933,8 @@ class _DetailsPageState extends State<DetailsPage> {
                   const Divider(height: 1, color: Colors.white12),
                   Expanded(
                     child: ListView.separated(
-                      padding: const EdgeInsets.all(7),
+                      primary: false,
+                      padding: const EdgeInsets.fromLTRB(7, 7, 7, 24),
                       itemCount: seasons.length,
                       separatorBuilder: (_, __) => const SizedBox(height: 6),
                       itemBuilder: (context, index) {
@@ -5001,7 +4991,8 @@ class _DetailsPageState extends State<DetailsPage> {
                               appText('لا توجد حلقات منشورة', 'No published episodes', 'Yayınlanmış bölüm yok'),
                               style: const TextStyle(color: Colors.white60)))
                           : ListView.separated(
-                              padding: const EdgeInsets.all(8),
+                              primary: false,
+                              padding: const EdgeInsets.fromLTRB(8, 8, 8, 24),
                               itemCount: episodes.length,
                               separatorBuilder: (_, __) => const SizedBox(height: 6),
                               itemBuilder: (context, index) {
@@ -5065,7 +5056,8 @@ class _DetailsPageState extends State<DetailsPage> {
             onPressed: _toggleFavorite,
             icon: Icon(isFavorite ? Icons.favorite : Icons.favorite_border, color: isFavorite ? gold : Colors.white)),
         ]),
-        body: SingleChildScrollView(
+        body: SafeArea(top: false, child: SingleChildScrollView(
+          padding: const EdgeInsets.only(bottom: 24),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             _detailsHero(title, poster, backdrop, isChannel: isChannel),
             Padding(
@@ -5089,7 +5081,7 @@ class _DetailsPageState extends State<DetailsPage> {
               ]),
             ),
           ]),
-        ),
+        )),
       ),
     );
   }
@@ -6368,7 +6360,9 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
   String _currentChannelId = '';
   List<Map<String, dynamic>> _channelOverlayItems = [];
   bool _channelListVisible = false;
-  double _channelListWidth = 300;
+  double _packageListWidth = 120;
+  double _channelListWidth = 250;
+  LivePanelWidths get _livePanelWidths => LivePanelWidths(packageWidth: _packageListWidth, channelWidth: _channelListWidth);
   double _channelListHeightFactor = 0.88;
   double _channelListFontSize = 14;
   double _channelListOpacity = 0.95;
@@ -6679,7 +6673,9 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
       final value = row?['setting_value'];
       if (value is Map && mounted) {
         setState(() {
-          _channelListWidth = (double.tryParse(value['width']?.toString() ?? '') ?? 300).clamp(100, 500).toDouble();
+          final widths = LivePanelWidths.fromSettings(value);
+          _packageListWidth = widths.packageWidth;
+          _channelListWidth = widths.channelWidth;
           _channelListHeightFactor = (double.tryParse(value['height_factor']?.toString() ?? '') ?? 0.88).clamp(0.55, 0.95).toDouble();
           _channelListFontSize = (double.tryParse(value['font_size']?.toString() ?? '') ?? 14).clamp(11, 22).toDouble();
           _channelListOpacity = (double.tryParse(value['opacity']?.toString() ?? '') ?? 0.95).clamp(0.20, 1).toDouble();
@@ -9143,7 +9139,8 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
 
   Widget _liveChannelPanel() => LayoutBuilder(
     builder: (context, constraints) {
-      final twoColumns = widget.liveTvCinemaMode && constraints.maxWidth >= livePanelTwoColumnWidth;
+      final layout = _livePanelWidths.fit(constraints.maxWidth, hasPackages: widget.liveTvCinemaMode);
+      final twoColumns = layout.twoColumns;
       final compact = !twoColumns;
       final showPackages = compact && widget.liveTvCinemaMode && _compactShowingPackages && !_channelSearchOpen;
       return Material(
@@ -9203,9 +9200,9 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
           Expanded(
             child: twoColumns
                 ? Row(textDirection: TextDirection.ltr, children: [
-                    SizedBox(width: (constraints.maxWidth * .30).clamp(90.0, 132.0).toDouble(), child: _livePackageList()),
-                    VerticalDivider(width: 1, color: AppTheme.color('player_divider')),
-                    Expanded(child: _liveChannelsList(narrow: constraints.maxWidth < 340)),
+                    SizedBox(width: layout.packageWidth, child: _livePackageList()),
+                    VerticalDivider(width: livePanelDividerWidth, color: AppTheme.color('player_divider')),
+                    Expanded(child: _liveChannelsList(narrow: layout.channelWidth < 220)),
                   ])
                 : showPackages ? _livePackageList() : _liveChannelsList(narrow: constraints.maxWidth < 220),
           ),
@@ -9340,7 +9337,8 @@ void _toggleControlsLock() {
     final live = widget.contentType == 'channel';
     final panelVisible = _hasLiveChannelList && _channelListVisible;
     final showPlayerControls = controlsVisible || (live && panelVisible);
-    final panelWidth = livePanelWidth(_channelListWidth, media.size.width - media.padding.horizontal - 4);
+    final panelWidth = _livePanelWidths.fit(media.size.width - media.padding.horizontal - 4,
+        hasPackages: widget.liveTvCinemaMode).width;
     final headerBottom = media.padding.top + liveServerHeaderHeight + 4;
     return Directionality(
       textDirection: appLocaleNotifier.value.languageCode == 'ar' ? TextDirection.rtl : TextDirection.ltr,

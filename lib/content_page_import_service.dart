@@ -4,6 +4,7 @@ import 'package:http/http.dart' as http;
 
 import 'stream_source_detector.dart';
 import 'series_repair_report.dart';
+import 'episode_identity.dart';
 
 /// Raised when a URL resolves to an authentication or site landing page,
 /// rather than an actual movie or series detail page.
@@ -511,9 +512,11 @@ class ContentPageImportService {
       final episodeHtml = await _fetchPublicHtml(episodeUri);
       final episodePageTitle = _clean(_parseHtml(episodeHtml)['title']);
       final linkTitle = _clean(entry.value['title']);
-      final resolvedEpisodeNumber = routeEpisodeNumber(episodeUri) ?? episodeNumber(episodePageTitle) ??
-          episodeNumber(linkTitle) ?? int.parse(entry.value['number']!);
-      if (resolvedEpisodeNumber < 1) throw const FormatException('رقم الحلقة غير واضح');
+      final resolvedEpisodeNumber = resolveAkwamEpisodeOrdinal(episodeUri, [
+        routeEpisodeNumber(episodeUri), episodeNumber(episodePageTitle),
+        episodeNumber(linkTitle), int.tryParse(entry.value['number'] ?? ''),
+      ]);
+      if (resolvedEpisodeNumber == null) throw const FormatException('رقم الحلقة غير واضح');
       final resolvedEpisodeTitle = 'الحلقة $resolvedEpisodeNumber';
       final watchUrl = _findPublicWatchUrl(episodeHtml, episodeUri);
       final servers = <Map<String, dynamic>>[];

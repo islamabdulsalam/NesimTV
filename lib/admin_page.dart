@@ -11,6 +11,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'admin_auth_service.dart' show AuthService;
 import 'app_theme.dart';
+import 'live_catalogue.dart' show LivePanelWidths;
 import 'admin_packages_page.dart' show AdminPackagesPage;
 import 'supabase_service.dart';
 import 'content_page_import_service.dart';
@@ -80,7 +81,8 @@ class _AdminPageState extends State<AdminPage> {
   String bulkDeleteLabel = '';
   bool mergingSeries = false;
   double sidebarWidth=110, sidebarButtonSize=42, packageFontSize=11, sectionFontSize=12, packageIconSize=15, packageItemHeight=38;
-  double playerChannelListWidth = 300, playerChannelListHeight = 0.88, playerChannelFontSize = 14, playerChannelOpacity = 0.95;
+  double playerPackageListWidth = 120, playerChannelListWidth = 250;
+  double playerChannelListHeight = 0.88, playerChannelFontSize = 14, playerChannelOpacity = 0.95;
   bool playerChannelSettingsSaving = false;
   int playerChannelFitMode = -1; // -1 السماح للمستخدم، 0 احتواء، 1 قص، 2 تمديد
   bool playerChannelFitSettingsSaving = false;
@@ -1425,7 +1427,7 @@ class _AdminPageState extends State<AdminPage> {
         ),
         _settingsExpansion(
           title: 'قائمة القنوات داخل المشغّل',
-          subtitle: 'التحكم بعرض القائمة وارتفاعها وحجم خط أسماء القنوات',
+          subtitle: 'التحكم بعرض قائمتي الباقات والقنوات وارتفاعهما وحجم خط أسماء القنوات',
           icon: Icons.video_library_rounded,
           children: [_playerChannelListSettingsCard(), _playerChannelFitSettingsCard()],
         ),
@@ -3255,7 +3257,9 @@ final result = await showDialog<Map<String, dynamic>>(
       final value = row?['setting_value'];
       if (value is Map && mounted) {
         setState(() {
-          playerChannelListWidth = (double.tryParse(value['width']?.toString() ?? '') ?? 300).clamp(100, 500).toDouble();
+          final widths = LivePanelWidths.fromSettings(value);
+          playerPackageListWidth = widths.packageWidth;
+          playerChannelListWidth = widths.channelWidth;
           playerChannelListHeight = (double.tryParse(value['height_factor']?.toString() ?? '') ?? 0.88).clamp(0.55, 0.95).toDouble();
           playerChannelFontSize = (double.tryParse(value['font_size']?.toString() ?? '') ?? 14).clamp(11, 22).toDouble();
           playerChannelOpacity = (double.tryParse(value['opacity']?.toString() ?? '') ?? 0.95).clamp(0.20, 1).toDouble();
@@ -3273,7 +3277,7 @@ final result = await showDialog<Map<String, dynamic>>(
       await AuthService.client.from('app_settings').upsert({
         'setting_key': 'player_channel_list',
         'setting_value': {
-          'width': playerChannelListWidth,
+          ...LivePanelWidths(packageWidth: playerPackageListWidth, channelWidth: playerChannelListWidth).toSettings(),
           'height_factor': playerChannelListHeight,
           'font_size': playerChannelFontSize,
           'opacity': playerChannelOpacity,
@@ -3297,9 +3301,10 @@ final result = await showDialog<Map<String, dynamic>>(
         children: [
           Text('إعدادات قائمة القنوات داخل المشغّل', style: TextStyle(color: adminGold, fontWeight: FontWeight.bold)),
           const SizedBox(height: 6),
-          Text('تحكم بعرض القائمة وارتفاعها وحجم خط أسماء القنوات وشفافية خلفيتها. تُحفظ الإعدادات مركزياً وتُطبّق على جميع المستخدمين.', style: TextStyle(color: adminSecondaryText, fontSize: 11, height: 1.5)),
+          Text('تحكم بعرض كل قائمة بشكل مستقل. إذا لم تكفِ مساحة الشاشة، يصغر العرض تلقائياً لتظهر القائمتان دون تجاوز حدود الشاشة. تُحفظ الإعدادات مركزياً وتُطبّق على جميع المستخدمين.', style: TextStyle(color: adminSecondaryText, fontSize: 11, height: 1.5)),
           const SizedBox(height: 10),
-          _playerChannelSlider('عرض القائمة', playerChannelListWidth, 100, 500, (v) => setState(() => playerChannelListWidth = v)),
+          _playerChannelSlider('عرض قائمة الباقات', playerPackageListWidth, 100, 500, (v) => setState(() => playerPackageListWidth = v)),
+          _playerChannelSlider('عرض قائمة القنوات', playerChannelListWidth, 100, 500, (v) => setState(() => playerChannelListWidth = v)),
           _playerChannelSlider('ارتفاع القائمة', playerChannelListHeight * 100, 55, 95, (v) => setState(() => playerChannelListHeight = v / 100), suffix: '%'),
           _playerChannelSlider('حجم خط أسماء القنوات', playerChannelFontSize, 11, 22, (v) => setState(() => playerChannelFontSize = v)),
           _playerChannelSlider('شفافية خلفية القائمة', playerChannelOpacity * 100, 20, 100, (v) => setState(() => playerChannelOpacity = v / 100), suffix: '%'),

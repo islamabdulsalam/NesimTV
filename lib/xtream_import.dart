@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
+import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 import 'admin_auth_service.dart' show AuthService;
 import 'xtream_catalog.dart';
 
@@ -21,6 +22,18 @@ class _XtreamState extends State<XtreamImport>{
   bool busy=false,stop=false;
   String status='';
   void report(String s){if(mounted)setState(()=>status=s);}
+  String failureReason(Object error) {
+    if (error is PostgrestException) {
+      final code=error.code??'';
+      if(code=='42501')return 'صلاحية قاعدة البيانات غير كافية (42501)';
+      if(code=='23505')return 'تعارض مع سجل موجود (23505)';
+      if(code=='23503')return 'مرجع المحتوى غير موجود (23503)';
+      if(RegExp(r'^[A-Za-z0-9]{3,12}$').hasMatch(code))return 'خطأ قاعدة البيانات ($code)';
+    }
+    if(error is FormatException)return 'استجابة المصدر غير صالحة';
+    if(error is http.ClientException)return 'تعذر الاتصال بالمصدر';
+    return 'تعذر إتمام العملية';
+  }
   @override
   void initState(){super.initState();guard(load);}
   Future<void> load()async{
@@ -31,7 +44,7 @@ class _XtreamState extends State<XtreamImport>{
     if(busy)return;
     setState((){busy=true;stop=false;status='جارٍ الاتصال';});
     try{await fn();if(status=='جارٍ الاتصال')report('');}
-    catch(_){report('تعذرت العملية. تحقق من الاشتراك والاتصال وصلاحيات الإدارة. يمكنك إعادة المحاولة.');}
+    catch(error){report('${failureReason(error)}. تحقق من الاشتراك والاتصال وصلاحيات الإدارة. يمكنك إعادة المحاولة.');}
     finally{if(mounted)setState(()=>busy=false);}
   }
   Future<dynamic> api(RowData a,String action,[Map<String,String> args=const {}])async{
@@ -248,16 +261,16 @@ class _XtreamState extends State<XtreamImport>{
                   if(stop||!mounted)break;
                   try{await save('episode',Map<String,dynamic>.from(raw as Map),pkg,
                     parent:id,season:season,seasonId:seasonId);episodes++;}
-                  catch(_){failed++;needsReview('$title • الموسم $season','تعذر حفظ إحدى الحلقات');}
+                  catch(error){failed++;needsReview('$title • الموسم $season',failureReason(error));}
                   statusFor('$name • مسلسل ${done+1} من ${items.length}');
                 }
               }
             }
-          }catch(_){failed++;needsReview(title,'تعذر استيراد العنصر');}
+          }catch(error){failed++;needsReview(title,failureReason(error));}
           finally{done++;statusFor('$name • معالجة $done من ${items.length}');}
         }
         if(!stop)completed++;
-      }catch(_){failed++;needsReview(name,'تعذر جلب القسم أو إنشاء باقته');completed++;}
+      }catch(error){failed++;needsReview(name,failureReason(error));completed++;}
     }
     statusFor(stop?'تم الإيقاف':'انتهى الجلب');
   }

@@ -5,7 +5,8 @@ const liveFavoritesPackageId = '__sham_live_favorites__';
 const liveServerHeaderHeight = 58.0;
 const livePanelMinWidth = 100.0;
 const livePanelMaxWidth = 500.0;
-const livePanelTwoColumnWidth = 270.0;
+const livePanelDividerWidth = 1.0;
+const livePanelTwoColumnWidth = livePanelMinWidth * 2 + livePanelDividerWidth;
 
 String liveFavoritesKey(String user) => 'shamtv_live_favorites_$user';
 String liveLastChannelKey(String user) => 'shamtv_live_last_channel_$user';
@@ -125,6 +126,81 @@ class LiveCatalogue {
 
 double livePanelWidth(double requested, double available) =>
     math.min(requested.clamp(livePanelMinWidth, livePanelMaxWidth).toDouble(), math.max(0, available));
+
+
+/// The two stored widths are independent; only the available viewport can
+/// reduce either of them. The previous setting was a combined panel width.
+class LivePanelWidths {
+  final double packageWidth;
+  final double channelWidth;
+
+  const LivePanelWidths({this.packageWidth = 120, this.channelWidth = 250});
+
+  static double? _parse(dynamic value) {
+    final parsed = double.tryParse(value?.toString() ?? '');
+    return parsed != null && parsed.isFinite ? parsed : null;
+  }
+
+  static double _bounded(double value) =>
+      value.clamp(livePanelMinWidth, livePanelMaxWidth).toDouble();
+
+  factory LivePanelWidths.fromSettings(Map<dynamic, dynamic> settings) {
+    final old = _parse(settings['width']);
+    // Keep roughly the previous split for existing settings, while ensuring
+    // each list is at least 100 logical pixels wide.
+    final total = old == null ? null : _bounded(old);
+    final oldPackage = total == null ? null : (total * .30).clamp(livePanelMinWidth, 132.0).toDouble();
+    final oldChannel = total == null ? null : _bounded(total - oldPackage! - livePanelDividerWidth);
+    return LivePanelWidths(
+      packageWidth: _bounded(_parse(settings['package_width']) ?? oldPackage ?? 120),
+      channelWidth: _bounded(_parse(settings['channel_width']) ?? oldChannel ?? 250),
+    );
+  }
+
+  Map<String, double> toSettings() => {
+    'package_width': _bounded(packageWidth),
+    'channel_width': _bounded(channelWidth),
+    // Older app versions still read the combined width.
+    'width': _bounded(_bounded(packageWidth) + _bounded(channelWidth) + livePanelDividerWidth),
+  };
+
+  LivePanelLayout fit(double available, {required bool hasPackages}) {
+    final limit = math.max(0.0, available);
+    final packages = _bounded(packageWidth);
+    final channels = _bounded(channelWidth);
+    if (!hasPackages) {
+      return LivePanelLayout.single(math.min(channels, limit));
+    }
+    if (limit < livePanelTwoColumnWidth) {
+      // Only tiny windows need the package/channel switch button.
+      return LivePanelLayout.single(math.min(math.max(packages, channels), limit));
+    }
+    final wanted = packages + channels + livePanelDividerWidth;
+    final width = math.min(wanted, limit);
+    if (width >= wanted) {
+      return LivePanelLayout.both(packages, channels);
+    }
+    // Preserve the 100px minimum for each list, then shrink only the excess
+    // proportionally when both requested widths cannot fit on the screen.
+    final extra = width - livePanelTwoColumnWidth;
+    final requestedExtra = wanted - livePanelTwoColumnWidth;
+    final fittedPackages = livePanelMinWidth + extra * (packages - livePanelMinWidth) / requestedExtra;
+    return LivePanelLayout.both(fittedPackages, width - fittedPackages - livePanelDividerWidth);
+  }
+}
+
+class LivePanelLayout {
+  final double width;
+  final double packageWidth;
+  final double channelWidth;
+  final bool twoColumns;
+
+  const LivePanelLayout.single(this.width)
+      : packageWidth = 0, channelWidth = width, twoColumns = false;
+
+  const LivePanelLayout.both(this.packageWidth, this.channelWidth)
+      : width = packageWidth + channelWidth + livePanelDividerWidth, twoColumns = true;
+}
 
 double livePanelTop(double height, double safeTop, double factor) =>
     math.max(safeTop + liveServerHeaderHeight + 4, height * (1 - factor) / 2);
