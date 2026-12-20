@@ -19,6 +19,7 @@ class XtreamImport extends StatefulWidget {
 class _XtreamState extends State<XtreamImport>{
   final db=AuthService.client;
   List<RowData> accounts=[];
+  List<RowData> jobs=[];
   bool busy=false,stop=false;
   String status='';
   void report(String s){if(mounted)setState(()=>status=s);}
@@ -38,7 +39,9 @@ class _XtreamState extends State<XtreamImport>{
   void initState(){super.initState();guard(load);}
   Future<void> load()async{
     final rows=await db.from('sham_xtream_accounts').select('id,name,active,base_url').order('created_at');
-    if(mounted)setState(()=>accounts=rows);
+    final scheduled=await db.from('sham_xtream_sync_jobs').select(
+      'account,kind,remote_category,interval_hours,enabled,next_run_at,last_finished_at,status,created_count,linked_count,saved_count,unchanged_count,failed_count,review_count');
+    if(mounted)setState((){accounts=rows;jobs=scheduled;});
   }
   Future<void> guard(Future<void> Function() fn)async{
     if(busy)return;
@@ -111,6 +114,57 @@ class _XtreamState extends State<XtreamImport>{
     report(enable?'تم تفعيل المصدر، اختر الأقسام لجلبها مجدداً':
       'تم حذف ${result['removed_servers']} سيرفر و${result['removed_items']} سجل تابع للمصدر وحده');
     await load();
+  }
+
+  Future<void> configureSchedule(RowData a)async{
+    final categories=await db.from('sham_xtream_category_links').select('kind,remote_category,package_id').eq('account',a['id']);
+    if(categories.isEmpty){report('اجلب الأقسام أولاً حتى تتمكن من تحديثها تلقائياً');return;}
+    final names=<String,String>{};
+    // Avoid a long URL filter for accounts with many packages.
+    final ids=categories.map((c)=>c['package_id'].toString()).toSet().toList();
+    for(var offset=0;offset<ids.length;offset+=50){
+      final rows=await db.from('content_packages').select('id,name').inFilter('id',ids.skip(offset).take(50).toList());
+      for(final row in rows)names[row['id'].toString()]=row['name'].toString();
+    }
+    String key(RowData c)=>"${c['kind']}:${c['remote_category']}";
+    final existing=jobs.where((j)=>j['account']==a['id']).toList();
+    final selected=existing.isEmpty?categories.map(key).toSet():existing.where((j)=>j['enabled']==true).map(key).toSet();
+    bool enabled=existing.any((j)=>j['enabled']==true);
+    int hours=existing.isEmpty?6:(existing.first['interval_hours'] as num).toInt();
+    if(!mounted)return;
+    final ok=await showDialog<bool>(context:context,builder:(ctx)=>StatefulBuilder(builder:(ctx,update)=>AlertDialog(
+      title:const Text('التحديث التلقائي لـ Xtream'),
+      content:SizedBox(width:500,height:430,child:Column(children:[
+        SwitchListTile(title:const Text('تحديث تلقائي من السيرفر'),subtitle:const Text('يعمل حتى والتطبيق مغلق'),value:enabled,onChanged:(v)=>update(()=>enabled=v)),
+        DropdownButtonFormField<int>(value:hours,decoration:const InputDecoration(labelText:'الفاصل بين التحديثات'),
+          items:[for(final h in [1,6,12,24])DropdownMenuItem(value:h,child:Text('كل $h ساعة'))],
+          onChanged:(v)=>update(()=>hours=v??6)),
+        const SizedBox(height:10),
+        const Text('حدد الباقات المستوردة التي تريد تحديثها'),
+        Expanded(child:ListView(children:[
+          for(final c in categories)CheckboxListTile(
+            title:Text(names[c['package_id'].toString()]??c['remote_category'].toString()),
+            subtitle:Text(const {'movie':'أفلام','series':'مسلسلات','channel':'قنوات'}[c['kind']]??''),
+            value:selected.contains(key(c)),onChanged:(v)=>update(()=>v==true?selected.add(key(c)):selected.remove(key(c)))),
+        ])),
+      ])),
+      actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('إلغاء')),
+        FilledButton(onPressed:enabled&&selected.isEmpty?null:()=>Navigator.pop(ctx,true),child:const Text('حفظ'))])));
+    if(ok!=true)return;
+    await db.rpc('sham_xtream_schedule_set',params:{'p_account':a['id'],'p_hours':hours,'p_enabled':enabled,
+      'p_categories':categories.where((c)=>selected.contains(key(c))).map((c)=>{'kind':c['kind'],'remote_category':c['remote_category']}).toList()});
+    await load();report(enabled?'تم تفعيل التحديث التلقائي':'تم إيقاف التحديث التلقائي');
+  }
+  String scheduleSummary(RowData a){
+    final active=jobs.where((j)=>j['account']==a['id']&&j['enabled']==true).toList();
+    if(active.isEmpty)return 'التحديث التلقائي: متوقف';
+    final finished=active.map((j)=>DateTime.tryParse(j['last_finished_at']?.toString()??'')).whereType<DateTime>().toList()..sort();
+    String state=active.any((j)=>j['status']=='running'||j['status']=='pending')?'جارٍ التحديث':
+      active.any((j)=>j['status']=='retry')?'بانتظار إعادة المحاولة':'مجدول';
+    int sum(String k)=>active.fold(0,(int total,j)=>total+(j[k] as num? ?? 0).toInt());
+    return '$state • كل ${active.first['interval_hours']} ساعة • ${active.length} باقة'+
+      (finished.isEmpty?'':'\nآخر انتهاء: ${finished.last.toLocal().toString().split('.').first}')+
+      '\nجديد: ${sum('created_count')} • ربط: ${sum('linked_count')} • حلقات: ${sum('saved_count')} • تعذر: ${sum('failed_count')} • مراجعة: ${sum('review_count')}';
   }
 
   Future<List<RowData>?> selectCategories(List<RowData> categories)async{
@@ -296,6 +350,7 @@ class _XtreamState extends State<XtreamImport>{
   }
   @override
   Widget build(BuildContext context)=>Scaffold(appBar:AppBar(title:const Text('مصادر Xtream'),actions:[
+    IconButton(onPressed:busy?null:()=>guard(load),icon:const Icon(Icons.refresh)),
     IconButton(onPressed:busy?null:()=>guard(()=>edit()),icon:const Icon(Icons.add))
   ]),body:ListView(padding:const EdgeInsets.all(16),children:[
     if(busy)const LinearProgressIndicator(),
@@ -303,7 +358,9 @@ class _XtreamState extends State<XtreamImport>{
     if(accounts.isEmpty&&!busy)const Text('أضف حساباً عبر زر + ثم حدد الأقسام التي تريد جلبها.'),
     for(final a in accounts)Card(child:Column(children:[
       SwitchListTile(title:Text(a['name']),subtitle:Text(a['base_url']),value:a['active']==true,onChanged:busy?null:(_)=>guard(()=>stateChange(a,false))),
+      if(a['active']==true)Padding(padding:const EdgeInsets.symmetric(horizontal:12),child:Text(scheduleSummary(a))),
       Wrap(children:[
+        if(a['active']==true)TextButton(onPressed:busy?null:()=>guard(()=>configureSchedule(a)),child:const Text('التحديث التلقائي')),
         if(a['active']==true)for(final k in const {'movie':'أفلام','series':'مسلسلات','channel':'قنوات'}.entries)
           TextButton(onPressed:busy?null:()=>guard(()=>sync(a,k.key)),child:Text('جلب وتحديث '+k.value)),
         if(a['active']!=true)TextButton(onPressed:busy?null:()=>guard(()=>stateChange(a,false,clean:true)),child:const Text('تنظيف محتوى المصدر المتوقف')),
