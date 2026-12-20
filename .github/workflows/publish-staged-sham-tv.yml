@@ -17,7 +17,7 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
-      PLUS_PROMOTION_SHA: '6d22ed7f3298657ac5ccc286d0e6f3602fdecbe7'
+      PLUS_PROMOTION_SHA: '6d22ed7f3298657ac5ccc285d0e6f3602fdecbe7'
     steps:
       - name: Download already tested regular build
         uses: actions/download-artifact@v4
