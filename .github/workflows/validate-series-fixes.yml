@@ -8,6 +8,8 @@ on:
       - work/shamtv-widths-plus-20261220
       - work/shamtv-order-regular-20261220
       - work/shamtv-order-plus-20261220
+      - work/shamtv-auto-regular-20261220
+      - work/shamtv-auto-plus-20261220
   pull_request:
     paths:
       - 'lib/similar*'
@@ -86,4 +88,5 @@ jobs:
         with:
           deno-version: v2.x
       - run: deno check supabase/functions/sham-stream/index.ts
+      - run: deno check supabase/functions/sham-xtream-auto-sync/index.ts
       - run: deno test --allow-net=127.0.0.1 --allow-env supabase/functions/sham-stream/upstream_test.ts
