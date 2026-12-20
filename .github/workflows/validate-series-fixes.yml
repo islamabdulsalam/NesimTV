@@ -74,6 +74,8 @@ jobs:
       - run: psql -v ON_ERROR_STOP=1 -c 'CREATE TRIGGER sham_append_package BEFORE INSERT ON public.content_packages FOR EACH ROW EXECUTE FUNCTION sham_append_package()'
       - run: psql -v ON_ERROR_STOP=1 -f supabase/pending/sham_package_cleanup_and_live_audio.sql
       - run: psql -v ON_ERROR_STOP=1 -f supabase/tests/sham_package_cleanup_and_live_audio_test.sql
+      - run: psql -v ON_ERROR_STOP=1 -f supabase/migrations/20261220115036_sham_xtream_original_playback_urls.sql
+      - run: psql -v ON_ERROR_STOP=1 -f supabase/tests/xtream_direct_urls_test.sql
   xtream-proxy:
     runs-on: ubuntu-24.04
     steps:
