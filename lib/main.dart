@@ -2420,15 +2420,7 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
         gridColumns = 5;
       }
 
-      final rows = await AuthService.client
-          .from('content_packages')
-          .select('id,name,sort_order')
-          .eq('content_type', widget.contentType)
-          .order('sort_order')
-          .order('created_at');
-
-      final loadedPackages =
-          rows.map((row) => Map<String, dynamic>.from(row)).toList();
+      final loadedPackages = await loadOrderedPackages(widget.contentType);
       packageContents.clear();
       _packageOffsets.clear();
       _allPackageSeriesContents.clear();
@@ -2683,6 +2675,30 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
     );
   }
 
+  Future<void> _showPackageReorderDialog() async {
+    if (!AuthService.isAdmin || loading) return;
+    try {
+      final saved = await editPackageOrder(context, widget.contentType, 'ترتيب الباقات');
+      if (saved == null || !mounted) return;
+      final previousIds = packages.map((p) => valueOf(p['id'])).toSet();
+      final currentIds = saved.map((p) => valueOf(p['id'])).toSet();
+      if (previousIds.length != currentIds.length || !previousIds.containsAll(currentIds)) {
+        final selected = selectedPackageId;
+        await _loadPackages();
+        if (mounted && selected != null && packages.any((p) => valueOf(p['id']) == selected)) {
+          setState(() => selectedPackageId = selected);
+        }
+      } else {
+        setState(() => packages = saved);
+      }
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('تم حفظ ترتيب الباقات')));
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('تعذر ترتيب الباقات: $e')));
+    }
+  }
+
   Widget _sidebar() {
     return Container(
       width: sidebarWidth,
@@ -2704,6 +2720,13 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
               ),
             ),
           ),
+          if (AuthService.isAdmin)
+            TextButton.icon(
+              onPressed: loading || packages.isEmpty ? null : _showPackageReorderDialog,
+              icon: Icon(Icons.swap_vert, color: packageMenuText, size: 18),
+              label: Text(appText('ترتيب', 'Reorder', 'Sırala'),
+                style: TextStyle(color: packageMenuText, fontSize: 12)),
+            ),
           ...packages.map((package) {
             final id = package['id'].toString();
             final active = id == selectedPackageId;
@@ -5474,6 +5497,13 @@ class _ChannelsPackagesPageState extends State<ChannelsPackagesPage> {
           padding: const EdgeInsets.all(8),
           children: [
             Text('الباقات', style: TextStyle(color: packageMenuText, fontSize: sectionFontSize, fontWeight: FontWeight.bold)),
+            if (AuthService.isAdmin)
+              TextButton.icon(
+                onPressed: loading || packages.isEmpty ? null : _showPackageReorderDialog,
+                icon: Icon(Icons.swap_vert, color: packageMenuText, size: 18),
+                label: Text(appText('ترتيب', 'Reorder', 'Sırala'),
+                  style: TextStyle(color: packageMenuText, fontSize: 12)),
+              ),
             ...packages.map((package) {
               final id = package['id'].toString();
               final active = id == selectedPackageId;
@@ -5528,12 +5558,7 @@ class _ChannelsPackagesPageState extends State<ChannelsPackagesPage> {
       } catch (_) {
         gridColumns = 5;
       }
-      final packageRows = await AuthService.client
-          .from('content_packages')
-          .select('id,name,sort_order')
-          .eq('content_type', 'channel')
-          .order('sort_order').order('created_at').order('id');
-      packages = packageRows.map((row) => Map<String, dynamic>.from(row)).toList();
+      packages = await loadOrderedPackages('channel');
       packageChannelCounts.clear();
       final allPackageLinks = <Map<String, dynamic>>[];
       for (var offset = 0;; offset += 500) {
@@ -5643,6 +5668,30 @@ class _ChannelsPackagesPageState extends State<ChannelsPackagesPage> {
       error = e.toString();
     }
     if (mounted) setState(() => loading = false);
+  }
+
+  Future<void> _showPackageReorderDialog() async {
+    if (!AuthService.isAdmin || loading) return;
+    try {
+      final saved = await editPackageOrder(context, 'channel', 'ترتيب باقات القنوات');
+      if (saved == null || !mounted) return;
+      final previousIds = packages.map((p) => valueOf(p['id'])).toSet();
+      final currentIds = saved.map((p) => valueOf(p['id'])).toSet();
+      if (previousIds.length != currentIds.length || !previousIds.containsAll(currentIds)) {
+        final selected = selectedPackageId;
+        await _load();
+        if (mounted && selected != null && packages.any((p) => valueOf(p['id']) == selected)) {
+          await _selectPackage(selected);
+        }
+      } else {
+        setState(() => packages = saved);
+      }
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('تم حفظ ترتيب الباقات')));
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('تعذر ترتيب الباقات: $e')));
+    }
   }
 
   Future<void> _showChannelReorderDialog()async{
@@ -5950,6 +5999,13 @@ class _ChannelsPackagesPageState extends State<ChannelsPackagesPage> {
             child: Text(appText('الباقات', 'PACKAGES', 'PAKETLER'),
               style: TextStyle(color: liveText, fontSize: 11, fontWeight: FontWeight.bold)),
           ),
+          if (AuthService.isAdmin)
+            TextButton.icon(
+              onPressed: loading || packages.isEmpty ? null : _showPackageReorderDialog,
+              icon: Icon(Icons.swap_vert, color: liveText, size: 18),
+              label: Text(appText('ترتيب', 'Reorder', 'Sırala'),
+                style: TextStyle(color: liveText, fontSize: 12)),
+            ),
           ...packages.map((package) {
             final id = package['id'].toString();
             final active = id == selectedPackageId;
@@ -7832,13 +7888,26 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
     } catch (e) { _message('تعذر تعديل القناة: $e'); }
   }
 
+  Future<void> _reorderLivePackages() async {
+    if (!AuthService.isAdmin) return;
+    try {
+      final saved = await editPackageOrder(context, 'channel', 'ترتيب باقات القنوات');
+      if (!mounted || saved == null) return;
+      setState(() => _livePackages = saved);
+      _message('تم حفظ ترتيب الباقات');
+    } catch (e) {
+      if (mounted) _message('تعذر ترتيب الباقات: $e');
+    }
+  }
+
   Future<void> _showLivePackageActions(Map<String,dynamic> package) async {
     if (!AuthService.isAdmin) return;
     final action = await showModalBottomSheet<String>(context: context, backgroundColor: AppTheme.color('player_panel'),
       builder: (ctx) => SafeArea(child: Column(mainAxisSize: MainAxisSize.min, children: [
         ListTile(title: const Text('تغيير اسم الباقة', style: TextStyle(color: Colors.white)), onTap: () => Navigator.pop(ctx,'rename')),
-        ListTile(title: const Text('رفع الباقة للأعلى', style: TextStyle(color: Colors.white)), onTap: () => Navigator.pop(ctx,'up')),
-        ListTile(title: const Text('تنزيل الباقة للأسفل', style: TextStyle(color: Colors.white)), onTap: () => Navigator.pop(ctx,'down')),
+        ListTile(leading: Icon(Icons.swap_vert, color: AppTheme.color('player_button')),
+          title: const Text('ترتيب الباقات بالسحب أو الرقم', style: TextStyle(color: Colors.white)),
+          onTap: () => Navigator.pop(ctx,'reorder')),
         ListTile(leading: Icon(_hiddenLivePackageIds.contains(valueOf(package['id'])) ? Icons.visibility_rounded : Icons.visibility_off_rounded, color: AppTheme.color('player_button')), title: Text(_hiddenLivePackageIds.contains(valueOf(package['id'])) ? 'إظهار الباقة للمستخدمين' : 'إخفاء الباقة عن المستخدمين', style: const TextStyle(color: Colors.white)), onTap: () => Navigator.pop(ctx,'toggle_hidden')),
       ])));
     if (action == null || !mounted) return;
@@ -7852,14 +7921,9 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
         if (name == null || name.isEmpty) return;
         await AuthService.client.from('content_packages').update({'name':name}).eq('id',id);
         package['name'] = name;
-      } else {
-        final current = _livePackages.indexWhere((p) => valueOf(p['id']) == id);
-        final next = action == 'up' ? current - 1 : current + 1;
-        if (current < 0 || next < 0 || next >= _livePackages.length) return;
-        final updated=_livePackages.map((p)=>Map<String,dynamic>.from(p)).toList();
-        moveToPosition(updated,current,next);
-        await savePackageOrder('channel',updated);
-        _livePackages=updated;
+      } else if (action == 'reorder') {
+        await _reorderLivePackages();
+        return;
       }
       if (mounted) setState(() {});
       _message('تم حفظ تعديل الباقة');
@@ -9449,7 +9513,14 @@ void _toggleControlsLock() {
                                           width: 132,
                                           child: ListView(
                                             padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 5),
-                                            children: _livePackages.where((package) => AuthService.isAdmin || !_hiddenLivePackageIds.contains(valueOf(package['id']))).map((package) {
+                                            children: [
+                                              if (AuthService.isAdmin)
+                                                TextButton.icon(
+                                                  onPressed: _reorderLivePackages,
+                                                  icon: Icon(Icons.swap_vert, color: AppTheme.color('player_button'), size: 18),
+                                                  label: const Text('ترتيب الباقات', style: TextStyle(fontSize: 11, color: Colors.white)),
+                                                ),
+                                              ..._livePackages.where((package) => AuthService.isAdmin || !_hiddenLivePackageIds.contains(valueOf(package['id']))).map((package) {
                                               final packageId = package['id']?.toString() ?? '';
                                               final activePackage = packageId == _selectedLivePackageId;
                                               return Padding(
@@ -9474,7 +9545,8 @@ void _toggleControlsLock() {
                                                   ),
                                                 ),
                                               );
-                                            }).toList(),
+                                            }),
+                                            ],
                                           ),
                                         ),
                                       if (widget.liveTvCinemaMode)
