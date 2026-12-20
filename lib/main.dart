@@ -35,6 +35,7 @@ import 'stream_source_detector.dart';
 import 'tv_channel_overlay.dart';
 import 'live_failover.dart';
 import 'live_catalogue.dart';
+import 'live_name_format.dart';
 import 'episode_identity.dart';
 
 final GlobalKey<ScaffoldMessengerState> messengerKey =
@@ -7442,7 +7443,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
       builder: (dialogContext, setDialogState) => AlertDialog(
         backgroundColor: AppTheme.color('player_panel'), title: const Text('إضافة قناة جديدة', style: TextStyle(color: Colors.white)),
         content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
-          TextField(controller: nameController, style: const TextStyle(color: Colors.white), decoration: const InputDecoration(labelText: 'اسم القناة')),
+          TextField(controller: nameController, inputFormatters: const [UppercaseEnglishNameFormatter()], style: const TextStyle(color: Colors.white), decoration: const InputDecoration(labelText: 'اسم القناة')),
           TextField(controller: urlController, style: const TextStyle(color: Colors.white), keyboardType: TextInputType.url, decoration: const InputDecoration(labelText: 'رابط البث')),
           TextField(controller: audioController, keyboardType: TextInputType.url, decoration: const InputDecoration(labelText: 'رابط الصوت المنفصل (اختياري)')),
           DropdownButtonFormField<String>(value: packageId, dropdownColor: AppTheme.color('player_channelBackground'), decoration: const InputDecoration(labelText: 'الباقة'),
@@ -7451,7 +7452,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
         ])),
         actions: [
           TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('إلغاء')),
-          FilledButton(onPressed: () { final n=nameController.text.trim(), u=urlController.text.trim(); if(n.isEmpty || Uri.tryParse(u)?.hasScheme != true || liveAudioUrlError(audioController.text)!=null) return; Navigator.pop(dialogContext, {'name':n,'url':u,'packageId':packageId,'audio':audioController.text.trim()}); }, child: const Text('إضافة')),
+          FilledButton(onPressed: () { final n=uppercaseEnglishName(nameController.text.trim()), u=urlController.text.trim(); if(n.isEmpty || Uri.tryParse(u)?.hasScheme != true || liveAudioUrlError(audioController.text)!=null) return; Navigator.pop(dialogContext, {'name':n,'url':u,'packageId':packageId,'audio':audioController.text.trim()}); }, child: const Text('إضافة')),
         ],
       ),
     ));
@@ -7478,14 +7479,14 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
   }
 
   Future<String?> _askLiveText(String title, String initial) async {
-    final c = TextEditingController(text: initial);
+    final c = TextEditingController(text: uppercaseEnglishName(initial));
     final result = await showDialog<String>(context: context, builder: (ctx) => AlertDialog(
       backgroundColor: AppTheme.color('player_panel'),
       title: Text(title, style: const TextStyle(color: Colors.white)),
-      content: TextField(controller: c, autofocus: true, style: const TextStyle(color: Colors.white)),
+      content: TextField(controller: c, autofocus: true, inputFormatters: const [UppercaseEnglishNameFormatter()], style: const TextStyle(color: Colors.white)),
       actions: [
         TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إلغاء')),
-        TextButton(onPressed: () => Navigator.pop(ctx, c.text.trim()), child: const Text('حفظ')),
+        TextButton(onPressed: () => Navigator.pop(ctx, uppercaseEnglishName(c.text.trim())), child: const Text('حفظ')),
       ],
     ));
     c.dispose();
@@ -8992,7 +8993,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
           ),
           if (showTitle)
             SizedBox(width: constraints.maxWidth >= 760 ? 145 : 95,
-                child: Text(_currentChannelTitle, maxLines: 1, overflow: TextOverflow.ellipsis,
+                child: Text(uppercaseEnglishName(_currentChannelTitle), maxLines: 1, overflow: TextOverflow.ellipsis,
                     textAlign: TextAlign.center, style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.bold))),
           if (AuthService.isAdmin)
             _liveHeaderButton(Icons.layers_rounded, 'تعديل طبقات البث لهذه القناة', _editCurrentChannelOverlay),
@@ -9022,6 +9023,8 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
         final packageId = liveId(package);
         final favorite = packageId == liveFavoritesPackageId;
         final active = packageId == _selectedLivePackageId;
+        final hidden = !favorite && AuthService.isAdmin && _hiddenLivePackageIds.contains(packageId);
+        final marked = favorite || hidden;
         return Padding(
           padding: const EdgeInsets.only(bottom: 5),
           child: Material(
@@ -9033,14 +9036,15 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
               onLongPress: AuthService.isAdmin && !favorite ? () => _showLivePackageActions(package) : null,
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 8),
-                child: Row(children: [
-                  if (favorite) const Padding(padding: EdgeInsetsDirectional.only(end: 4),
-                    child: Icon(Icons.favorite_rounded, color: Colors.redAccent, size: 15)),
-                  Expanded(child: Text(valueOf(package['name'], 'باقة'), maxLines: 2, overflow: TextOverflow.ellipsis,
+                child: Row(textDirection: TextDirection.ltr, children: [
+                  if (marked) const SizedBox(width: 19),
+                  Expanded(child: Text(uppercaseEnglishName(valueOf(package['name'], 'باقة')),
+                    textAlign: TextAlign.center, maxLines: 2, overflow: TextOverflow.ellipsis,
                     style: TextStyle(color: active ? AppTheme.color('player_selectedText') : AppTheme.color('player_channelText'),
                       fontSize: 11, fontWeight: active ? FontWeight.bold : FontWeight.normal))),
-                  if (!favorite && AuthService.isAdmin && _hiddenLivePackageIds.contains(packageId))
-                    const Icon(Icons.visibility_off_rounded, color: Colors.orangeAccent, size: 13),
+                  if (marked) SizedBox(width: 19, child: Icon(
+                    favorite ? Icons.favorite_rounded : Icons.visibility_off_rounded,
+                    color: favorite ? Colors.redAccent : Colors.orangeAccent, size: favorite ? 15 : 13)),
                 ]),
               ),
             ),
@@ -9065,6 +9069,8 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
         final channel = visible[index];
         final active = liveId(channel) == _currentChannelId;
         final favorite = _favoriteLiveChannelIds.contains(liveId(channel));
+        final hidden = !narrow && AuthService.isAdmin && _hiddenLiveChannelIds.contains(liveId(channel));
+        final sideWidth = hidden ? 43.0 : 30.0;
         return Material(
           color: active ? AppTheme.color('player_channelSelected').withOpacity(0.16) : Colors.transparent,
           child: InkWell(
@@ -9072,15 +9078,13 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
             onLongPress: AuthService.isAdmin ? () => _showLiveChannelActionsFromList(channel) : null,
             child: Padding(
               padding: EdgeInsets.symmetric(horizontal: narrow ? 3 : 8, vertical: 2),
-              child: Row(children: [
-                if (!narrow) ...[
-                  Icon(active ? Icons.equalizer_rounded : Icons.play_arrow_rounded,
-                      color: active ? AppTheme.color('player_button') : Colors.white54, size: 18),
-                  const SizedBox(width: 5),
-                ],
+              child: Row(textDirection: TextDirection.ltr, children: [
+                SizedBox(width: sideWidth, child: narrow ? null : Icon(
+                    active ? Icons.equalizer_rounded : Icons.play_arrow_rounded,
+                    color: active ? AppTheme.color('player_button') : Colors.white54, size: 18)),
                 Expanded(
-                  child: Text(valueOf(channel['name'], 'قناة ${index + 1}'),
-                    maxLines: narrow ? 2 : 1, overflow: TextOverflow.ellipsis,
+                  child: Text(uppercaseEnglishName(valueOf(channel['name'], 'قناة ${index + 1}')),
+                    textAlign: TextAlign.center, maxLines: narrow ? 2 : 1, overflow: TextOverflow.ellipsis,
                     style: TextStyle(color: active ? AppTheme.color('player_selectedText') : AppTheme.color('player_channelText'),
                       fontSize: _channelListFontSize, fontWeight: active ? FontWeight.bold : FontWeight.w500)),
                 ),
@@ -9091,7 +9095,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
                   icon: Icon(favorite ? Icons.favorite_rounded : Icons.favorite_border_rounded,
                       color: favorite ? Colors.redAccent : AppTheme.color('player_button'), size: 19),
                 )),
-                if (!narrow && AuthService.isAdmin && _hiddenLiveChannelIds.contains(liveId(channel)))
+                if (hidden)
                   const Icon(Icons.visibility_off_rounded, color: Colors.orangeAccent, size: 13),
               ]),
             ),
@@ -9109,7 +9113,9 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
       final showPackages = compact && widget.liveTvCinemaMode && _compactShowingPackages && !_channelSearchOpen;
       return Material(
         color: AppTheme.color('player_channelBackground').withOpacity(_channelListOpacity),
-        elevation: 12,
+        elevation: 0,
+        shadowColor: Colors.transparent,
+        surfaceTintColor: Colors.transparent,
         child: Column(children: [
           Wrap(
             spacing: 1, runSpacing: 0, alignment: WrapAlignment.center,
@@ -9396,7 +9402,7 @@ void _toggleControlsLock() {
                         child: IgnorePointer(
                           ignoring: !showPlayerControls,
                           child: Container(
-                            decoration: const BoxDecoration(
+                            decoration: live ? null : const BoxDecoration(
                               gradient: LinearGradient(
                                 begin: Alignment.topCenter,
                                 end: Alignment.bottomCenter,
@@ -9703,15 +9709,15 @@ void _toggleControlsLock() {
                           ),
                         ),
                       ),
-                    // Both the dimming touch layer and the channel panel
-                    // begin below the server header, leaving every server
-                    // visible and tappable for the entire time the list is open.
+                    // Transparent outside-tap area keeps the stream bright and
+                    // leaves the server header visible and tappable.
                     if (panelVisible)
                       Positioned(
                         top: headerBottom, bottom: 0, left: 0, right: 0,
                         child: GestureDetector(
+                          behavior: HitTestBehavior.opaque,
                           onTap: _hideLivePanel,
-                          child: Container(color: Colors.black45),
+                          child: const SizedBox.expand(),
                         ),
                       ),
                     if (_hasLiveChannelList)
