@@ -20,7 +20,7 @@ Deno.serve(async req=>{
     if(!p||!parts)return fail("inactive_or_unknown_server");
     const [,account,kind,remote,extension]=parts;
     if(p.source_id!=="shamx:"+account||p.source_key!==p.source_id+":"+kind+":"+remote)return fail("source_mismatch");
-    const local=p[kind+"_id"];
+    const local=kind==="movie"?p.movie_id:kind==="channel"?p.channel_id:p.episode_id;
     // A linked existing record deliberately has managed=false. Valid ownership
     // for this server is the exact account + remote ID + target ID, not managed.
     const {data:item}=await db.from("sham_xtream_items").select("local_id,upstream_url")

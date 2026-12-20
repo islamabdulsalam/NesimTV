@@ -82,7 +82,7 @@ const decoder=new TextDecoder();
 function base64url(data:Uint8Array):string {
   return btoa(String.fromCharCode(...data)).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"");
 }
-function decode64(value:string):Uint8Array {
+function decode64(value:string):Uint8Array<ArrayBuffer> {
   return Uint8Array.from(atob(value.replace(/-/g,"+").replace(/_/g,"/")),c=>c.charCodeAt(0));
 }
 export async function segmentKey(secret:string):Promise<CryptoKey>{
