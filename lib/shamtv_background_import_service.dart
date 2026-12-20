@@ -1,4 +1,5 @@
 import 'season_numbers.dart';
+import 'series_repair_report.dart';
 import 'dart:convert';
 import 'dart:ui' show DartPluginRegistrant;
 import 'package:flutter/widgets.dart';
@@ -880,6 +881,7 @@ class ShamTVBackgroundImportService {
 
   static Future<void> repairSeries(void Function(String) progress, bool Function() cancelled, {bool singles=false}) async {
     final jobs = <String,Map<String,dynamic>>{};
+    final titles = <String, String>{};
     for (final table in ['series','series_source_monitors']) {
       for(var offset=0;;) {
         final rows=await AuthService.client.from(table).select(table=='series'
@@ -887,10 +889,11 @@ class ShamTVBackgroundImportService {
         if(rows.isEmpty) break;
         offset+=rows.length;
         for(final row in rows){
+          if (table == 'series') titles[row['id'].toString()] = row['title']?.toString() ?? '';
           final url=(row['source_page_url']??row['source_url']??'').toString();
           final host=Uri.tryParse(url)?.host??'';
           if(host!='akwam.ss'&&!host.endsWith('.akwam.ss'))continue;
-          final id=row['series_id']??row['id'];
+          final id=(row['series_id']??row['id']).toString();
           final key='$id|$url';
           jobs[key]={...?jobs[key],...row,'sid':id,'url':url};
         }
@@ -908,37 +911,151 @@ class ShamTVBackgroundImportService {
           candidates[id]=(candidates[id]??0)+count;
           if(count==1){
             for(final job in jobs.values.where((j)=>j['sid']==id)){
-              job['season_number']??=row['season_number'];
+              job['season_number']??=_extractSeasonNumber("${job['title']} ${job['url']}")??row['season_number'];
             }
           }
         }
       }
       jobs.removeWhere((_,job)=>candidates[job['sid']]!=1);
     }
-    int done=0,failed=0,added=0;
-    final review=<String>[];
-    for(final job in jobs.values){
-      if(cancelled()) return;
-      progress('فحص ${++done} من ${jobs.length} • تمت إضافة $added • تعذر $failed');
-      try{
-        final id=job['sid'].toString();
-        final parent=await AuthService.client.from('series').select('is_published').eq('id',id).single();
-        final season=int.tryParse('${job['season_number']}')??_extractSeasonNumber("${job['title']} ${job['url']}")??1;
-        final before=added;
-        var partial=false;
-        await _saveAkwamEpisodes(id,job['url'],parent['is_published']==true,
-          seasonNumber:season,missingOnly:true,onAdded:(){added++;},onPartial:(){partial=true;});
-        if(partial || (singles&&added==before))review.add((job['title']??job['url']).toString());
-      }catch(_){failed++;review.add((job['title']??job['url']).toString());}
+    final report = SeriesRepairReport(jobs.values.map((job) => job['sid'].toString()));
+    for (final entry in jobs.entries) {
+      if (cancelled()) break;
+      final job = entry.value;
+      final id = job['sid'].toString();
+      final title = titles[id] ?? job['title']?.toString() ?? 'مسلسل غير معروف';
+      final season = int.tryParse('${job['season_number']}') ??
+          _extractSeasonNumber("${job['title']} ${job['url']}") ?? 1;
+      final label = '$title • الموسم $season';
+      void refresh() => progress(report.format('جارٍ فحص $label'));
+      refresh();
+      Object? sourceError;
+      try {
+        final parent = await AuthService.client.from('series')
+            .select('is_published').eq('id', id).single();
+        await _saveAkwamEpisodes(id,job['url'].toString(),parent['is_published']==true,
+          seasonNumber:season,missingOnly:true,repair:report,
+          repairLabel:label,onRepairProgress:refresh);
+      } catch (error) {
+        sourceError = error;
+      }
+      report.finishSource(id, entry.key, label, error: sourceError);
+      progress(report.format('انتهى فحص $label'));
     }
-    progress('انتهى فحص $done مصدر • تمت إضافة $added حلقة • تعذر $failed'+(review.isEmpty?'':'\nللمراجعة (نتائج جزئية أو دون إضافات)\n'+review.toSet().join('\n')));
+    progress(report.format(cancelled()
+        ? 'تم الإيقاف. يمكن إعادة الفحص دون تكرار الحلقات.'
+        : 'انتهى الفحص'));
   }
 
-  static Future<void> _saveAkwamEpisodes(String seriesId, String pageUrl, bool publish, {int seasonNumber = 1,bool missingOnly=false,void Function()? onAdded,void Function()? onPartial}) async {
+  static Future<RepairEpisodeOutcome> _saveMissingAkwamEpisode(
+    String seasonId, int number, Map<String, dynamic> episode,
+    List<Map<String, dynamic>> servers, bool publish,
+  ) async {
+    Future<Map<String, dynamic>?> findEpisode() async =>
+        await AuthService.client.from('episodes')
+            .select('id,source_page_url,stream_url').eq('season_id', seasonId)
+            .eq('episode_number', number).maybeSingle();
+
+    var old = await _retryWrite(findEpisode);
+    final source = episode['source_page_url']?.toString().trim() ?? '';
+    Future<List<Map<String, dynamic>>> savedServers(String id) async =>
+        await AuthService.client.from('playback_servers')
+            .select('stream_url,is_active,sort_order').eq('episode_id', id);
+    bool validUrl(dynamic value) {
+      final uri = Uri.tryParse(value?.toString().trim() ?? '');
+      return uri != null && uri.host.isNotEmpty &&
+          (uri.scheme == 'http' || uri.scheme == 'https');
+    }
+    Future<bool> preserveExisting(Map<String,dynamic> existing) async {
+      final saved = await _retryWrite(() => savedServers(existing['id'].toString()));
+      // Never replace working rows or turn a deliberately disabled row back on.
+      if (saved.any((row) => validUrl(row['stream_url']))) return true;
+      final oldSource = existing['source_page_url']?.toString().trim() ?? '';
+      // Do not modify an independently imported or manually assigned stream.
+      if (oldSource != source && (oldSource.isNotEmpty || validUrl(existing['stream_url']))) return true;
+      return false;
+    }
+    if (old != null && await preserveExisting(old)) return RepairEpisodeOutcome.existing;
+    if (servers.isEmpty) {
+      throw SeriesRepairIssue(episode['server_error']?.toString() ??
+          'لم تظهر سيرفرات صالحة للحلقة');
+    }
+
+    final firstUrl = servers.first['url'].toString().trim();
+    var inserted = false;
+    if (old == null) {
+      try {
+        old = await AuthService.client.from('episodes').insert({
+          'season_id': seasonId, 'episode_number': number,
+          'source_page_url': _nullIfEmpty(source), 'title': 'الحلقة $number',
+          'is_published': publish, 'description': null, 'stream_url': firstUrl,
+        }).select('id,source_page_url,stream_url').single();
+        inserted = true;
+      } catch (_) {
+        // A concurrent import or an interrupted response may have created it.
+        old = await _retryWrite(findEpisode);
+        if (old == null) rethrow;
+        if (await preserveExisting(old)) return RepairEpisodeOutcome.existing;
+      }
+    }
+    final savedEpisode = old;
+    if (savedEpisode == null) throw const SeriesRepairIssue('تعذر التأكد من حفظ الحلقة');
+    final episodeId = savedEpisode['id'].toString();
+    final urls = servers.map((s) => s['url'].toString().trim()).toSet().toList();
+    // A single insert keeps all rows for this episode together. On a response
+    // failure re-read the saved rows before retrying, avoiding duplicate URLs.
+    await _retryWrite(() async {
+      final saved = await savedServers(episodeId);
+      final known = saved.map((r) => r['stream_url']?.toString().trim() ?? '').toSet();
+      final orders = saved.map((r) => (r['sort_order'] as num?)?.toInt() ?? -1);
+      var order = orders.fold<int>(-1, (max, n) => n > max ? n : max) + 1;
+      final pending = <Map<String,dynamic>>[];
+      for (final url in urls) {
+        if (!known.add(url)) continue;
+        pending.add({
+          'episode_id': episodeId, 'source_page_url': _nullIfEmpty(source),
+          'server_name': 'S${order + 1}', 'stream_url': url,
+          'sort_order': order++, 'is_active': true,
+        });
+      }
+      if (pending.isNotEmpty) {
+        await AuthService.client.from('playback_servers').insert(pending);
+      }
+    });
+    final confirmed = await _retryWrite(() => savedServers(episodeId));
+    final activeUrls = confirmed.where((r) => r['is_active'] == true)
+        .map((r) => r['stream_url']?.toString().trim() ?? '').toSet();
+    if (!activeUrls.containsAll(urls)) {
+      throw const SeriesRepairIssue('لم يتم التأكد من حفظ جميع سيرفرات الحلقة');
+    }
+    if ((savedEpisode['stream_url']?.toString().trim() ?? '').isEmpty) {
+      // This is only a fallback field; don't overwrite an existing stream.
+      final update = AuthService.client.from('episodes')
+          .update({'stream_url': firstUrl}).eq('id', episodeId);
+      if (savedEpisode['stream_url'] == null) {
+        await update.isFilter('stream_url', null);
+      } else {
+        await update.eq('stream_url', savedEpisode['stream_url'].toString());
+      }
+    }
+    return inserted ? RepairEpisodeOutcome.added : RepairEpisodeOutcome.repaired;
+  }
+
+  static Future<void> _saveAkwamEpisodes(String seriesId, String pageUrl, bool publish, {
+    int seasonNumber = 1, bool missingOnly=false,
+    SeriesRepairReport? repair, String repairLabel = '',
+    void Function()? onRepairProgress,
+  }) async {
     final uri = Uri.tryParse(pageUrl);
     if (uri == null || (uri.host.toLowerCase() != 'akwam.ss' &&
         !uri.host.toLowerCase().endsWith('.akwam.ss'))) return;
-    final episodes = await ContentPageImportService.inspectAkwamSeries(pageUrl,onIncomplete:(_)=>onPartial?.call());
+    String episodeKey(int number) => '$seriesId|$seasonNumber|$number';
+    String episodeLabel(int number) => '$repairLabel • الحلقة $number';
+    final episodes = await ContentPageImportService.inspectAkwamSeries(pageUrl,
+      onEpisodeInspectionFailed: repair == null ? null : (number, error) {
+        repair.failEpisode(episodeKey(number), episodeLabel(number), error);
+        onRepairProgress?.call();
+      });
     final seasonId = await _ensureSeriesSeason(seriesId, seasonNumber);
     for (final episode in episodes) {
       final number = int.tryParse(episode['episode_number']?.toString() ?? '');
@@ -959,12 +1076,21 @@ class ShamTVBackgroundImportService {
             final isAkwamHost = host == 'akwam.ss' || host.endsWith('.akwam.ss');
             return !isAkwamHost || StreamSourceDetector.isDirectMediaUrl(rawUrl);
           }).toList();
+      if (missingOnly) {
+        Future<RepairEpisodeOutcome> save() =>
+            _saveMissingAkwamEpisode(seasonId, number, episode, servers, publish);
+        if (repair != null) {
+          await repair.runEpisode(episodeKey(number), episodeLabel(number), save);
+          onRepairProgress?.call();
+        } else if (servers.isNotEmpty) {
+          await save();
+        }
+        continue;
+      }
       final firstUrl = servers.isEmpty ? '' : servers.first['url'].toString();
       final oldEpisode = await AuthService.client.from('episodes')
           .select('id').eq('season_id', seasonId)
           .eq('episode_number', number).maybeSingle();
-      if (missingOnly && oldEpisode != null) continue;
-      if (missingOnly && servers.isEmpty) {onPartial?.call();continue;}
       final episodeData = <String,dynamic>{
         'source_page_url': episode['source_page_url'],
         'title': 'الحلقة ' + number.toString(),
@@ -979,7 +1105,6 @@ class ShamTVBackgroundImportService {
               ...episodeData,
             }).select('id').single())['id'].toString()
           : oldEpisode['id'].toString();
-      if (oldEpisode==null) onAdded?.call();
       if (oldEpisode != null && firstUrl.isNotEmpty) {
         final current = await AuthService.client.from('episodes').select('stream_url').eq('id', episodeId).maybeSingle();
         if ((current?['stream_url']?.toString() ?? '').trim().isEmpty) {

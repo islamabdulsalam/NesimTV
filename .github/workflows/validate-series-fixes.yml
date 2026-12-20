@@ -1,0 +1,28 @@
+name: Validate pending series fixes
+on:
+  push:
+    branches:
+      - work/shamtv-repair-regular-20261220
+      - work/shamtv-repair-plus-20261220
+  pull_request:
+    paths:
+      - 'lib/similar*'
+      - 'lib/series_repair_report.dart'
+      - 'lib/shamtv_background_import_service.dart'
+      - 'lib/content_page_import_service.dart'
+      - 'test/series_repair_and_similarity_test.dart'
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.2'
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - run: flutter analyze --no-fatal-warnings --no-fatal-infos
+      - run: flutter test test/akwam_test.dart test/series_repair_and_similarity_test.dart

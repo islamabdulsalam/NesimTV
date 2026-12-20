@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 
 import 'stream_source_detector.dart';
+import 'series_repair_report.dart';
 
 /// Raised when a URL resolves to an authentication or site landing page,
 /// rather than an actual movie or series detail page.
@@ -487,6 +488,7 @@ class ContentPageImportService {
   static Future<List<Map<String, dynamic>>> inspectAkwamSeries(
     String rawUrl, {
     void Function(int)? onIncomplete,
+    void Function(int, Object)? onEpisodeInspectionFailed,
     Future<List<Map<String, dynamic>>> Function(String url)? dynamicServerResolver,
   }) async {
     final seriesUri = _validatedUri(rawUrl).removeFragment();
@@ -515,6 +517,7 @@ class ContentPageImportService {
       final resolvedEpisodeTitle = 'الحلقة $resolvedEpisodeNumber';
       final watchUrl = _findPublicWatchUrl(episodeHtml, episodeUri);
       final servers = <Map<String, dynamic>>[];
+      String? serverError = watchUrl == null ? 'لم يظهر رابط المشاهدة في صفحة الحلقة' : null;
       if (watchUrl != null) {
         final watchUri = _validatedUri(watchUrl);
         try {
@@ -536,7 +539,8 @@ class ContentPageImportService {
               'kind': 'player_page',
             });
           }
-        } catch (_) {
+        } catch (error) {
+          serverError = repairErrorDescription(error);
           // Keep the episode even if its public watch page is temporarily unavailable.
         }
         // لا نستخدم dynamicServerResolver هنا: قد يضيف روابط داخلية ليست أزرار أكوام.
@@ -547,11 +551,13 @@ class ContentPageImportService {
         'source_page_url': episodeUri.toString(),
         'watch_url': watchUrl,
         'servers': servers,
+        if (servers.isEmpty) 'server_error': serverError ?? 'لم تظهر سيرفرات صالحة في صفحة المشاهدة',
       };
     }
 
     // Process small batches independently; one failed episode cannot cancel its siblings.
     final failedEpisodeNumbers = <int>[];
+    final inspectionErrors = <int, Object>{};
     for (var start = 0; start < ordered.length; start += 4) {
       final batch = ordered.skip(start).take(4);
       final inspected = await Future.wait(batch.map((entry) async {
@@ -563,14 +569,21 @@ class ContentPageImportService {
               await Future.delayed(Duration(milliseconds:500*(attempt+1)));
             }
           }
-        } catch (_) {
-          failedEpisodeNumbers.add(int.tryParse(entry.value['number'] ?? '') ?? 0);
+        } catch (error) {
+          final number = int.tryParse(entry.value['number'] ?? '') ?? 0;
+          failedEpisodeNumbers.add(number);
+          inspectionErrors[number] = error;
           return null;
         }
       }));
       episodes.addAll(inspected.whereType<Map<String, dynamic>>());
     }
-    if (failedEpisodeNumbers.isNotEmpty) onIncomplete?.call(failedEpisodeNumbers.length);
+    final inspectedNumbers = episodes.map((row) => row['episode_number'] as int).toSet();
+    final unresolved = inspectionErrors.entries.where((entry) => !inspectedNumbers.contains(entry.key));
+    for (final entry in unresolved) {
+      onEpisodeInspectionFailed?.call(entry.key, entry.value);
+    }
+    if (unresolved.isNotEmpty) onIncomplete?.call(unresolved.length);
     if (episodes.isEmpty && failedEpisodeNumbers.isNotEmpty) {
       throw Exception('تعذر قراءة صفحات الحلقات المتاحة؛ فشل فحص ${failedEpisodeNumbers.length} حلقة');
     }
