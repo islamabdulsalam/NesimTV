@@ -1464,74 +1464,13 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   }
 
 
-  Widget recentChannelsSection() {
-    return FutureBuilder<List<Map<String, dynamic>>>(
-      future: recentHistory,
-      builder: (context, snapshot) {
-        final records = (snapshot.data ?? []).where((item) {
-          final type = valueOf(item['contentType']).toLowerCase();
-          return type == 'channel' || item['isChannel'] == true;
-        }).take(12).toList();
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            sectionTitle(appText('آخر القنوات مشاهدة', 'Recently Watched Channels', 'Son İzlenen Kanallar')),
-            SizedBox(
-              height: 112,
-              child: snapshot.connectionState == ConnectionState.waiting
-                  ? Center(child: CircularProgressIndicator(color: gold))
-                  : records.isEmpty
-                      ? Center(child: Text(appText('لا توجد قنوات تمت مشاهدتها بعد', 'No channels watched yet', 'Henüz kanal izlenmedi'), style: TextStyle(color: homeSecondaryText)))
-                      : ListView.builder(
-                          scrollDirection: Axis.horizontal,
-                          reverse: true,
-                          padding: const EdgeInsets.symmetric(horizontal: 16),
-                          itemCount: records.length,
-                          itemBuilder: (context, index) {
-                            final record = records[index];
-                            final item = record['item'] is Map
-                                ? Map<String, dynamic>.from(record['item'] as Map)
-                                : <String, dynamic>{};
-                            final logo = valueOf(item['logo_url'] ?? record['poster_url']);
-                            return GestureDetector(
-                              onTap: () => openWatchRecord(context, record),
-                              child: Container(
-                                width: 150,
-                                margin: const EdgeInsets.only(left: 10),
-                                padding: const EdgeInsets.all(10),
-                                decoration: BoxDecoration(color: panel, borderRadius: BorderRadius.circular(12)),
-                                child: Row(children: [
-                                  ClipRRect(
-                                    borderRadius: BorderRadius.circular(30),
-                                    child: SizedBox(
-                                      width: 62, height: 62,
-                                      child: logo.isEmpty
-                                          ? ColoredBox(color: bg, child: Icon(Icons.live_tv, color: gold))
-                                          : Image.network(logo, fit: BoxFit.cover,
-                                              errorBuilder: (_, __, ___) => ColoredBox(color: bg, child: Icon(Icons.live_tv, color: gold))),
-                                    ),
-                                  ),
-                                  const SizedBox(width: 8),
-                                  Expanded(child: Text(valueOf(record['title'], appText('قناة', 'Channel', 'Kanal')), maxLines: 2,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(color: homeText, fontWeight: FontWeight.bold))),
-                                ]),
-                              ),
-                            );
-                          },
-                        ),
-            ),
-          ],
-        );
-      },
-    );
-  }
-
   Widget continueWatchingSection() {
     return FutureBuilder<List<Map<String, dynamic>>>(
       future: recentHistory,
       builder: (context, snapshot) {
         final records = (snapshot.data ?? []).where((item) =>
+          item['isChannel'] != true &&
+          const {'movie', 'episode', 'series'}.contains(item['contentType']?.toString().toLowerCase()) &&
           (int.tryParse(item['position']?.toString() ?? '') ?? 0) > 0).take(12).toList();
         if (snapshot.connectionState == ConnectionState.waiting || records.isEmpty) return const SizedBox.shrink();
         return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
