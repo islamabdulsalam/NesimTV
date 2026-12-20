@@ -27,7 +27,7 @@ void main() {
         final ids = (body['ids'] as List).cast<String>();
         stored = [for(var i=0;i<ids.length;i++)
           {...stored.singleWhere((row)=>row['id']==ids[i]),'sort_order':i+1}];
-        return http.Response('true',200,headers:responseHeaders);
+        return http.Response('true',200,headers:responseHeaders,request:request);
       }
       if (request.url.path.endsWith('/content_packages')) {
         reads++;
@@ -35,7 +35,7 @@ void main() {
         expect(order.map((entry)=>entry.split('.').take(2).join('.')).toList(),
           ['sort_order.asc','created_at.asc','id.asc']);
         final offset = int.parse(request.url.queryParameters['offset'] ?? '0');
-        return http.Response(jsonEncode(offset == 0 ? stored : <OrderRow>[]),200,headers:responseHeaders);
+        return http.Response(jsonEncode(offset == 0 ? stored : <OrderRow>[]),200,headers:responseHeaders,request:request);
       }
       throw StateError('Unexpected request: ${request.url.path}');
     }));
