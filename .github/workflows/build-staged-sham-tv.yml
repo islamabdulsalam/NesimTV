@@ -10,6 +10,8 @@ on:
       - 'lib/xtream_import.dart'
       - 'supabase/functions/sham-xtream-auto-sync/**'
       - 'lib/main.dart'
+      - 'lib/live_server_editor.dart'
+      - 'lib/catalogue_order.dart'
       - 'lib/live_name_format.dart'
       - 'lib/admin_page.dart'
       - 'lib/admin_packages_page.dart'
