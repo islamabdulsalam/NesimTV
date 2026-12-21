@@ -1,3 +1,17 @@
+import 'dart:async';
+
+// Cancel pending network and startup waits when the viewer selects a new channel.
+// Native player commands remain serialized: no overlapping open/stop calls.
+class LiveAttemptCancellation {
+  final Completer<void> _cancelled=Completer<void>();
+  bool get cancelled=>_cancelled.isCompleted;
+  Future<void> get whenCancelled=>_cancelled.future;
+  void cancel(){if(!cancelled)_cancelled.complete();}
+  Future<T> race<T>(Future<T> future)=>Future.any<T>([
+    future,whenCancelled.then<T>((_)=>throw StateError('live attempt cancelled')),
+  ]);
+}
+
 /// Try each active server at most once, in the saved order, wrapping around
 /// after a manual selection. A failed current server is never retried in this pass.
 Future<int?> tryLiveServers({
@@ -12,7 +26,9 @@ Future<int?> tryLiveServers({
   for (var offset = includeStart ? 0 : 1; offset < count; offset++) {
     if (!isActive()) return null;
     final index = (first + offset) % count;
-    if (await attempt(index)) return index;
+    final opened=await attempt(index);
+    if (!isActive()) return null;
+    if (opened) return index;
   }
   return null;
 }
