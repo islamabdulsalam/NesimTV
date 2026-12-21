@@ -13,6 +13,8 @@ on:
       - 'lib/live_name_format.dart'
       - 'lib/admin_page.dart'
       - 'lib/admin_packages_page.dart'
+      - 'lib/similar_content_management_page.dart'
+      - 'lib/similar_families.dart'
   workflow_dispatch:
 
 permissions:

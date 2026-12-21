@@ -10,6 +10,20 @@ void main() {
     'members': [for (final member in ids) {'id':member}],
   };
 
+  test('similar content search matches Arabic, English and individual seasons', () {
+    final titles = ['الهيبة الموسم الثالث', 'The Simpsons Season 33'];
+    expect(matchesSimilarSearch(titles, 'الهِيبه'), isTrue);
+    expect(matchesSimilarSearch(titles, 'الموسم ٣'), isTrue);
+    expect(matchesSimilarSearch(titles, 'SIMPSONS'), isTrue);
+    expect(matchesSimilarSearch(titles, 'Season 34'), isFalse);
+    expect(matchesSimilarSearch(titles, '   '), isTrue);
+    final rows = [record('1', 'The Simpsons Season 1'),
+      record('2', 'The Simpsons Season 33')];
+    final filtered = similarFamilies(rows, []).where((family) =>
+        matchesSimilarSearch(family.map((r) => r['title'].toString()), 'Season 33'));
+    expect(filtered.single, hasLength(2));
+  });
+
   test('all 23 saved Simpsons records share the same base title', () {
     const seasons = [
       '37', 'الاول', 'التاسع عشر', 'الثالث', 'الثالث عشر',
