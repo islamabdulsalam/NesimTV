@@ -76,59 +76,7 @@ jobs:
             exit 1
           fi
           echo "VERSION_NAME=$VERSION_NAME" >> "$GITHUB_ENV"
-          LATEST_TAG_BUILD="$(git ls-remote --tags origin "refs/tags/sham-tv-plus-v$VERSION_NAME+*" | awk -F+ '{print $NF}' | grep -E '^[0-9]+
-
-      - name: Build signed release APK
-        env:
-          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
-          SUPABASE_PUBLISHABLE_KEY: ${{ secrets.SUPABASE_PUBLISHABLE_KEY }}
-          SUPABASE_OWNER_USER_ID: ${{ secrets.SUPABASE_OWNER_USER_ID }}
-        run: |
-          set -euo pipefail
-          : "${SUPABASE_URL:?Missing SUPABASE_URL repository secret}"
-          : "${SUPABASE_PUBLISHABLE_KEY:?Missing SUPABASE_PUBLISHABLE_KEY repository secret}"
-          : "${SUPABASE_OWNER_USER_ID:?Missing SUPABASE_OWNER_USER_ID repository secret}"
-          flutter build apk --release \
-            --build-name "$VERSION_NAME" \
-            --build-number "$BUILD_NUMBER" \
-            --dart-define=SUPABASE_URL="$SUPABASE_URL" \
-            --dart-define=SUPABASE_PUBLISHABLE_KEY="$SUPABASE_PUBLISHABLE_KEY" \
-            --dart-define=SUPABASE_OWNER_USER_ID="$SUPABASE_OWNER_USER_ID"
-
-      - name: Verify APK signature
-        run: |
-          set -euo pipefail
-          APK=build/app/outputs/flutter-apk/app-release.apk
-          test -s "$APK"
-          "$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -n 1)/apksigner" verify --verbose --print-certs "$APK"
-
-      - name: Upload signed APK
-        continue-on-error: true
-        uses: actions/upload-artifact@v4
-        with:
-          name: SHAM-TV-Plus-release-apk
-          path: build/app/outputs/flutter-apk/app-release.apk
-          if-no-files-found: error
-          retention-days: 14
-
-      
-      - name: Publish permanent SHAM TV Plus GitHub Release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          TAG="sham-tv-plus-v${VERSION_NAME}+${BUILD_NUMBER}"
-          APK="build/app/outputs/flutter-apk/app-release.apk"
-          test -s "$APK"
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            echo "Release $TAG already exists."
-            exit 1
-          fi
-          cp "$APK" SHAM-TV-Plus.apk
-          gh release create "$TAG" SHAM-TV-Plus.apk \
-            --title "SHAM TV Plus ${VERSION_NAME} (Build ${BUILD_NUMBER})" \
-            --notes "SHAM TV Plus version ${VERSION_NAME}, Android build ${BUILD_NUMBER}."
- | sort -n | tail -1 || true)"
+          LATEST_TAG_BUILD="$(git ls-remote --tags origin "refs/tags/sham-tv-plus-v$VERSION_NAME+*" | awk -F+ '{print $NF}' | grep -E '^[0-9]+$' | sort -n | tail -1 || true)"
           BASE_BUILD="${VERSION##*+}"
           MAX_BUILD="$BASE_BUILD"
           if [ -n "$LATEST_TAG_BUILD" ] && [ "$LATEST_TAG_BUILD" -gt "$MAX_BUILD" ]; then MAX_BUILD="$LATEST_TAG_BUILD"; fi
