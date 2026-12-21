@@ -4,6 +4,7 @@ import 'package:http/http.dart' as http;
 import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
 import 'admin_auth_service.dart' show AuthService;
 import 'xtream_catalog.dart';
+import 'xtream_playback_headers.dart';
 
 typedef RowData = Map<String,dynamic>;
 
@@ -80,6 +81,16 @@ class _XtreamState extends State<XtreamImport>{
         for(final f in fields.entries)TextFormField(initialValue:f.key=='passcode'?'':a[f.key],obscureText:f.key=='passcode',
           autocorrect:false,enableSuggestions:false,decoration:InputDecoration(labelText:f.value,hintText:f.key=='passcode'&&source!=null?'اتركها فارغة للاحتفاظ بها':null),
           onChanged:(s){if(f.key!='passcode'||s.isNotEmpty)values[f.key]=f.key=='passcode'?s:s.trim();else values.remove(f.key);}),
+        OutlinedButton.icon(
+          icon:const Icon(Icons.tune),
+          label:const Text('إضافة معلومات الإكستريم'),
+          onPressed:() async {
+            final existing=values['channel_playback_headers']??a['channel_playback_headers'];
+            final headers=await editXtreamPlaybackHeaders(ctx,
+              existing:existing is Map?Map<String,dynamic>.from(existing):null,
+              initialScheme:Uri.tryParse((values['base_url']??a['base_url']??'').toString())?.scheme??'https');
+            if(headers!=null)values['channel_playback_headers']=headers;
+          }),
       ])),actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('إلغاء')),
         FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('فحص وحفظ'))]));
     if(ok!=true)return;
@@ -99,6 +110,19 @@ class _XtreamState extends State<XtreamImport>{
     if(source==null){await db.from('sham_xtream_accounts').insert(values);}
     else if(values.isNotEmpty){await db.from('sham_xtream_accounts').update(values).eq('id',a['id']);}
     await load();
+  }
+  Future<void> editPlaybackHeaders(RowData source) async {
+    final a=await db.from('sham_xtream_accounts')
+      .select('id,base_url,channel_playback_headers').eq('id',source['id']).single();
+    if(!mounted)return;
+    final stored=a['channel_playback_headers'];
+    final headers=await editXtreamPlaybackHeaders(context,
+      existing:stored is Map?Map<String,dynamic>.from(stored):null,
+      initialScheme:Uri.tryParse(a['base_url'].toString())?.scheme??'https');
+    if(headers==null)return;
+    await db.from('sham_xtream_accounts').update({'channel_playback_headers':headers})
+      .eq('id',a['id']).select('id').single();
+    report('تم حفظ معلومات الإكستريم وتطبيقها على سيرفرات قنوات المصدر');
   }
   Future<void> stateChange(RowData a,bool remove,{bool clean=false})async{
     final enable=!remove&&!clean&&a['active']!=true;
@@ -364,6 +388,7 @@ class _XtreamState extends State<XtreamImport>{
         if(a['active']==true)for(final k in const {'movie':'أفلام','series':'مسلسلات','channel':'قنوات'}.entries)
           TextButton(onPressed:busy?null:()=>guard(()=>sync(a,k.key)),child:Text('جلب وتحديث '+k.value)),
         if(a['active']!=true)TextButton(onPressed:busy?null:()=>guard(()=>stateChange(a,false,clean:true)),child:const Text('تنظيف محتوى المصدر المتوقف')),
+        TextButton(onPressed:busy?null:()=>guard(()=>editPlaybackHeaders(a)),child:const Text('إضافة معلومات الإكستريم')),
         TextButton(onPressed:busy?null:()=>guard(()=>edit(a)),child:const Text('تعديل وفحص')),
         IconButton(onPressed:busy?null:()=>guard(()=>stateChange(a,true)),icon:const Icon(Icons.delete_outline)),
       ])

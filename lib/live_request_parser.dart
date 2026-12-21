@@ -4,6 +4,10 @@ import 'package:flutter/material.dart';
 /// in a request line does not indicate its scheme, so let the admin choose.
 Map<String, dynamic> parseLiveHttpRequest(String raw, {String scheme = 'https'}) {
   final lines = raw.trim().split(RegExp(r'\r?\n'));
+  // A full copied URL followed by header lines is also accepted.
+  if (RegExp(r'^https?://\S+$', caseSensitive: false).hasMatch(lines.first.trim())) {
+    lines[0] = 'GET ${lines.first.trim()} HTTP/1.1';
+  }
   final request = RegExp(r'^GET\s+(\S+)\s+HTTP/\d(?:\.\d)?$', caseSensitive: false).firstMatch(lines.first.trim());
   if (request == null || !['http','https'].contains(scheme)) throw const FormatException('طلب GET غير صالح');
   final headers = <String,String>{};

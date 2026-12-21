@@ -44,6 +44,9 @@ jobs:
       - name: Analyze Dart code
         run: flutter analyze --no-fatal-warnings --no-fatal-infos
 
+      - name: Test Xtream playback headers
+        run: flutter test test/xtream_playback_headers_test.dart
+
       - name: Configure Android release signing
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
