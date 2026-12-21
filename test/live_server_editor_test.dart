@@ -29,6 +29,9 @@ void main() {
     expect(find.text('User-Agent'),findsNothing);
     await tester.tap(advanced);
     await tester.pumpAndSettle();
-    expect(find.text('edited agent'),findsOneWidget);
+    final reopenedAgent=find.widgetWithText(TextFormField,'User-Agent');
+    expect(reopenedAgent,findsOneWidget);
+    final editable=find.descendant(of:reopenedAgent,matching:find.byType(EditableText));
+    expect(tester.widget<EditableText>(editable).controller.text,'edited agent');
   });
 }
