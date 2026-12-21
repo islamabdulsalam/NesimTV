@@ -1,3 +1,4 @@
+import 'network_protection.dart';
 import 'youtube_playlist_import_page.dart';
 import 'catalogue_order.dart';
 import 'live_server_editor.dart';
@@ -1419,6 +1420,8 @@ class _AdminPageState extends State<AdminPage> {
           padding: const EdgeInsets.only(bottom: 12),
           child: Text('إعدادات التطبيق', style: TextStyle(color: adminGold, fontSize: 18, fontWeight: FontWeight.bold)),
         ),
+        ListTile(leading:const Icon(Icons.shield_outlined),title:const Text('إعدادات الحماية'),subtitle:const Text('حظر VPN وتطبيقات مراقبة الشبكة'),
+          onTap:()=>Navigator.push(context,MaterialPageRoute(builder:(_)=>const NetworkProtectionSettingsPage()))),
         _settingsExpansion(
           title: 'المظهر والألوان',
           subtitle: 'تخصيص ألوان واجهة التطبيق ومعاينتها',
@@ -5012,6 +5015,11 @@ final result = await showDialog<Map<String, dynamic>>(
               spacing: 5,
               runSpacing: 5,
               children: [
+                TextButton.icon(
+                  onPressed:()=>editUserNetworkException(context,user['id'].toString(),email),
+                  icon:const Icon(Icons.shield_outlined),
+                  label:const Text('استثناءات الحماية'),
+                ),
                 if (!isOwner)
                   TextButton.icon(
                     onPressed: () => changeUserStatus(

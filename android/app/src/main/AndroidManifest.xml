@@ -4,8 +4,18 @@
         <package android:name="org.videolan.vlc"/>
         <package android:name="com.mxtech.videoplayer.ad"/>
         <package android:name="com.mxtech.videoplayer.pro"/>
+        <package android:name="com.guoshi.httpcanary"/>
+        <package android:name="com.guoshi.httpcanary.premium"/>
+        <package android:name="com.reqable.android"/>
+        <package android:name="com.emanuelef.remote_capture"/>
+        <package android:name="tech.httptoolkit.android.v1"/>
+        <package android:name="app.greyshirts.sslcapture"/>
+        <package android:name="jp.co.taosoftware.android.packetcapture"/>
+        <package android:name="jp.co.taosoftware.android.packetcapturepro"/>
+        <package android:name="com.minhui.networkcapture"/>
     </queries>
     <uses-permission android:name="android.permission.INTERNET"/>
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
     <application
