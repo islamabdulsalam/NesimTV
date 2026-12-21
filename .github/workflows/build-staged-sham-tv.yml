@@ -7,6 +7,8 @@ on:
       - work/shamtv-xtream-merge-plus-20261221
     paths:
       - '.github/workflows/build-staged-sham-tv.yml'
+      - 'lib/xtream_import.dart'
+      - 'supabase/functions/sham-xtream-auto-sync/**'
       - 'lib/main.dart'
       - 'lib/live_name_format.dart'
       - 'lib/admin_page.dart'

@@ -63,13 +63,15 @@ Deno.serve(async req=>{
   const info=await api(job,"");if(String(info?.user_info?.auth)!=="1"||String(info?.user_info?.status).toLowerCase()!=="active")throw Error("inactive");
   const kind=job.kind;const action=kind==="series"?"get_series":kind==="movie"?"get_vod_streams":"get_live_streams";
   const list=await api(job,action,{category_id:job.category});if(!Array.isArray(list))throw Error("invalid_list");
-  const items=list.filter(a=>a&&typeof a==="object"&&inCategory(a,job!.category)).map(item=>({item,id:remote(kind,item)})).filter(a=>a.id&&Number(a.id)>cursor).sort((a,b)=>Number(a.id)-Number(b.id));
+  const allow=Array.isArray(job.selected_remote_keys)?new Set(job.selected_remote_keys.map(String)):null;
+  const items=list.filter(a=>a&&typeof a==="object"&&inCategory(a,job!.category)).map(item=>({item,id:remote(kind,item)})).filter(a=>a.id&&Number(a.id)>cursor&&(!allow||allow.has(a.id))).sort((a,b)=>Number(a.id)-Number(b.id));
   let processed=0;
   for(const {item,id} of items){
    if(processed>0&&Date.now()-started>35000)break;
    try{
     const result=await rpc("sham_xtream_worker_item",{p_lease:job.lease,p_item:{remote:id,title:String(item.name??""),year:year(item),ext:ext(kind,item,info.user_info.allowed_output_formats),cover:cover(job,item),direct_url:direct(item)}});
-    if(result.review){counts.review++;}
+    if(result.skipped){/* category selection changed while the worker was running */}
+    else if(result.review){counts.review++;}
     else{
      if(result.created)counts.created++;else counts.linked++;
      if(kind==="series"){

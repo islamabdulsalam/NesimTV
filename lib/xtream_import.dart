@@ -141,7 +141,7 @@ class _XtreamState extends State<XtreamImport>{
   }
 
   Future<void> configureSchedule(RowData a)async{
-    final categories=await db.from('sham_xtream_category_links').select('kind,remote_category,package_id').eq('account',a['id']);
+    final categories=await db.from('sham_xtream_category_links').select('kind,remote_category,package_id,selected_remote_keys').eq('account',a['id']);
     if(categories.isEmpty){report('اجلب الأقسام أولاً حتى تتمكن من تحديثها تلقائياً');return;}
     final names=<String,String>{};
     // Avoid a long URL filter for accounts with many packages.
@@ -168,7 +168,7 @@ class _XtreamState extends State<XtreamImport>{
         Expanded(child:ListView(children:[
           for(final c in categories)CheckboxListTile(
             title:Text(names[c['package_id'].toString()]??c['remote_category'].toString()),
-            subtitle:Text(const {'movie':'أفلام','series':'مسلسلات','channel':'قنوات'}[c['kind']]??''),
+            subtitle:Text((const {'movie':'أفلام','series':'مسلسلات','channel':'قنوات'}[c['kind']]??'')+(c['selected_remote_keys'] is List?' • ${(c['selected_remote_keys'] as List).length} عنصر محدد':'')),
             value:selected.contains(key(c)),onChanged:(v)=>update(()=>v==true?selected.add(key(c)):selected.remove(key(c)))),
         ])),
       ])),
@@ -191,16 +191,53 @@ class _XtreamState extends State<XtreamImport>{
       '\nجديد: ${sum('created_count')} • ربط: ${sum('linked_count')} • حلقات: ${sum('saved_count')} • تعذر: ${sum('failed_count')} • مراجعة: ${sum('review_count')}';
   }
 
-  Future<List<RowData>?> selectCategories(List<RowData> categories)async{
+  String remoteKey(String kind,RowData item)=>
+      (kind=='series'?item['series_id']:item['stream_id']??item['id']).toString();
+
+  Future<RowData?> categoryOptions(BuildContext dialogContext,RowData cat,List<RowData> packages,RowData? previous)async{
+    String destination=previous?['_target_package']?.toString()??'';
+    if(!packages.any((p)=>p['id'].toString()==destination))destination='';
+    bool partial=previous?['_partial']==true;
+    return showDialog<RowData>(context:dialogContext,builder:(ctx)=>StatefulBuilder(builder:(ctx,update)=>AlertDialog(
+      title:Text(cat['category_name'].toString()),
+      content:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[
+        DropdownButtonFormField<String>(value:destination,isExpanded:true,
+          decoration:const InputDecoration(labelText:'الباقة المستهدفة'),
+          items:[const DropdownMenuItem(value:'',child:Text('تلقائي: باقة المصدر أو الربط السابق')),
+            for(final p in packages)DropdownMenuItem(value:p['id'].toString(),
+              child:Text(p['name'].toString(),overflow:TextOverflow.ellipsis))],
+          onChanged:(v)=>update(()=>destination=v??'')),
+        SwitchListTile(title:const Text('فتح الباقة واختيار عناصر محددة'),
+          subtitle:const Text('عند الإيقاف يتم دمج القسم كاملاً'),value:partial,onChanged:(v)=>update(()=>partial=v)),
+        const Text('تُضاف السيرفرات إلى العناصر المطابقة، والجديد إلى الباقة المختارة. لا تُحذف باقاتك أو المحتوى السابق عند تغيير الوجهة.'),
+      ])),
+      actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('إلغاء')),
+        FilledButton(onPressed:()=>Navigator.pop(ctx,{'_target_package':destination,'_partial':partial,
+          '_prior_keys':previous?['_prior_keys']}),child:const Text('اختيار'))])));
+  }
+
+  Future<List<RowData>?> selectCategories(List<RowData> categories,List<RowData> packages,List<RowData> links)async{
     if(!mounted)return null;
     if(categories.isEmpty){report('لا توجد أقسام متاحة');return null;}
     final selected=<String>{};
+    final choices=<String,RowData>{};
+    for(final link in links){
+      choices[link['remote_category'].toString()]={'_target_package':link['package_id'].toString(),
+        '_partial':link['selected_remote_keys'] is List,'_prior_keys':link['selected_remote_keys']};
+    }
     String search='';
     return showDialog<List<RowData>>(context:context,builder:(ctx)=>StatefulBuilder(builder:(ctx,update){
       final visible=categories.where((c)=>c['category_name'].toString().toLowerCase().contains(search.trim().toLowerCase())).toList();
+      String description(RowData? choice){
+        final target=choice?['_target_package']?.toString()??'';
+        final matches=packages.where((p)=>p['id'].toString()==target);
+        final package=matches.isEmpty?null:matches.first;
+        final mode=choice?['_partial']==true?'اختيار عناصر':'القسم كاملاً';
+        return '$mode • ${package?['name']??'وجهة تلقائية'}';
+      }
       return AlertDialog(
-        title:const Text('حدد الأقسام التي تريد جلبها'),
-        content:SizedBox(width:520,height:420,child:Column(children:[
+        title:const Text('اختر باقات Xtream وطريقة الدمج'),
+        content:SizedBox(width:550,height:420,child:Column(children:[
           TextField(decoration:const InputDecoration(prefixIcon:Icon(Icons.search),hintText:'ابحث عن قسم'),
             onChanged:(s)=>update(()=>search=s)),
           Row(children:[
@@ -211,14 +248,50 @@ class _XtreamState extends State<XtreamImport>{
           ]),
           Expanded(child:ListView.builder(itemCount:visible.length,itemBuilder:(_,i){
             final cat=visible[i],id=cat['category_id'].toString();
-            return CheckboxListTile(value:selected.contains(id),title:Text(cat['category_name'].toString()),
-              onChanged:(value)=>update(()=>value==true?selected.add(id):selected.remove(id)));
+            return Row(children:[
+              Expanded(child:CheckboxListTile(value:selected.contains(id),title:Text(cat['category_name'].toString()),
+                subtitle:Text(description(choices[id])),
+                onChanged:(value)=>update(()=>value==true?selected.add(id):selected.remove(id)))),
+              IconButton(icon:const Icon(Icons.tune),tooltip:'دمج الباقة أو اختيار عناصر',
+                onPressed:()async{
+                  final option=await categoryOptions(ctx,cat,packages,choices[id]);
+                  if(option!=null&&ctx.mounted)update((){choices[id]=option;selected.add(id);});
+                }),
+            ]);
           })),
-          const Text('تُنشأ باقة باسم كل قسم، أو تُستخدم الباقة المرتبطة به إذا سبق جلبه.'),
+          const Text('اضغط إعدادات أي باقة لاختيار دمجها مع باقة موجودة أو تحديد عناصر منها.'),
         ])),
         actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('إلغاء')),
-          FilledButton(onPressed:selected.isEmpty?null:()=>Navigator.pop(ctx,categories.where((c)=>selected.contains(c['category_id'].toString())).toList()),
-            child:Text('جلب ${selected.length} قسم'))]);
+          FilledButton(onPressed:selected.isEmpty?null:()=>Navigator.pop(ctx,[
+            for(final c in categories.where((c)=>selected.contains(c['category_id'].toString())))
+              {...c,...?choices[c['category_id'].toString()]}
+          ]),child:Text('متابعة (${selected.length})'))]);
+    }));
+  }
+
+  Future<Set<String>?> selectItems(String name,String kind,List<RowData> items,dynamic prior)async{
+    if(!mounted)return null;
+    final available=items.map((i)=>remoteKey(kind,i)).where((id)=>RegExp(r'^[0-9]{1,16}$').hasMatch(id)).toSet();
+    final selected=prior is List?prior.map((v)=>v.toString()).where(available.contains).toSet():<String>{};
+    String search='';
+    return showDialog<Set<String>>(context:context,builder:(ctx)=>StatefulBuilder(builder:(ctx,update){
+      final visible=items.where((i)=>available.contains(remoteKey(kind,i))&&
+        (i['name']??'').toString().toLowerCase().contains(search.trim().toLowerCase())).toList();
+      return AlertDialog(title:Text('اختيار محتوى $name'),
+        content:SizedBox(width:540,height:440,child:Column(children:[
+          TextField(decoration:const InputDecoration(prefixIcon:Icon(Icons.search),hintText:'ابحث عن المحتوى'),
+            onChanged:(v)=>update(()=>search=v)),
+          Row(children:[Expanded(child:Text('${selected.length} محدد')),
+            TextButton(onPressed:()=>update(()=>selected.addAll(visible.map((i)=>remoteKey(kind,i)))),child:const Text('تحديد الظاهر')),
+            TextButton(onPressed:()=>update(()=>selected.clear()),child:const Text('إلغاء الكل'))]),
+          Expanded(child:ListView.builder(itemCount:visible.length,itemBuilder:(_,i){
+            final item=visible[i],id=remoteKey(kind,item);
+            return CheckboxListTile(title:Text((item['name']??id).toString()),value:selected.contains(id),
+              onChanged:(v)=>update(()=>v==true?selected.add(id):selected.remove(id)));
+          })),
+          const Text('التحديث التلقائي سيقتصر على العناصر المحددة فقط.'),
+        ])),actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('إلغاء')),
+          FilledButton(onPressed:selected.isEmpty?null:()=>Navigator.pop(ctx,selected),child:Text('دمج ${selected.length} عنصر'))]);
     }));
   }
 
@@ -237,7 +310,10 @@ class _XtreamState extends State<XtreamImport>{
     final userInfo=await verify(a);
     final type=kind=='movie'?'vod':kind=='channel'?'live':'series';
     final cats=xtreamCategories(await api(a,'get_'+type+'_categories'));
-    final selected=await selectCategories(cats);
+    final packages=await readAll((start,end)async=>await db.from('content_packages').select('id,name').eq('content_type',kind).order('sort_order').order('id').range(start,end));
+    final links=await readAll((start,end)async=>await db.from('sham_xtream_category_links')
+      .select('remote_category,package_id,selected_remote_keys').eq('account',a['id']).eq('kind',kind).order('remote_category').range(start,end));
+    final selected=await selectCategories(cats,packages,links);
     if(selected==null||selected.isEmpty||stop||!mounted)return;
     report('جارٍ تجهيز فهرس المحتوى الموجود');
     final table=kind=='movie'?'movies':kind=='channel'?'channels':'series';
@@ -296,7 +372,7 @@ class _XtreamState extends State<XtreamImport>{
       try{
         final list=await api(a,type=='series'?'get_series':'get_'+type+'_streams',{'category_id':catId}) as List;
         // Some providers ignore category_id; never accidentally import the whole catalogue.
-        final items=list.whereType<Map>().map((m)=>Map<String,dynamic>.from(m)).where((item){
+        var items=list.whereType<Map>().map((m)=>Map<String,dynamic>.from(m)).where((item){
           final id=item['category_id']?.toString();
           final ids=item['category_ids'];
           if(id!=null&&id.isNotEmpty)return id==catId||(ids is List&&ids.any((v)=>v.toString()==catId));
@@ -304,7 +380,17 @@ class _XtreamState extends State<XtreamImport>{
           return true; // Provider response was already requested for precisely this category.
         }).toList();
         if(items.isEmpty){completed++;statusFor('لا يوجد محتوى في $name');continue;}
-        final pkg=(await db.rpc('sham_xtream_package_v2',params:{'a':a['id'],'k':kind,'cat':catId,'category_name':name})).toString();
+        Set<String>? selectedKeys;
+        if(cat['_partial']==true){
+          selectedKeys=await selectItems(name,kind,items,cat['_prior_keys']);
+          if(selectedKeys==null||selectedKeys.isEmpty){completed++;statusFor('تم تجاوز $name');continue;}
+          final chosen=selectedKeys;
+          items=items.where((i)=>chosen.contains(remoteKey(kind,i))).toList();
+        }
+        final destination=cat['_target_package']?.toString()??'';
+        final pkg=(await db.rpc('sham_xtream_choose_category',params:{
+          'p_account':a['id'],'p_kind':kind,'p_category':catId,'p_name':name,
+          'p_target':destination.isEmpty?null:destination,'p_selected':selectedKeys?.toList()})).toString();
         var done=0;
         for(final item in items){
           if(stop||!mounted)break;
