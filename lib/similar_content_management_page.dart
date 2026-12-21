@@ -14,6 +14,8 @@ class SimilarContentManagementPage extends StatefulWidget {
 class _SimilarContentManagementPageState extends State<SimilarContentManagementPage> {
   static const String _settingKey = 'similar_content_groups';
   String _type = 'series';
+  final _searchController = TextEditingController();
+  String _searchQuery = '';
   bool _loading = true;
   bool _saving = false;
   List<Map<String, dynamic>> _records = [];
@@ -31,6 +33,14 @@ class _SimilarContentManagementPageState extends State<SimilarContentManagementP
     super.initState();
     _load();
   }
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
+
+  void _setSearch(String value) => setState(() => _searchQuery = value);
 
   String _normalize(String value) => similarTitleKey(value);
 
@@ -635,7 +645,20 @@ class _SimilarContentManagementPageState extends State<SimilarContentManagementP
 
   @override
   Widget build(BuildContext context) {
-    final suggestions = _suggestedGroups;
+    final recordsById = {
+      for (final record in _records) record['id'].toString(): record,
+    };
+    final suggestions = _suggestedGroups.where((family) =>
+      matchesSimilarSearch([
+        _autoGroupTitle(family),
+        for (final record in family) record['title']?.toString() ?? '',
+      ], _searchQuery)).toList();
+    final visibleGroups = _groups.where((group) =>
+      matchesSimilarSearch([
+        group['title']?.toString() ?? '',
+        for (final id in similarGroupMemberIds(group))
+          recordsById[id]?['title']?.toString() ?? '',
+      ], _searchQuery)).toList();
     final groupedIds = _groups.expand(similarGroupMemberIds).toSet();
     return Directionality(
       textDirection: TextDirection.rtl,
@@ -648,9 +671,12 @@ class _SimilarContentManagementPageState extends State<SimilarContentManagementP
         ),
         body: _loading
             ? Center(child: CircularProgressIndicator(color: _gold))
-            : Column(children: [
+            : ListView(
+              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+              padding: const EdgeInsets.fromLTRB(12, 0, 12, 20),
+              children: [
                 Padding(
-                  padding: const EdgeInsets.all(12),
+                  padding: const EdgeInsets.symmetric(vertical: 12),
                   child: SegmentedButton<String>(
                     segments: const [
                       ButtonSegment(value: 'movie', label: Text('الأفلام'), icon: Icon(Icons.movie)),
@@ -664,7 +690,32 @@ class _SimilarContentManagementPageState extends State<SimilarContentManagementP
                   ),
                 ),
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: TextField(
+                    controller: _searchController,
+                    onChanged: _setSearch,
+                    textInputAction: TextInputAction.search,
+                    style: const TextStyle(color: Colors.white),
+                    decoration: InputDecoration(
+                      hintText: _type == 'movie'
+                          ? 'بحث عن فيلم أو مجموعة'
+                          : 'بحث عن مسلسل أو مجموعة مواسم',
+                      prefixIcon: const Icon(Icons.search),
+                      suffixIcon: _searchQuery.isEmpty ? null : IconButton(
+                        tooltip: 'مسح البحث',
+                        icon: const Icon(Icons.close),
+                        onPressed: () {
+                          _searchController.clear();
+                          _setSearch('');
+                        },
+                      ),
+                      isDense: true,
+                      border: const OutlineInputBorder(),
+                    ),
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
                   child: Column(children: [
                     SizedBox(width: double.infinity, child: OutlinedButton.icon(
                       onPressed: _saving ? null : _autoGroupSimilarContent,
@@ -682,20 +733,17 @@ class _SimilarContentManagementPageState extends State<SimilarContentManagementP
                 ),
                 if (_selected.length > 1)
                   Padding(
-                    padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+                    padding: const EdgeInsets.only(bottom: 8),
                     child: FilledButton.icon(
                       onPressed: _saving ? null : _createGroup,
                       icon: const Icon(Icons.merge_type),
                       label: Text('دمج وترتيب ${_selected.length} محتويات'),
                     ),
                   ),
-                Expanded(child: ListView(
-                  padding: const EdgeInsets.fromLTRB(12, 0, 12, 20),
-                  children: [
-                    if (_groups.isNotEmpty) ...[
+                    if (visibleGroups.isNotEmpty) ...[
                       Text('المجموعات المدمجة', style: TextStyle(color: _gold, fontWeight: FontWeight.bold)),
                       const SizedBox(height: 8),
-                      for (final group in _groups)
+                      for (final group in visibleGroups)
                         Card(color: _panel, child: Padding(
                           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                           child: Column(children: [
@@ -724,7 +772,13 @@ class _SimilarContentManagementPageState extends State<SimilarContentManagementP
                     Text('المحتويات المتشابهة', style: TextStyle(color: _gold, fontWeight: FontWeight.bold)),
                     const SizedBox(height: 8),
                     if (suggestions.isEmpty)
-                      const Padding(padding: EdgeInsets.all(24), child: Text('لا توجد مجموعات متشابهة تحتاج إلى توحيد حالياً', textAlign: TextAlign.center, style: TextStyle(color: Colors.white60))),
+                      Padding(padding: const EdgeInsets.all(24), child: Text(
+                        _searchQuery.trim().isEmpty
+                            ? 'لا توجد مجموعات متشابهة تحتاج إلى توحيد حالياً'
+                            : 'لا توجد مجموعات متشابهة مطابقة للبحث',
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(color: Colors.white60),
+                      )),
                     for (final group in suggestions) ...[
                       Card(color: _panel, child: Padding(
                         padding: const EdgeInsets.all(10),
@@ -761,8 +815,6 @@ class _SimilarContentManagementPageState extends State<SimilarContentManagementP
                         ]),
                       )),
                     ],
-                  ],
-                )),
                 if (_saving) LinearProgressIndicator(color: _gold),
               ]),
       ),

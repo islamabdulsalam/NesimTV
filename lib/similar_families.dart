@@ -1,5 +1,16 @@
 import 'season_numbers.dart';
 
+/// Match any title in a group without removing its other members or season numbers.
+bool matchesSimilarSearch(Iterable<String> titles, String query) {
+  String key(String value) => normalizeSeasonWords(value).toLowerCase()
+      .replaceAll(RegExp(r'[\u064B-\u065F\u0670]'), '')
+      .replaceAll('أ', 'ا').replaceAll('إ', 'ا').replaceAll('آ', 'ا')
+      .replaceAll('ى', 'ي').replaceAll('ة', 'ه').replaceAll('ـ', '')
+      .replaceAll(RegExp(r'[\s._\-:،,|]+'), '');
+  final needle = key(query);
+  return needle.isEmpty || titles.any((title) => key(title).contains(needle));
+}
+
 String similarTitleKey(String value) {
     final digits = normalizeSeasonWords(value).replaceAll('٠','0').replaceAll('١','1').replaceAll('٢','2')
       .replaceAll('٣','3').replaceAll('٤','4').replaceAll('٥','5').replaceAll('٦','6')
