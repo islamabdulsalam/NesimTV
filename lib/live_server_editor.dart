@@ -79,6 +79,8 @@ class _LiveServerDraftsEditorState extends State<LiveServerDraftsEditor> {
           setState(() {draft.addAll(parsed); draft['_paste_rev'] = ((draft['_paste_rev'] as int?) ?? 0) + 1;});
         })),
       ExpansionTile(
+        maintainState: true,
+        onExpansionChanged: (_) => setState(() {}),
         tilePadding: EdgeInsets.zero,
         title: const Text('معلومات السيرفر المتقدمة'),
         children: [
