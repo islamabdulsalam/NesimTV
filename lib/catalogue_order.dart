@@ -152,3 +152,33 @@ class _OrderState extends State<_OrderDialog>{
       const SizedBox(height:8)
     ]))));
 }
+
+Future<List<OrderRow>> loadChannelServerOrder(String channelId, {SupabaseClient? client}) async {
+  final rows=<OrderRow>[];
+  for(var offset=0;;) {
+    final batch=await (client??AuthService.client).from('playback_servers')
+      .select('id,server_name,sort_order').eq('channel_id',channelId)
+      .order('sort_order',ascending:true).order('id').range(offset,offset+299);
+    if(batch.isEmpty) return rows;
+    for(final row in batch) {
+      rows.add({...row,'name': (row['server_name']?.toString().trim().isNotEmpty ?? false)
+          ? row['server_name'].toString() : 'S${rows.length+1}'});
+    }
+    offset+=batch.length;
+  }
+}
+
+Future<bool> editChannelServerOrder(BuildContext context,String channelId) async {
+  if(!AuthService.isAdmin) return false;
+  final rows=await loadChannelServerOrder(channelId);
+  if(!context.mounted || rows.isEmpty) return false;
+  return editOrder(context,'ترتيب السيرفرات',rows,persist:(ordered) async {
+    final ok=await AuthService.client.rpc('sham_reorder_channel_servers',params:{
+      'p_channel':channelId,'p_ids':ordered.map((row)=>row['id'].toString()).toList(),
+    });
+    if(ok!=true) throw StateError('تعذر حفظ ترتيب السيرفرات');
+    if(!matchesPackageOrder(ordered,await loadChannelServerOrder(channelId))) {
+      throw StateError('تغيّر ترتيب السيرفرات المحفوظ، أعد فتح القائمة');
+    }
+  });
+}

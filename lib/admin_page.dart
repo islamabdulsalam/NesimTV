@@ -1,3 +1,5 @@
+import 'catalogue_order.dart';
+import 'live_server_editor.dart';
 import 'live_request_parser.dart';
 import 'live_audio_url.dart';
 import 'live_name_format.dart';
@@ -2804,103 +2806,7 @@ final result = await showDialog<Map<String, dynamic>>(
                           subtitle: Text('أضف السيرفر الأول أو عدة سيرفرات مع إنشاء القناة',
                               style: TextStyle(color: adminSecondaryText, fontSize: 12)),
                           children: [
-                            ...List.generate(channelServerDrafts.length, (index) {
-                              final draft = channelServerDrafts[index];
-                              return Card(
-                                color: adminBg,
-                                margin: const EdgeInsets.symmetric(vertical: 5),
-                                child: Padding(
-                                  padding: const EdgeInsets.all(8),
-                                  child: Column(
-                                    children: [
-                                      Row(
-                                        children: [
-                                          Expanded(
-                                            child: Text((draft['server_name']?.toString().trim().isNotEmpty == true) ? draft['server_name'].toString().trim() : 'S${draft['sort_order'] ?? index + 1}',
-                                                style: TextStyle(color: adminGold, fontWeight: FontWeight.bold)),
-                                          ),
-                                          if (channelServerDrafts.length > 1)
-                                            IconButton(
-                                              tooltip: 'حذف هذا السيرفر',
-                                              onPressed: () => setDialogState(() => channelServerDrafts.removeAt(index)),
-                                              icon: const Icon(Icons.delete_outline, color: Colors.redAccent),
-                                            ),
-                                        ],
-                                      ),
-                                      TextButton.icon(icon: const Icon(Icons.content_paste), label: const Text('لصق معلومات السيرفر'), onPressed: () async {
-                                        final parsed = await pasteLiveHttpRequest(dialogContext, initialScheme: Uri.tryParse(draft['stream_url']?.toString() ?? '')?.scheme ?? 'https');
-                                        if (parsed == null || !dialogContext.mounted) return;
-                                        setDialogState(() { draft.addAll(parsed); draft['_paste_rev'] = ((draft['_paste_rev'] as int?) ?? 0) + 1; });
-                                      }),
-                                      TextFormField(
-                                        initialValue: draft['server_name'],
-                                        decoration: const InputDecoration(labelText: 'اسم السيرفر'),
-                                        onChanged: (value) => draft['server_name'] = value,
-                                      ),
-                                      TextFormField(
-                                        key: ValueKey('$index-stream_url-${draft['_paste_rev'] ?? 0}'), initialValue: draft['stream_url'],
-                                        keyboardType: TextInputType.url,
-                                        decoration: const InputDecoration(labelText: 'رابط السيرفر'),
-                                        onChanged: (value) => draft['stream_url'] = value,
-                                      ),
-                                      TextFormField(initialValue: draft['audio_url']?.toString() ?? '', keyboardType: TextInputType.url, decoration: const InputDecoration(labelText: 'رابط الصوت المنفصل (اختياري)'), onChanged: (v) => draft['audio_url'] = v, validator: (v) => liveAudioUrlError(v)),
-                                      TextFormField(
-                                        initialValue: draft['sort_order']?.toString() ?? '${index + 1}',
-                                        keyboardType: TextInputType.number,
-                                        decoration: const InputDecoration(labelText: 'رقم ترتيب السيرفر'),
-                                        onChanged: (value) => draft['sort_order'] = value,
-                                      ),
-                                      TextFormField(key: ValueKey('$index-user_agent-${draft['_paste_rev'] ?? 0}'), initialValue: draft['user_agent']?.toString() ?? '', decoration: const InputDecoration(labelText: 'User-Agent'), onChanged: (v) => draft['user_agent'] = v),
-                                      TextFormField(key: ValueKey('$index-referer-${draft['_paste_rev'] ?? 0}'), initialValue: draft['referer']?.toString() ?? '', decoration: const InputDecoration(labelText: 'Referer'), onChanged: (v) => draft['referer'] = v),
-                                      TextFormField(key: ValueKey('$index-origin-${draft['_paste_rev'] ?? 0}'), initialValue: draft['origin']?.toString() ?? '', decoration: const InputDecoration(labelText: 'Origin'), onChanged: (v) => draft['origin'] = v),
-                                      TextFormField(key: ValueKey('$index-cookie-${draft['_paste_rev'] ?? 0}'), initialValue: draft['cookie']?.toString() ?? '', maxLines: 2, decoration: const InputDecoration(labelText: 'Cookie'), onChanged: (v) => draft['cookie'] = v),
-                                      TextFormField(initialValue: draft['drm_key']?.toString() ?? '', decoration: const InputDecoration(labelText: 'DRM Key (اختياري)'), onChanged: (v) => draft['drm_key'] = v),
-                                      TextFormField(initialValue: draft['license_url']?.toString() ?? '', decoration: const InputDecoration(labelText: 'رابط DRM License (اختياري)'), onChanged: (v) => draft['license_url'] = v),
-                                      TextFormField(
-                                        key: ValueKey('$index-request_headers-${draft['_paste_rev'] ?? 0}'), initialValue: draft['request_headers'] is Map
-                                            ? (draft['request_headers'] as Map).entries.map((entry) => '${entry.key}: ${entry.value}').join('\n')
-                                            : '',
-                                        minLines: 2,
-                                        maxLines: 5,
-                                        style: const TextStyle(fontFamily: 'monospace', fontSize: 11),
-                                        decoration: const InputDecoration(labelText: 'Headers إضافية (سطر لكل ترويسة)'),
-                                        onChanged: (value) {
-                                          final parsed = <String, dynamic>{};
-                                          for (final line in value.split(RegExp(r'\r?\n'))) {
-                                            final separator = line.indexOf(':');
-                                            if (separator <= 0) continue;
-                                            final key = line.substring(0, separator).trim();
-                                            final headerValue = line.substring(separator + 1).trim();
-                                            if (key.isNotEmpty && headerValue.isNotEmpty) parsed[key] = headerValue;
-                                          }
-                                          draft['request_headers'] = parsed;
-                                        },
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              );
-                            }),
-                            Align(
-                              alignment: Alignment.centerRight,
-                              child: TextButton.icon(
-                                onPressed: () => setDialogState(() {
-                                  final nextOrder = channelServerDrafts.fold<int>(0, (maxValue, row) {
-                                    final value = int.tryParse(row['sort_order']?.toString() ?? '') ?? 0;
-                                    return value > maxValue ? value : maxValue;
-                                  }) + 1;
-                                  channelServerDrafts.add({
-                                  'server_name': '',
-                                  'stream_url': '',
-                                  'sort_order': nextOrder,
-                                  'user_agent': '', 'referer': '', 'origin': '', 'cookie': '',
-                                  'drm_key': '', 'license_url': '', 'request_headers': <String, dynamic>{},
-                                });
-                                }),
-                                icon: const Icon(Icons.add),
-                                label: const Text('إضافة سيرفر آخر'),
-                              ),
-                            ),
+                            LiveServerDraftsEditor(drafts: channelServerDrafts),
                           ],
                         ),
                     ],
@@ -3916,6 +3822,7 @@ final result = await showDialog<Map<String, dynamic>>(
     final name = TextEditingController(text: existing?['server_name']?.toString() ?? '');
     final url = TextEditingController(text: existing?['stream_url']?.toString() ?? '');
     final order = TextEditingController(text: '$defaultOrder');
+    final audio = TextEditingController(text: existing?['audio_url']?.toString() ?? '');
     final userAgent = TextEditingController(text: existing?['user_agent']?.toString() ?? '');
     final referer = TextEditingController(text: existing?['referer']?.toString() ?? '');
     final origin = TextEditingController(text: existing?['origin']?.toString() ?? '');
@@ -3925,6 +3832,7 @@ final result = await showDialog<Map<String, dynamic>>(
     final requestHeaders = existing?['request_headers'] is Map
         ? Map<String, dynamic>.from(existing!['request_headers'] as Map)
         : <String, dynamic>{};
+    final headersText = TextEditingController(text: liveHeaderText(requestHeaders));
     bool active = existing?['is_active'] != false;
 
     final data = await showDialog<Map<String, dynamic>>(
@@ -3942,12 +3850,26 @@ final result = await showDialog<Map<String, dynamic>>(
                 adminField(url, 'رابط التشغيل', required: true),
                 adminField(order, 'رقم الترتيب', keyboard: TextInputType.number),
                 if (type == 'channel') ...[
+                  adminField(audio, 'رابط الصوت المنفصل (اختياري)', required: false),
+                  TextButton.icon(icon: const Icon(Icons.content_paste), label: const Text('لصق معلومات السيرفر'), onPressed: () async {
+                    final parsed=await pasteLiveHttpRequest(dialogContext, initialScheme: Uri.tryParse(url.text)?.scheme ?? 'https');
+                    if(parsed==null||!dialogContext.mounted)return;
+                    url.text=parsed['stream_url'] as String;
+                    if(parsed.containsKey('user_agent')) userAgent.text=parsed['user_agent'] as String;
+                    if(parsed.containsKey('referer')) referer.text=parsed['referer'] as String;
+                    if(parsed.containsKey('origin')) origin.text=parsed['origin'] as String;
+                    if(parsed.containsKey('cookie')) cookie.text=parsed['cookie'] as String;
+                    headersText.text=liveHeaderText(parsed['request_headers']);
+                  }),
+                  ExpansionTile(tilePadding: EdgeInsets.zero,title: const Text('معلومات السيرفر المتقدمة'), children: [
                   adminField(userAgent, 'User-Agent'),
                   adminField(referer, 'Referer'),
                   adminField(origin, 'Origin'),
                   adminField(cookie, 'Cookie', maxLines: 2),
                   adminField(drmKey, 'DRM Key', maxLines: 2),
                   adminField(licenseUrl, 'DRM License URL'),
+                  adminField(headersText, 'Headers إضافية (سطر لكل ترويسة)', maxLines: 5),
+                  ]),
                 ],
                 SwitchListTile(
                   value: active, activeColor: adminGold,
@@ -3972,12 +3894,23 @@ final result = await showDialog<Map<String, dynamic>>(
                         : 'أدخل اسم السيرفر ورابطه ورقم ترتيبه', isError: true);
                     return;
                   }
+                  if(type=='channel'){
+                    if(liveAudioUrlError(audio.text)!=null){showMessage('رابط الصوت غير صالح',isError:true);return;}
+                    requestHeaders.clear();
+                    for(final line in headersText.text.split(RegExp(r'\r?\n'))){
+                      final i=line.indexOf(':');
+                      if(i<=0)continue;
+                      final key=line.substring(0,i).trim(),value=line.substring(i+1).trim();
+                      if(key.isNotEmpty&&value.isNotEmpty)requestHeaders[key]=value;
+                    }
+                  }
                   Navigator.pop(dialogContext, {
                     'server_name': name.text.trim().isEmpty || name.text.trim() == 'سيرفر' || name.text.trim() == 'السيرفر' || name.text.trim().toLowerCase() == 'server' ? 'S$orderValue' : name.text.trim(),
                     'stream_url': url.text.trim(),
                     'sort_order': type == 'channel' ? orderValue : orderValue,
                     'is_active': active,
                     if (type == 'channel') ...{
+                      'audio_url': optionalLiveAudioUrl(audio.text),
                       'user_agent': userAgent.text.trim(),
                       'referer': referer.text.trim(),
                       'origin': origin.text.trim(),
@@ -3997,7 +3930,7 @@ final result = await showDialog<Map<String, dynamic>>(
     );
     name.dispose(); url.dispose(); order.dispose();
     userAgent.dispose(); referer.dispose(); origin.dispose(); cookie.dispose();
-    drmKey.dispose(); licenseUrl.dispose();
+    drmKey.dispose(); licenseUrl.dispose(); audio.dispose(); headersText.dispose();
     if (data == null) return;
     final row = <String, dynamic>{...data};
     if (type == 'movie') row['movie_id'] = contentId;
@@ -4179,6 +4112,11 @@ final result = await showDialog<Map<String, dynamic>>(
                             padding: EdgeInsets.all(15),
                             child: Text('لا توجد سيرفرات إضافية بعد', style: TextStyle(color: adminSecondaryText)),
                           ),
+                        if (type == 'channel' && servers.length > 1)
+                          OutlinedButton.icon(icon: const Icon(Icons.reorder), label: const Text('ترتيب السيرفرات'), onPressed: () async {
+                            try { if (await editChannelServerOrder(dialogContext, contentId) && dialogContext.mounted) setDialogState(() {}); }
+                            catch (e) { showMessage('تعذر ترتيب السيرفرات: $e', isError: true); }
+                          }),
                         ...servers.map((server) => Card(
                               color: adminBg,
                               child: ListTile(

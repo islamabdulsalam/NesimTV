@@ -493,6 +493,10 @@ class _AdminPackagesPageState extends State<AdminPackagesPage> {
             ),
             actions: [
               TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('إغلاق')),
+              if (servers.length > 1) TextButton.icon(icon: const Icon(Icons.reorder), label: const Text('ترتيب السيرفرات'), onPressed: () async {
+                try { if(await editChannelServerOrder(dialogContext,channelId)){await loadServers();if(dialogContext.mounted)setDialogState((){});} }
+                catch(e){_message('تعذر ترتيب السيرفرات: $e',isError:true);}
+              }),
               FilledButton.icon(
                 onPressed: () async {
                   final saved = await _editChannelServer(channelId);
@@ -564,6 +568,7 @@ class _AdminPackagesPageState extends State<AdminPackagesPage> {
               TextField(controller: url, keyboardType: TextInputType.url, decoration: const InputDecoration(labelText: 'رابط التشغيل')),
               TextField(controller: audio, keyboardType: TextInputType.url, decoration: const InputDecoration(labelText: 'رابط الصوت المنفصل (اختياري)')),
               TextField(controller: order, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'رقم ترتيب السيرفر')),
+              ExpansionTile(tilePadding: EdgeInsets.zero, title: const Text('معلومات السيرفر المتقدمة'), children: [
               TextField(controller: userAgent, decoration: const InputDecoration(labelText: 'User-Agent')),
               TextField(controller: referer, decoration: const InputDecoration(labelText: 'Referer')),
               TextField(controller: origin, decoration: const InputDecoration(labelText: 'Origin')),
@@ -571,6 +576,7 @@ class _AdminPackagesPageState extends State<AdminPackagesPage> {
               TextField(controller: drmKey, decoration: const InputDecoration(labelText: 'DRM Key (اختياري)')),
               TextField(controller: licenseUrl, decoration: const InputDecoration(labelText: 'DRM License URL (اختياري)')),
               TextField(controller: headersText, minLines: 2, maxLines: 5, style: const TextStyle(fontFamily: 'monospace', fontSize: 11), decoration: const InputDecoration(labelText: 'Headers إضافية (سطر لكل ترويسة)')),
+              ]),
               SwitchListTile(value: active, title: const Text('السيرفر فعال'),
                 onChanged: (value) => setDialogState(() => active = value)),
             ])),

@@ -1,3 +1,4 @@
+import 'live_server_editor.dart';
 import 'live_request_parser.dart';
 import 'live_audio_url.dart';
 import 'catalogue_order.dart';
@@ -7439,43 +7440,57 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
   Future<void> _addLiveChannelFromPlayer() async {
     if (!AuthService.isAdmin) return;
     if (_livePackages.isEmpty) { _message('أضف باقة أولاً'); return; }
-    final nameController = TextEditingController(), urlController = TextEditingController(), audioController = TextEditingController();
+    final nameController = TextEditingController();
+    final drafts = <Map<String,dynamic>>[newLiveServerDraft(1)];
     var packageId = _livePackages.any((p) => valueOf(p['id']) == _selectedLivePackageId) ? _selectedLivePackageId : valueOf(_livePackages.first['id']);
-    final result = await showDialog<Map<String,String>>(context: context, builder: (dialogContext) => StatefulBuilder(
+    String? formError;
+    final result = await showDialog<Map<String,dynamic>>(context: context, builder: (dialogContext) => StatefulBuilder(
       builder: (dialogContext, setDialogState) => AlertDialog(
         backgroundColor: AppTheme.color('player_panel'), title: const Text('إضافة قناة جديدة', style: TextStyle(color: Colors.white)),
-        content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
+        content: SizedBox(width: 520,child:SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
           TextField(controller: nameController, inputFormatters: const [UppercaseEnglishNameFormatter()], style: const TextStyle(color: Colors.white), decoration: const InputDecoration(labelText: 'اسم القناة')),
-          TextField(controller: urlController, style: const TextStyle(color: Colors.white), keyboardType: TextInputType.url, decoration: const InputDecoration(labelText: 'رابط البث')),
-          TextField(controller: audioController, keyboardType: TextInputType.url, decoration: const InputDecoration(labelText: 'رابط الصوت المنفصل (اختياري)')),
           DropdownButtonFormField<String>(value: packageId, dropdownColor: AppTheme.color('player_channelBackground'), decoration: const InputDecoration(labelText: 'الباقة'),
             items: _livePackages.map((p) => DropdownMenuItem(value: valueOf(p['id']), child: Text(valueOf(p['name']), style: const TextStyle(color: Colors.white)))).toList(),
             onChanged: (v) { if (v != null) setDialogState(() => packageId = v); }),
-        ])),
+          LiveServerDraftsEditor(drafts: drafts),
+          if(formError!=null) Text(formError!,style:const TextStyle(color:Colors.redAccent)),
+        ]))),
         actions: [
           TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('إلغاء')),
-          FilledButton(onPressed: () { final n=uppercaseEnglishName(nameController.text.trim()), u=urlController.text.trim(); if(n.isEmpty || Uri.tryParse(u)?.hasScheme != true || liveAudioUrlError(audioController.text)!=null) return; Navigator.pop(dialogContext, {'name':n,'url':u,'packageId':packageId,'audio':audioController.text.trim()}); }, child: const Text('إضافة')),
+          FilledButton(onPressed: () {
+            final name=uppercaseEnglishName(nameController.text.trim());
+            final servers=<Map<String,dynamic>>[];
+            final orders=<int>{};
+            if(name.isEmpty){setDialogState(()=>formError='أدخل اسم القناة');return;}
+            for(final draft in drafts){
+              final url=(draft['stream_url']?.toString()??'').trim();
+              final uri=Uri.tryParse(url);
+              final order=int.tryParse(draft['sort_order']?.toString()??'');
+              if(uri==null||!['http','https'].contains(uri.scheme)||uri.host.isEmpty||uri.userInfo.isNotEmpty||
+                order==null||order<1||!orders.add(order)||liveAudioUrlError(draft['audio_url'])!=null){
+                setDialogState(()=>formError='تحقق من روابط السيرفرات والصوت وأرقام الترتيب غير المكررة');return;
+              }
+              servers.add({for(final e in draft.entries) if(!e.key.startsWith('_')) e.key:e.value,
+                'stream_url':url,'audio_url':optionalLiveAudioUrl(draft['audio_url']),'sort_order':order});
+            }
+            Navigator.pop(dialogContext, {'name':name,'packageId':packageId,'servers':servers});
+          }, child: const Text('إضافة')),
         ],
       ),
     ));
-    nameController.dispose(); urlController.dispose(); audioController.dispose();
+    nameController.dispose();
     if (result == null || !mounted) return;
     try {
-      final row = await AuthService.client.from('channels').insert({'name':result['name'],'stream_url':result['url'],'is_live':true,'is_published':true}).select().single();
-      final channel = Map<String,dynamic>.from(row), targetId = result['packageId']!;
-      final current = _livePackageChannels[targetId] ?? <Map<String,dynamic>>[];
-      final currentLinks = await AuthService.client.from('content_package_items')
-          .select('sort_order').eq('content_type', 'channel').eq('package_id', targetId)
-          .order('sort_order', ascending: false).limit(1);
-      final nextPackageOrder = currentLinks.isEmpty ? 1 :
-          ((currentLinks.first['sort_order'] as num?)?.toInt() ?? 0) + 1;
-      await AuthService.client.from('content_package_items').insert({
-        'content_type': 'channel', 'package_id': targetId,
-        'content_id': channel['id'], 'sort_order': nextPackageOrder,
-      });
-      await AuthService.client.from('playback_servers').insert({'channel_id':channel['id'],'server_name':'S1','stream_url':result['url'],'audio_url':optionalLiveAudioUrl(result['audio']),'sort_order':1,'is_active':true,'request_headers':<String,dynamic>{}});
+      final targetId=result['packageId'].toString();
+      final row=await AuthService.client.rpc('sham_create_live_channel',params:{
+        'p_name':result['name'],'p_package':targetId,'p_servers':result['servers']});
+      final channel=Map<String,dynamic>.from(row as Map);
       if (!mounted) return;
-      setState(() { _livePackageChannels[targetId] = [...current,channel]; if (_selectedLivePackageId == targetId) _liveChannelQueue = List<Map<String,dynamic>>.from(_livePackageChannels[targetId]!); });
+      setState(() {
+        final current=_livePackageChannels[targetId]??<Map<String,dynamic>>[];
+        _livePackageChannels[targetId]=[...current,channel];
+        if(_selectedLivePackageId==targetId) _liveChannelQueue=List<Map<String,dynamic>>.from(_livePackageChannels[targetId]!);
+      });
       _message('تمت إضافة القناة إلى الباقة المحددة');
     } catch(e) { _message('تعذرت إضافة القناة: $e'); }
   }
@@ -7635,6 +7650,10 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
             })),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إغلاق')),
+          if (servers.length > 1) TextButton.icon(icon: const Icon(Icons.reorder), label: const Text('ترتيب السيرفرات'), onPressed: () async {
+            try { if(await editChannelServerOrder(ctx,channelId)){await load();if(ctx.mounted)refresh((){});} }
+            catch(e){_message('تعذر ترتيب السيرفرات: $e');}
+          }),
           FilledButton.icon(onPressed: () async {
             final saved = await _editLiveChannelServer(channelId);
             if (saved != null) refresh(() { servers.add(saved); servers.sort((a,b) => ((a['sort_order'] as num?)?.toInt() ?? 0).compareTo((b['sort_order'] as num?)?.toInt() ?? 0)); });
@@ -7697,6 +7716,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
           TextField(controller: url, keyboardType: TextInputType.url, decoration: const InputDecoration(labelText: 'رابط التشغيل')),
               TextField(controller: audio, keyboardType: TextInputType.url, decoration: const InputDecoration(labelText: 'رابط الصوت المنفصل (اختياري)')),
           TextField(controller: order, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'رقم ترتيب السيرفر')),
+          ExpansionTile(tilePadding: EdgeInsets.zero, title: const Text('معلومات السيرفر المتقدمة'), children: [
           TextField(controller: userAgent, decoration: const InputDecoration(labelText: 'User-Agent')),
           TextField(controller: referer, decoration: const InputDecoration(labelText: 'Referer')),
           TextField(controller: origin, decoration: const InputDecoration(labelText: 'Origin')),
@@ -7704,6 +7724,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
           TextField(controller: drmKey, decoration: const InputDecoration(labelText: 'DRM Key (اختياري)')),
           TextField(controller: licenseUrl, decoration: const InputDecoration(labelText: 'DRM License URL (اختياري)')),
           TextField(controller: headersText, minLines: 2, maxLines: 5, style: const TextStyle(fontFamily: 'monospace', fontSize: 11), decoration: const InputDecoration(labelText: 'Headers إضافية (سطر لكل ترويسة)')),
+          ]),
           SwitchListTile(value: active, title: const Text('السيرفر فعال'), onChanged: (v) => refresh(() => active = v)),
         ])),
         actions: [TextButton(onPressed: () => Navigator.pop(d), child: const Text('إلغاء')),
