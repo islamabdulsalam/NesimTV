@@ -1,7 +1,18 @@
+import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
 import '../lib/live_failover.dart';
 
 void main() {
+  test('a new channel cancels a slow network lookup without waiting for its timeout', () async {
+    final cancellation=LiveAttemptCancellation();
+    final slow=Completer<String>();
+    final pending=cancellation.race(slow.future);
+    cancellation.cancel();
+    await expectLater(pending,throwsStateError);
+    expect(cancellation.cancelled,isTrue);
+    slow.complete('old channel');
+  });
+
   test('S1 and S2 fail, S3 plays, S4 is never opened', () async {
     final attempted = <int>[];
     final result = await tryLiveServers(
@@ -36,6 +47,11 @@ void main() {
       attempt: (index) async { attempted.add(index); active = false; return false; },
     ), isNull);
     expect(attempted, [0]);
+  });
+  test('cancelled server success cannot override the new channel', () async {
+    var active=true;
+    expect(await tryLiveServers(count:3,start:0,includeStart:true,isActive:()=>active,
+      attempt:(_)async{active=false;return true;}),isNull);
   });
   test('startup requires actual fresh progress and no buffering', () {
     final progress = LiveStartupProgress(const Duration(seconds: 40));

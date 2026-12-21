@@ -6497,7 +6497,11 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
   Timer? _liveWatchdogTimer;
   StreamSubscription<String>? _playbackErrorSubscription;
   int _liveAttemptGeneration = 0;
-  String? _pendingLiveChannelId;
+  Map<String,dynamic>? _pendingLiveChannel;
+  String? get _pendingLiveChannelId => _pendingLiveChannel?['id']?.toString();
+  LiveAttemptCancellation? _liveCancellation;
+  late String _playingLivePackageId;
+  Map<String,dynamic>? _currentLiveChannel;
   bool _playbackErrorPending = false;
   bool _preferredServerSavedForPlayback = false;
   bool _sourceRefreshAttempted = false;
@@ -6527,6 +6531,10 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
     _livePackages = widget.livePackages.map((e) => Map<String, dynamic>.from(e)).toList();
     _livePackageChannels = widget.livePackageChannels.map((key, value) => MapEntry(key, value.map((e) => Map<String, dynamic>.from(e)).toList()));
     _selectedLivePackageId = widget.livePackageId;
+    _playingLivePackageId = widget.livePackageId;
+    if (_currentChannelIndex >= 0 && _currentChannelIndex < _liveChannelQueue.length) {
+      _currentLiveChannel = Map<String,dynamic>.from(_liveChannelQueue[_currentChannelIndex]);
+    }
     _favoriteLiveChannelIds.addAll(widget.initialLiveFavorites);
     _hiddenLivePackageIds.addAll(widget.initialHiddenLivePackages);
     _hiddenLiveChannelIds.addAll(widget.initialHiddenLiveChannels);
@@ -6585,9 +6593,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
         pageBuilder: (_, __, ___) => TvChannelOverlayEditorPage(
           channelId: _currentChannelId,
           channelTitle: _currentChannelTitle,
-          channelIsPublished: _currentChannelIndex >= 0 &&
-              _currentChannelIndex < _liveChannelQueue.length &&
-              _liveChannelQueue[_currentChannelIndex]['is_published'] == true,
+          channelIsPublished: _currentLiveChannel?['is_published'] == true,
           onChannelPublicationChanged: () => channelRefreshNotifier.value++,
         ),
       ),
@@ -6605,7 +6611,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
   );
 
   void _syncFavoritesQueue() {
-    if (_selectedLivePackageId != liveFavoritesPackageId || _failoverInProgress) return;
+    if (_selectedLivePackageId != liveFavoritesPackageId) return;
     _liveChannelQueue = _liveCatalogue.channelsFor(liveFavoritesPackageId);
     _currentChannelIndex = _liveChannelQueue.indexWhere((row) => liveId(row) == _currentChannelId);
   }
@@ -6613,7 +6619,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
   Future<void> _rememberLiveChannel() async {
     // Admin previews without browsing packages do not overwrite last viewing.
     if ((!widget.liveTvCinemaMode && _livePackages.isEmpty) || _currentChannelId.isEmpty) return;
-    var package = _selectedLivePackageId;
+    var package = _playingLivePackageId;
     if (!_liveCatalogue.channelsFor(package).any((row) => liveId(row) == _currentChannelId)) {
       for (final row in _liveCatalogue.allVisibleChannels) {
         if (liveId(row) == _currentChannelId) {
@@ -6641,7 +6647,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
           ..addAll((value['channels'] as List? ?? const []).map((e) => e.toString()));
         _syncFavoritesQueue();
       });
-      if (!AuthService.isAdmin && _hiddenLivePackageIds.contains(_selectedLivePackageId)) {
+      if (!AuthService.isAdmin && _hiddenLivePackageIds.contains(_playingLivePackageId)) {
         for (final package in _livePackages) {
           final packageId = valueOf(package['id']);
           if (_hiddenLivePackageIds.contains(packageId)) continue;
@@ -6653,10 +6659,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
             _selectedLivePackageId = packageId;
             _liveChannelQueue = visibleChannels.map((e) => Map<String, dynamic>.from(e)).toList();
           });
-          for (var attempt = 0; attempt < 60 && mounted && opening; attempt++) {
-            await Future.delayed(const Duration(milliseconds: 500));
-          }
-          if (!mounted) return;
+          if (!mounted || _pendingLiveChannelId != null) return;
           await _selectChannelInPlayer(0);
           break;
         }
@@ -6743,7 +6746,6 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
 
   Future<void> _selectLiveChannelFromList(Map<String, dynamic> channel) async {
     final packageId = channel['_live_package_id']?.toString() ?? _selectedLivePackageId;
-    if (packageId != _selectedLivePackageId && (_failoverInProgress || opening)) return;
     setState(() {
       if (packageId != _selectedLivePackageId) {
         _selectedLivePackageId = packageId;
@@ -7020,6 +7022,8 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
     }
 
     final client = HttpClient()..connectionTimeout = const Duration(seconds: 5);
+    final cancellation = _liveCancellation;
+    if (cancellation != null) unawaited(cancellation.whenCancelled.then((_) => client.close(force: true)));
     final deadline = Timer(const Duration(seconds: 6), () => client.close(force: true));
     final visited = <String>{};
 
@@ -7043,6 +7047,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
       if (depth > 4 || !visited.add(key)) return key;
 
       final request = await client.getUrl(uri).timeout(const Duration(seconds: 12));
+      if (cancellation?.cancelled == true) throw StateError('live attempt cancelled');
       for (final entry in _headersForServer(serverIndex, uri.toString()).entries) {
         request.headers.set(entry.key, entry.value);
       }
@@ -7345,6 +7350,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
     final switchingLiveQuality = widget.contentType == 'channel';
     if (switchingLiveQuality) {
       _failoverInProgress = true;
+      _liveCancellation = LiveAttemptCancellation();
       _liveAttemptGeneration++;
       _liveWatchdog.reset();
     }
@@ -7359,8 +7365,11 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
       final headers = targetServerIndex >= 0 && targetServerIndex < _runtimeServers.length
           ? _headersForServer(targetServerIndex) : _headersForServer();
       if (switchingLiveQuality) await player.stop().timeout(const Duration(seconds: 3));
+      if (switchingLiveQuality && _pendingLiveChannelId != null) return;
       await player.open(Media(targetUrl, httpHeaders: headers)).timeout(const Duration(seconds: 20));
+      if (switchingLiveQuality && _pendingLiveChannelId != null) return;
       if (switchingLiveQuality) { await _attachLiveAudio(targetServerIndex); await _waitForLiveStart(); }
+      if (switchingLiveQuality && _pendingLiveChannelId != null) return;
       _currentPlaybackUrl = targetUrl;
       await _savePreferredServer();
       for (int attempt = 0; !switchingLiveQuality && attempt < 8 && player.state.duration <= Duration.zero; attempt++) {
@@ -7372,6 +7381,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
       if (mounted) setState(() => opening = false);
       _showControls();
     } catch (_) {
+      if (switchingLiveQuality && _pendingLiveChannelId != null) return;
       _currentPlaybackUrl = previousUrl;
       if (mounted) setState(() {
         currentServerIndex = previousServerIndex;
@@ -7388,16 +7398,8 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
       if (mounted) _message('تعذر تغيير جودة البث');
     } finally {
       if (switchingLiveQuality) {
-        _failoverInProgress = false;
         _qualityLoading = false;
-        _liveWatchdog.reset();
-        if (mounted && _selectedLivePackageId == liveFavoritesPackageId) setState(_syncFavoritesQueue);
-        final pending = _pendingLiveChannelId;
-        _pendingLiveChannelId = null;
-        if (mounted && pending != null) {
-          final index = _liveChannelQueue.indexWhere((row) => valueOf(row['id']) == pending);
-          if (index >= 0) unawaited(_startLivePlayback(channelIndex: index));
-        }
+        _finishLiveAttempt();
       }
     }
   }
@@ -8147,7 +8149,6 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
   }
 
   Future<void> _selectLivePackageInPlayer(String packageId) async {
-    if (_failoverInProgress || opening) return;
     if (packageId != liveFavoritesPackageId && !AuthService.isAdmin && _hiddenLivePackageIds.contains(packageId)) return;
     final nextChannels = _liveCatalogue.channelsFor(packageId);
     setState(() {
@@ -8157,9 +8158,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
       _closeLiveSearch();
       _compactShowingPackages = false;
     });
-    // Empty favorites remain accessible and never switch off the playing channel.
-    if (nextChannels.isEmpty || packageId == liveFavoritesPackageId) return;
-    await _selectChannelInPlayer(0);
+    // Package browsing never starts playback. Only a channel tap does.
   }
 
   void _checkLiveStall(Timer timer) {
@@ -8177,8 +8176,10 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
     final clock = Stopwatch()..start();
     while (clock.elapsed < const Duration(seconds: 9)) {
       if (!mounted || _pendingLiveChannelId != null) throw StateError('تم تغيير القناة');
-      await Future.delayed(const Duration(milliseconds: 250));
-      if (!mounted) throw StateError('تم إغلاق المشغّل');
+      final pause=Future<void>.delayed(const Duration(milliseconds: 250));
+      final cancellation=_liveCancellation;
+      if(cancellation!=null) { await cancellation.race(pause); } else { await pause; }
+      if (!mounted || _pendingLiveChannelId != null) throw StateError('تم تغيير القناة');
       if (progress.observe(player.state.position,
           playing: player.state.playing, buffering: player.state.buffering)) return;
     }
@@ -8208,14 +8209,18 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
       // Clear the previous timeline before opening the next server. Do not
       // accept a position event from the previous stream as a successful open.
       await player.stop().timeout(const Duration(seconds: 3));
-      final prepared = await _prepareChannelServerUrl(raw, index);
+      if (!mounted || _pendingLiveChannelId != null) return false;
+      final request = _prepareChannelServerUrl(raw, index);
+      final cancellation = _liveCancellation;
+      final prepared = cancellation == null ? await request : await cancellation.race(request);
       if (!mounted || _pendingLiveChannelId != null || prepared == null || prepared.isEmpty) return false;
       await player.open(Media(prepared,
           httpHeaders: _headersForServer(index, prepared)))
           .timeout(const Duration(seconds: 10));
+      if (!mounted || _pendingLiveChannelId != null) return false;
       await _attachLiveAudio(index);
       await _waitForLiveStart();
-      if (!mounted) return false;
+      if (!mounted || _pendingLiveChannelId != null) return false;
       _currentPlaybackUrl = prepared;
       _qualityMasterUrl = prepared;
       _qualityMasterServerIndex = index;
@@ -8225,7 +8230,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
       _dashQualityTracks = const [];
       try { await _savePreferredServer(); } catch (_) {}
       try { await _rememberLiveChannel(); } catch (_) {}
-      if (!mounted) return false;
+      if (!mounted || _pendingLiveChannelId != null) return false;
       setState(() {
         opening = false;
         loadingMessage = null;
@@ -8253,13 +8258,14 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
     return result != null;
   }
 
-  Future<bool> _activateLiveChannel(int index) async {
-    if (!mounted || index < 0 || index >= _liveChannelQueue.length) return false;
-    final channel = _liveChannelQueue[index];
+  Future<bool> _activateLiveChannel(Map<String,dynamic> channel) async {
+    if (!mounted || _pendingLiveChannelId != null) return false;
     final id = valueOf(channel['id']).trim();
     if (id.isEmpty) return false;
     setState(() {
-      _currentChannelIndex = index;
+      _currentChannelIndex = _liveChannelQueue.indexWhere((row)=>liveId(row)==id);
+      _currentLiveChannel = Map<String,dynamic>.from(channel);
+      _playingLivePackageId = channel['_live_package_id']?.toString() ?? _selectedLivePackageId;
       _currentChannelId = id;
       _currentChannelTitle = valueOf(channel['name'], appText('قناة', 'Channel', 'Kanal'));
       _channelOverlayItems = [];
@@ -8275,8 +8281,11 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
     });
     try {
       await player.stop().timeout(const Duration(seconds: 3));
-      final loaded = await SupabaseService.getPlaybackServers(contentType: 'channel', contentId: id)
+      if(!mounted || _pendingLiveChannelId != null) return false;
+      final request = SupabaseService.getPlaybackServers(contentType: 'channel', contentId: id)
           .timeout(const Duration(seconds: 10));
+      final cancellation = _liveCancellation;
+      final loaded = cancellation == null ? await request : await cancellation.race(request);
       if (!mounted || _pendingLiveChannelId != null) return false;
       final candidates = loaded
           .where((server) => server['is_active'] != false && _isPlayableChannelVideoServer(server))
@@ -8291,9 +8300,21 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
     }
   }
 
-  Future<void> _startLivePlayback({int? channelIndex, int? serverIndex, bool failed = false}) async {
+  void _finishLiveAttempt() {
+    _failoverInProgress = false;
+    _liveCancellation?.cancel();
+    _liveCancellation = null;
+    _liveWatchdog.reset();
+    if (mounted && _selectedLivePackageId == liveFavoritesPackageId) setState(_syncFavoritesQueue);
+    final pending = _pendingLiveChannel;
+    _pendingLiveChannel = null;
+    if (mounted && pending != null) unawaited(_startLivePlayback(channel: pending));
+  }
+
+  Future<void> _startLivePlayback({Map<String,dynamic>? channel, int? serverIndex, bool failed = false}) async {
     if (!mounted || _failoverInProgress) return;
     _failoverInProgress = true;
+    _liveCancellation = LiveAttemptCancellation();
     _liveAttemptGeneration++;
     _liveWatchdog.reset();
     controlsTimer?.cancel();
@@ -8304,49 +8325,40 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
       controlsVisible = true;
     });
     try {
-      var opened = channelIndex != null
-          ? await _activateLiveChannel(channelIndex)
+      final opened = channel != null
+          ? await _activateLiveChannel(channel)
           : await _tryLiveServerList(serverIndex ?? currentServerIndex, includeStart: !failed);
       if (!mounted || _pendingLiveChannelId != null) return;
-      if (!opened && _liveChannelQueue.isNotEmpty) {
-        for (var i = _currentChannelIndex + 1; i < _liveChannelQueue.length; i++) {
-          if (!mounted || _pendingLiveChannelId != null) return;
-          if (await _activateLiveChannel(i)) {
-            opened = true;
-            break;
-          }
-        }
-      }
-      if (!mounted || _pendingLiveChannelId != null) return;
+      // Fail over within the chosen channel, never another browsed channel.
       if (!opened) {
         try { await player.stop().timeout(const Duration(seconds: 3)); } catch (_) {}
-        if (!mounted) return;
+        if (!mounted || _pendingLiveChannelId != null) return;
         setState(() {
           opening = false;
           loadingMessage = null;
           error = 'تعذر تشغيل جميع السيرفرات المتاحة';
           controlsVisible = true;
-          _channelListVisible = _liveChannelQueue.isNotEmpty;
+          _channelListVisible = _hasLiveChannelList;
         });
       }
     } finally {
-      _failoverInProgress = false;
-      _liveWatchdog.reset();
-      if (mounted && _selectedLivePackageId == liveFavoritesPackageId) setState(_syncFavoritesQueue);
-      final pending = _pendingLiveChannelId;
-      _pendingLiveChannelId = null;
-      if (mounted && pending != null) {
-        final index = _liveChannelQueue.indexWhere((row) => valueOf(row['id']) == pending);
-        if (index >= 0) unawaited(_startLivePlayback(channelIndex: index));
-      }
+      _finishLiveAttempt();
     }
   }
 
   Future<void> _selectChannelInPlayer(int index) async {
-    if (index < 0 || index >= _liveChannelQueue.length) return;
-    final id = valueOf(_liveChannelQueue[index]['id']);
+    if (!mounted || index < 0 || index >= _liveChannelQueue.length) return;
+    final channel = <String,dynamic>{..._liveChannelQueue[index],
+      '_live_package_id':_selectedLivePackageId};
+    final id = valueOf(channel['id']);
     if (_failoverInProgress) {
-      _pendingLiveChannelId = id;
+      _pendingLiveChannel = channel;
+      _liveCancellation?.cancel();
+      setState(() {
+        _channelListVisible = widget.liveTvCinemaMode;
+        controlsVisible = true;
+        loadingMessage = 'جاري تشغيل البث';
+      });
       return;
     }
     if (_currentChannelId == id && !opening && error == null) {
@@ -8357,7 +8369,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
       return;
     }
     setState(() => _channelListVisible = widget.liveTvCinemaMode);
-    await _startLivePlayback(channelIndex: index);
+    await _startLivePlayback(channel: channel);
   }
 
   Future<void> _handleLivePlaybackError() async {
@@ -9242,7 +9254,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
       itemCount: visible.length,
       itemBuilder: (context, index) {
         final channel = visible[index];
-        final active = liveId(channel) == _currentChannelId;
+        final active = liveId(channel) == (_pendingLiveChannelId ?? _currentChannelId);
         final favorite = _favoriteLiveChannelIds.contains(liveId(channel));
         final hidden = !narrow && AuthService.isAdmin && _hiddenLiveChannelIds.contains(liveId(channel));
         final sideWidth = hidden ? 43.0 : 30.0;
@@ -9463,6 +9475,8 @@ void _toggleControlsLock() {
   void dispose() {
     controlsTimer?.cancel();
     _liveWatchdogTimer?.cancel();
+    _liveCancellation?.cancel();
+    _pendingLiveChannel = null;
     _liveSearchController.dispose();
     _playbackErrorSubscription?.cancel();
     _positionSubscription?.cancel();
