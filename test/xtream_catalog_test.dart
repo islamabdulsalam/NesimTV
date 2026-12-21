@@ -4,11 +4,13 @@ import '../lib/xtream_catalog.dart';
 void main(){
   test('channel qualities share identity and channel numbers stay distinct',(){
     final catalogue=XtreamCatalog('channel',[{'id':'manual','name':'بين سبورت 1'}],{},[]);
-    for(final name in ['BEIN SPORTS 1 HD','beIN SPORT 1 FHD','بين سبورت 1 4K','BEIN SPORTS 1 UHD','BEIN SPORTS 1HD']){
+    for(final name in ['BEIN SPORTS 1 HD','beIN SPORT 1 FHD','بين سبورت 1 4K','BEIN SPORTS 1 UHD','BEIN SPORTS 1HD','Bein Sports HD1 1080','BEIN SPORTS 1 2160','BEIN SPORTS 1 720','BEIN SPORTS 1 420','⚽ beIN SPORTS 1ᴴᴰ']){
       expect(catalogue.match({'name':name}).primaryId,'manual');
     }
     expect(catalogue.match({'name':'BEIN SPORTS 2 HD'}).primaryId,isNull);
     expect(catalogue.match({'name':'BEIN SPORTS 1 MAX'}).primaryId,isNull);
+    expect(catalogue.match({'name':'|FR| BEIN SPORTS 1 HD'}).primaryId,isNull);
+    expect(catalogue.match({'name':'BEIN SPORTS HD2 1080'}).primaryId,isNull);
   });
 
   test('categories are unique and keep original names',(){

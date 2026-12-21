@@ -52,13 +52,15 @@ int? xtreamYear(XtreamRow item) {
 }
 
 String xtreamChannelKey(String raw) {
-  final normalized=raw.toLowerCase()
+  final normalized=raw.replaceAll('ᴴ','H').replaceAll('ᴰ','D')
+    .replaceAll('ᶠ','F').replaceAll('ᵁ','U').replaceAll('ˢ','S').toLowerCase()
     .replaceAll(RegExp('[أإآ]'),'ا').replaceAll('ى','ي').replaceAll('ة','ه')
     .replaceAllMapped(RegExp('[٠-٩۰-۹]'),(m)=>(m[0]!.codeUnitAt(0)&15).toString())
     .replaceAll(RegExp(r'[^a-z0-9ء-ي]+'),' ');
-  final quality=RegExp(r'^(sd|hd|fhd|uhd|4k|8k|2k|480p|576p|720p|1080p|1440p|2160p|4320p)$');
+  final quality=RegExp(r'^(sd|hd|fhd|uhd|4k|8k|2k|360p?|420p?|480p?|576p?|720p?|1080p?|1440p?|2160p?|4320p?)$');
   var key=normalized.trim().split(RegExp(r' +')).where((t)=>!quality.hasMatch(t))
-      .map((t)=>t.replaceAllMapped(RegExp(r'([0-9])(fhd|uhd|hd|sd)$'),(m)=>m[1]!)).join();
+      .map((t)=>t.replaceAllMapped(RegExp(r'^(fhd|uhd|hd|sd)([0-9]{1,3})$'),(m)=>m[2]!)
+          .replaceAllMapped(RegExp(r'([0-9])(fhd|uhd|hd|sd)$'),(m)=>m[1]!)).join();
   if(key.isEmpty)key=normalized.replaceAll(' ','');
   return key.replaceAllMapped(RegExp(r'^(beinsports?|بينسبورتس?|بيانسبورتس?)([0-9]*)$'),(m)=>'beinsports'+m[2]!);
 }
