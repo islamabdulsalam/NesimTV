@@ -428,13 +428,14 @@ class _AdminPackagesPageState extends State<AdminPackagesPage> {
   Future<void> _manageChannelServers(Map<String, dynamic> channel) async {
     final channelId = channel['id'].toString();
     List<Map<String, dynamic>> servers = [];
-    try {
+    Future<void> loadServers() async {
       final rows = await AuthService.client.from('playback_servers')
         .select('id,server_name,stream_url,audio_url,sort_order,is_active,user_agent,referer,origin,cookie,drm_key,license_url,request_headers')
         .eq('channel_id', channelId)
         .order('sort_order', ascending: true);
       servers = rows.map((row) => Map<String, dynamic>.from(row)).toList();
-    } catch (e) {
+    }
+    try { await loadServers(); } catch (e) {
       if (mounted) _message('تعذر تحميل سيرفرات القناة: $e', isError: true);
       return;
     }
@@ -481,7 +482,8 @@ class _AdminPackagesPageState extends State<AdminPackagesPage> {
                               onPressed: () async {
                                 await AuthService.client.from('playback_servers').delete()
                                   .eq('id', server['id'].toString()).eq('channel_id', channelId);
-                                setDialogState(() => servers.removeWhere((row) => row['id'] == server['id']));
+                                await loadServers();
+                                if (context.mounted) setDialogState(() {});
                               }),
                           ]),
                         ),
@@ -592,7 +594,7 @@ class _AdminPackagesPageState extends State<AdminPackagesPage> {
                   if (key.isNotEmpty && headerValue.isNotEmpty) requestHeaders[key] = headerValue;
                 }
                 Navigator.pop(dialogContext, {
-                  'server_name': name.text.trim().isEmpty || name.text.trim() == 'سيرفر' || name.text.trim() == 'السيرفر' || name.text.trim().toLowerCase() == 'server' || (name.text.trim().toUpperCase().startsWith('S') && int.tryParse(name.text.trim().substring(1)) != null) ? 'S$orderValue' : name.text.trim(),
+                  'server_name': name.text.trim().isEmpty || name.text.trim() == 'سيرفر' || name.text.trim() == 'السيرفر' || name.text.trim().toLowerCase() == 'server' ? 'S$orderValue' : name.text.trim(),
                   'stream_url': cleaned,
               'audio_url': optionalLiveAudioUrl(audio.text),
                   'sort_order': orderValue,

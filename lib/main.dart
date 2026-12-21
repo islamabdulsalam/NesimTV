@@ -7800,7 +7800,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
                       backgroundColor: AppTheme.color('player_serverBackground'), title: const Text('حذف السيرفر؟'),
                       actions: [TextButton(onPressed: () => Navigator.pop(d, false), child: const Text('إلغاء')), TextButton(onPressed: () => Navigator.pop(d, true), child: const Text('حذف'))]));
                     if (yes != true) return;
-                    try { await AuthService.client.from('playback_servers').delete().eq('id', valueOf(server['id'])).eq('channel_id', channelId); refresh(() => servers.removeWhere((s) => valueOf(s['id']) == valueOf(server['id']))); }
+                    try { await AuthService.client.from('playback_servers').delete().eq('id', valueOf(server['id'])).eq('channel_id', channelId); await load(); if (ctx.mounted) refresh(() {}); }
                     catch (e) { _message('تعذر حذف السيرفر: ' + e.toString()); }
                   }),
                 ]),
@@ -7896,7 +7896,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
               if (key.isNotEmpty && headerValue.isNotEmpty) requestHeaders[key] = headerValue;
             }
             Navigator.pop(d, {
-              'server_name': name.text.trim().isEmpty || name.text.trim() == 'سيرفر' || name.text.trim() == 'السيرفر' || name.text.trim().toLowerCase() == 'server' || (name.text.trim().toUpperCase().startsWith('S') && int.tryParse(name.text.trim().substring(1)) != null) ? 'S$orderValue' : name.text.trim(),
+              'server_name': name.text.trim().isEmpty || name.text.trim() == 'سيرفر' || name.text.trim() == 'السيرفر' || name.text.trim().toLowerCase() == 'server' ? 'S$orderValue' : name.text.trim(),
               'stream_url': raw.replaceFirst(RegExp(r'[.]mp4#$', caseSensitive: false), '.mp4'),
               'audio_url': optionalLiveAudioUrl(audio.text),
               'sort_order': orderValue,

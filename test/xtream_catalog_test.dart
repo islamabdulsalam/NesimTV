@@ -2,6 +2,15 @@ import 'package:flutter_test/flutter_test.dart';
 import '../lib/xtream_catalog.dart';
 
 void main(){
+  test('channel qualities share identity and channel numbers stay distinct',(){
+    final catalogue=XtreamCatalog('channel',[{'id':'manual','name':'بين سبورت 1'}],{},[]);
+    for(final name in ['BEIN SPORTS 1 HD','beIN SPORT 1 FHD','بين سبورت 1 4K','BEIN SPORTS 1 UHD','BEIN SPORTS 1HD']){
+      expect(catalogue.match({'name':name}).primaryId,'manual');
+    }
+    expect(catalogue.match({'name':'BEIN SPORTS 2 HD'}).primaryId,isNull);
+    expect(catalogue.match({'name':'BEIN SPORTS 1 MAX'}).primaryId,isNull);
+  });
+
   test('categories are unique and keep original names',(){
     final result=xtreamCategories([
       {'category_id':'1','category_name':'مسلسلات عربية'},

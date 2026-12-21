@@ -2286,7 +2286,7 @@ class _AdminPageState extends State<AdminPage> {
         }
         final name = draft['server_name']?.toString().trim() ?? '';
         final values = <String, dynamic>{
-          'server_name': name.isNotEmpty && name != 'سيرفر' && name != 'السيرفر' && name.toLowerCase() != 'server' && !(name.toUpperCase().startsWith('S') && int.tryParse(name.substring(1)) != null) ? name : 'S${int.tryParse(draft['sort_order']?.toString() ?? '') ?? index + 1}',
+          'server_name': name.isNotEmpty && name != 'سيرفر' && name != 'السيرفر' && name.toLowerCase() != 'server' ? name : 'S${int.tryParse(draft['sort_order']?.toString() ?? '') ?? index + 1}',
           'stream_url': cleanUrl,
           'audio_url': optionalLiveAudioUrl(draft['audio_url']),
           'sort_order': int.tryParse(draft['sort_order']?.toString() ?? '') ?? index + 1,
@@ -3861,7 +3861,7 @@ final result = await showDialog<Map<String, dynamic>>(
       final name = (draft['name'] as TextEditingController).text.trim();
       rows.add({
         foreignKey: contentId,
-        'server_name': name.isEmpty || name == 'سيرفر' || name == 'السيرفر' || name.toLowerCase() == 'server' || (name.toUpperCase().startsWith('S') && int.tryParse(name.substring(1)) != null) ? 'S${index + 1}' : name,
+        'server_name': name.isEmpty || name == 'سيرفر' || name == 'السيرفر' || name.toLowerCase() == 'server' ? 'S${index + 1}' : name,
         'stream_url': url,
         'sort_order': type == 'channel' ? index + 1 : index,
         'is_active': draft['active'] == true,
@@ -3973,7 +3973,7 @@ final result = await showDialog<Map<String, dynamic>>(
                     return;
                   }
                   Navigator.pop(dialogContext, {
-                    'server_name': name.text.trim().isEmpty || name.text.trim() == 'سيرفر' || name.text.trim() == 'السيرفر' || name.text.trim().toLowerCase() == 'server' || (name.text.trim().toUpperCase().startsWith('S') && int.tryParse(name.text.trim().substring(1)) != null) ? 'S$orderValue' : name.text.trim(),
+                    'server_name': name.text.trim().isEmpty || name.text.trim() == 'سيرفر' || name.text.trim() == 'السيرفر' || name.text.trim().toLowerCase() == 'server' ? 'S$orderValue' : name.text.trim(),
                     'stream_url': url.text.trim(),
                     'sort_order': type == 'channel' ? orderValue : orderValue,
                     'is_active': active,
