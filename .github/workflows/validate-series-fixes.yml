@@ -10,6 +10,8 @@ on:
       - work/shamtv-order-plus-20261220
       - work/shamtv-auto-regular-20261220
       - work/shamtv-auto-plus-20261220
+      - work/shamtv-xtream-merge-regular-20261221
+      - work/shamtv-xtream-merge-plus-20261221
   pull_request:
     paths:
       - 'lib/similar*'

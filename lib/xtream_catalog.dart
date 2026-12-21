@@ -51,7 +51,20 @@ int? xtreamYear(XtreamRow item) {
   return int.tryParse(RegExp(r'\((19\d{2}|20\d{2})\)\s*$').firstMatch((item['name']??item['title']??'').toString())?.group(1)??'');
 }
 
+String xtreamChannelKey(String raw) {
+  final normalized=raw.toLowerCase()
+    .replaceAll(RegExp('[أإآ]'),'ا').replaceAll('ى','ي').replaceAll('ة','ه')
+    .replaceAllMapped(RegExp('[٠-٩۰-۹]'),(m)=>(m[0]!.codeUnitAt(0)&15).toString())
+    .replaceAll(RegExp(r'[^a-z0-9ء-ي]+'),' ');
+  final quality=RegExp(r'^(sd|hd|fhd|uhd|4k|8k|2k|480p|576p|720p|1080p|1440p|2160p|4320p)$');
+  var key=normalized.trim().split(RegExp(r' +')).where((t)=>!quality.hasMatch(t))
+      .map((t)=>t.replaceAllMapped(RegExp(r'([0-9])(fhd|uhd|hd|sd)$'),(m)=>m[1]!)).join();
+  if(key.isEmpty)key=normalized.replaceAll(' ','');
+  return key.replaceAllMapped(RegExp(r'^(beinsports?|بينسبورتس?|بيانسبورتس?)([0-9]*)$'),(m)=>'beinsports'+m[2]!);
+}
+
 String xtreamTitleKey(String kind,String raw) {
+  if(kind=='channel')return xtreamChannelKey(raw);
   var value=raw.trim();
   if(kind=='series')return similarTitleKey(value);
   if(kind=='movie')value=value.replaceFirst(RegExp(r'\s*\((?:19|20)\d{2}\)\s*$'),'');
