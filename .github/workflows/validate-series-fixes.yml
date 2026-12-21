@@ -50,7 +50,7 @@ jobs:
           cache: true
       - run: flutter pub get
       - run: flutter analyze --no-fatal-warnings --no-fatal-infos
-      - run: flutter test test/akwam_test.dart test/series_repair_and_similarity_test.dart test/package_order_test.dart test/xtream_catalog_test.dart test/live_failover_test.dart test/live_catalogue_test.dart test/episode_identity_and_overlay_test.dart test/live_audio_url_test.dart test/live_request_parser_test.dart test/live_name_format_test.dart test/live_server_editor_test.dart test/youtube_links_test.dart
+      - run: flutter test test/akwam_test.dart test/series_repair_and_similarity_test.dart test/package_order_test.dart test/xtream_catalog_test.dart test/live_failover_test.dart test/live_catalogue_test.dart test/episode_identity_and_overlay_test.dart test/live_audio_url_test.dart test/live_request_parser_test.dart test/live_name_format_test.dart test/live_server_editor_test.dart test/youtube_links_test.dart test/network_protection_test.dart
 
   xtream-db:
     runs-on: ubuntu-24.04

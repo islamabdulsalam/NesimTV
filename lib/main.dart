@@ -1,3 +1,4 @@
+import 'network_protection.dart';
 import 'sham_youtube_video.dart';
 import 'live_server_editor.dart';
 import 'live_request_parser.dart';
@@ -569,12 +570,15 @@ class ShamTVApp extends StatefulWidget {
 
 class _ShamTVAppState extends State<ShamTVApp> with WidgetsBindingObserver {
   StreamSubscription<AuthState>? authSubscription;
+  void _onNetworkProtectionChanged(){if(mounted)setState((){});}
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addObserver(this);
+    NetworkProtectionController.instance.reason.addListener(_onNetworkProtectionChanged);
+    NetworkProtectionController.instance.start();
     unawaited(ShamTVPresenceService.start());
 
     if (AuthService.isInitialized) {
@@ -582,6 +586,7 @@ class _ShamTVAppState extends State<ShamTVApp> with WidgetsBindingObserver {
         AuthService.client.auth.onAuthStateChange.listen(
       (data) {
         authRefreshNotifier.value++;
+        unawaited(NetworkProtectionController.instance.refresh(force:true));
         if (data.event == AuthChangeEvent.signedIn || data.event == AuthChangeEvent.signedOut || data.event == AuthChangeEvent.initialSession) {
           unawaited(ShamTVPresenceService.sendHeartbeat());
         }
@@ -616,6 +621,7 @@ class _ShamTVAppState extends State<ShamTVApp> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
+      unawaited(NetworkProtectionController.instance.refresh(force:true));
       unawaited(ShamTVPresenceService.start());
     } else {
       unawaited(ShamTVPresenceService.stop());
@@ -624,6 +630,8 @@ class _ShamTVAppState extends State<ShamTVApp> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    NetworkProtectionController.instance.reason.removeListener(_onNetworkProtectionChanged);
+    NetworkProtectionController.instance.stop();
     WidgetsBinding.instance.removeObserver(this);
     unawaited(ShamTVPresenceService.stop());
     authSubscription?.cancel();
@@ -637,6 +645,7 @@ class _ShamTVAppState extends State<ShamTVApp> with WidgetsBindingObserver {
       builder: (context, _) => ValueListenableBuilder<Locale>(
       valueListenable: appLocaleNotifier,
       builder: (context, locale, _) => MaterialApp(
+      key: ValueKey(NetworkProtectionController.instance.reason.value!=null),
       locale: locale,
       supportedLocales: const [Locale('ar'), Locale('en'), Locale('tr')],
       localizationsDelegates: const [
@@ -685,7 +694,7 @@ class _ShamTVAppState extends State<ShamTVApp> with WidgetsBindingObserver {
           foregroundColor: AppTheme.text,
         ),
       ),
-      home: const HomePage(),
+      home: NetworkProtectionController.instance.reason.value!=null?const NetworkProtectionBlockedPage():const HomePage(),
     ),
     ),
     );
