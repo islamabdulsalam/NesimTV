@@ -1,3 +1,4 @@
+import 'youtube_playlist_import_page.dart';
 import 'catalogue_order.dart';
 import 'live_server_editor.dart';
 import 'live_request_parser.dart';
@@ -6491,6 +6492,8 @@ final result = await showDialog<Map<String, dynamic>>(
           subtitle: 'كل أدوات الاستيراد والمراقبة الحالية دون تغيير وظائفها',
           icon: Icons.cloud_sync_outlined,
           children: [
+            _homeCard(title:'استيراد قوائم YouTube',subtitle:'إضافة كورس كمسلسل أو باقة قنوات',icon:Icons.video_library_outlined,
+              onTap:()=>Navigator.push(context,MaterialPageRoute(builder:(_)=>const YoutubePlaylistImportPage()))),
             _homeCard(title:'مصادر Xtream',subtitle:'إدارة الحسابات وجلب الأفلام والمسلسلات والقنوات إلى الباقات',icon:Icons.dns_outlined,
               onTap:()=>Navigator.push(context,MaterialPageRoute(builder:(_)=>const XtreamImport()))),
             _homeCard(title:'استكمال حلقات أكوام',subtitle:'فحص المواسم وإضافة الحلقات الناقصة فقط',icon:Icons.playlist_add_check,

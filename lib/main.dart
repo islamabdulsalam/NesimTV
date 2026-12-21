@@ -1,3 +1,4 @@
+import 'sham_youtube_video.dart';
 import 'live_server_editor.dart';
 import 'live_request_parser.dart';
 import 'live_audio_url.dart';
@@ -4621,12 +4622,12 @@ class _DetailsPageState extends State<DetailsPage> {
     // افحص محتوى الرابط نفسه؛ بعض قنوات HLS تعيد #EXTM3U من مسار HTML/PHP
     // أو endpoint بلا امتداد m3u8، وتستخدم أسماء مقاطع غير تقليدية مثل .js.
     final isMovieOrEpisode = contentType == 'movie' || contentType == 'episode';
-    final detectedHlsUrl = isMovieOrEpisode || _isDirectMediaUrl(url)
+    final detectedHlsUrl = isMovieOrEpisode || youtubeVideoId(url)!=null || _isDirectMediaUrl(url)
         ? null
         : await StreamSourceDetector.probeHlsPlaylistUrl(
             url, headers: _playbackProbeHeaders(servers, initialServerIndex));
     if (detectedHlsUrl != null) url = detectedHlsUrl;
-    if (!_isDirectMediaUrl(url) && detectedHlsUrl == null && !isMovieOrEpisode) {
+    if (youtubeVideoId(url)==null && !_isDirectMediaUrl(url) && detectedHlsUrl == null && !isMovieOrEpisode) {
       if ((contentType == 'movie' || contentType == 'episode') &&
           (uri.scheme == 'http' || uri.scheme == 'https')) {
         // First resolve public player/embed pages automatically. If extraction
@@ -6332,6 +6333,122 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
   bool _preferredServerSavedForPlayback = false;
   bool _sourceRefreshAttempted = false;
   final Set<String> _serverHealthCheckedKeys = <String>{};
+
+  String? _youtubeId;
+  int _youtubeGeneration=0;
+  Completer<bool>? _youtubeReady;
+  final Set<int> _youtubeFailedIndices=<int>{};
+
+  void _clearYoutube() {
+    final ready=_youtubeReady;
+    if(ready!=null&&!ready.isCompleted)ready.complete(false);
+    _youtubeReady=null;
+    _youtubeId=null;
+    _youtubeGeneration++;
+  }
+
+  Future<bool> _openYoutube(String url,int index) async {
+    final id=youtubeVideoId(url);
+    if(id==null||!mounted)return false;
+    try{await player.stop().timeout(const Duration(seconds:3));}catch(_){}
+    if(!mounted||_pendingLiveChannelId!=null)return false;
+    final ready=Completer<bool>();
+    setState((){
+      _clearYoutube();
+      _youtubeReady=ready;
+      _youtubeId=id;
+      _currentPlaybackUrl=url;
+      currentServerIndex=index;
+      opening=false;
+      loadingMessage=null;
+      error=null;
+    });
+    final generation=_youtubeGeneration;
+    try{
+      final future=ready.future.timeout(const Duration(seconds:24),onTimeout:()=>false);
+      final cancel=_liveCancellation;
+      final ok=cancel==null?await future:await cancel.race(future);
+      if(!mounted||generation!=_youtubeGeneration)return false;
+      if(ok){
+        if(widget.contentType=='channel') await _rememberLiveChannel();
+        return true;
+      }
+    }catch(_){}
+    if(mounted&&generation==_youtubeGeneration)setState(_clearYoutube);
+    return false;
+  }
+
+  void _youtubeError(int generation){
+    if(!mounted||generation!=_youtubeGeneration)return;
+    final ready=_youtubeReady;
+    if(ready!=null&&!ready.isCompleted){ready.complete(false);return;}
+    unawaited(_youtubeFallback(generation));
+  }
+
+  Future<void> _youtubeFallback(int generation) async {
+    if(!mounted||generation!=_youtubeGeneration||_youtubeId==null)return;
+    if(_failoverInProgress){
+      await Future.delayed(const Duration(milliseconds:200));
+      if(mounted&&generation==_youtubeGeneration)await _youtubeFallback(generation);
+      return;
+    }
+    final failed=currentServerIndex;
+    _youtubeFailedIndices.add(failed);
+    setState(_clearYoutube);
+    if(widget.contentType=='channel'){
+      await _startLivePlayback(serverIndex:failed,failed:true);
+      return;
+    }
+    _failoverInProgress=true;
+    try{
+      for(var offset=1;offset<_runtimeServers.length;offset++){
+        final index=(failed+offset)%_runtimeServers.length;
+        if(_youtubeFailedIndices.contains(index))continue;
+        if(await _tryMovieServer(index))return;
+      }
+      if(mounted)setState((){
+        opening=false;loadingMessage=null;
+        error='تعذر تشغيل فيديو YouTube أو السيرفرات البديلة';
+        controlsVisible=true;
+      });
+    }finally{_failoverInProgress=false;}
+  }
+
+  Widget _youtubePlayerPage(BuildContext context,String id){
+    final generation=_youtubeGeneration;
+    final live=widget.contentType=='channel';
+    final video=ShamYoutubeVideo(key:ValueKey(generation),videoId:id,
+      onReady:(){
+        final ready=_youtubeReady;
+        if(mounted&&generation==_youtubeGeneration&&ready!=null&&!ready.isCompleted)ready.complete(true);
+      },
+      onFailed:()=>_youtubeError(generation),
+    );
+    return Scaffold(backgroundColor:Colors.black,body:SafeArea(
+      child:Column(children:[
+        SizedBox(height:46,child:Row(children:[
+          if(live&&_hasLiveChannelList)IconButton(
+            onPressed:()=>setState(()=>_channelListVisible=!_channelListVisible),
+            icon:const Icon(Icons.menu),tooltip:'الباقات والقنوات'),
+          Expanded(child:SingleChildScrollView(scrollDirection:Axis.horizontal,child:Row(children:[
+            for(var i=0;i<_runtimeServers.length;i++) _serverButton(i),
+          ]))),
+          Flexible(child:Text(_currentChannelTitle,maxLines:1,overflow:TextOverflow.ellipsis,style:const TextStyle(color:Colors.white))),
+          if(!live&&widget.episodeIndex>0)IconButton(onPressed:()=>_playAdjacentEpisode(widget.episodeIndex-1),icon:const Icon(Icons.skip_previous),tooltip:'الحلقة السابقة'),
+          if(!live&&widget.episodeIndex>=0&&widget.episodeIndex+1<widget.episodeQueue.length)IconButton(onPressed:()=>_playAdjacentEpisode(widget.episodeIndex+1),icon:const Icon(Icons.skip_next),tooltip:'الحلقة التالية'),
+          IconButton(onPressed:widget.embedded?(widget.onClose??(){}):()=>Navigator.pop(context),icon:const Icon(Icons.arrow_back),tooltip:'رجوع'),
+        ])),
+        Expanded(child:LayoutBuilder(builder:(context,c){
+          final showPanel=live&&_channelListVisible&&c.maxWidth>=440&&c.maxHeight>=200;
+          final width=showPanel?_livePanelWidths.fit(c.maxWidth-220,hasPackages:widget.liveTvCinemaMode).width.clamp(100.0,c.maxWidth-220).toDouble():0.0;
+          return Row(textDirection:TextDirection.ltr,children:[
+            SizedBox(width:width,child:showPanel?_liveChannelPanel():null),Expanded(child:video),
+          ]);
+        })),
+      ]),
+    ));
+  }
+
   String? _embedFallbackUrl;
   String? _embedFallbackName;
   StreamSubscription<Duration>? _positionSubscription;
@@ -7005,7 +7122,14 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
       return;
     }
     try {
-      _currentPlaybackUrl = url ?? widget.url;
+      final raw=url??widget.url;
+      if(youtubeVideoId(raw)!=null){
+        if(await _openYoutube(raw,currentServerIndex))return;
+        if(mounted){_youtubeFailedIndices.add(currentServerIndex); await _handlePlaybackError('تعذر تشغيل YouTube');}
+        return;
+      }
+      if(_youtubeId!=null&&mounted)setState(_clearYoutube);
+      _currentPlaybackUrl = raw;
       _qualityMasterUrl = _currentPlaybackUrl;
       _qualityMasterServerIndex = currentServerIndex;
       _selectedQualityVariant = null;
@@ -8008,7 +8132,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
   }
 
   void _checkLiveStall(Timer timer) {
-    if (!mounted) return;
+    if (!mounted || _youtubeId!=null) return;
     final lifecycle = WidgetsBinding.instance.lifecycleState;
     final active = (lifecycle == null || lifecycle == AppLifecycleState.resumed) &&
         !opening && error == null && !_failoverInProgress && !_playbackErrorPending;
@@ -8056,6 +8180,13 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
       // accept a position event from the previous stream as a successful open.
       await player.stop().timeout(const Duration(seconds: 3));
       if (!mounted || _pendingLiveChannelId != null) return false;
+      if(youtubeVideoId(raw)!=null){
+        if(_youtubeFailedIndices.contains(index))return false;
+        final opened=await _openYoutube(raw,index);
+        if(!opened)_youtubeFailedIndices.add(index);
+        return opened;
+      }
+      if(_youtubeId!=null&&mounted)setState(_clearYoutube);
       final request = _prepareChannelServerUrl(raw, index);
       final cancellation = _liveCancellation;
       final prepared = cancellation == null ? await request : await cancellation.race(request);
@@ -8162,9 +8293,11 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
     _failoverInProgress = true;
     _liveCancellation = LiveAttemptCancellation();
     _liveAttemptGeneration++;
+    if(channel!=null||!failed)_youtubeFailedIndices.clear();
     _liveWatchdog.reset();
     controlsTimer?.cancel();
     setState(() {
+      _clearYoutube();
       opening = true;
       error = null;
       loadingMessage = 'جاري تشغيل البث';
@@ -8219,6 +8352,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
   }
 
   Future<void> _handleLivePlaybackError() async {
+    if(_youtubeId!=null)return;
     final lifecycle = WidgetsBinding.instance.lifecycleState;
     if (!mounted || (lifecycle != null && lifecycle != AppLifecycleState.resumed) || opening || error != null || _failoverInProgress || _playbackErrorPending) return;
     _playbackErrorPending = true;
@@ -8266,6 +8400,13 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
     final server = _runtimeServers[index];
     final nextUrl = valueOf(server['stream_url']).trim();
     if (nextUrl.isEmpty) return false;
+    if(youtubeVideoId(nextUrl)!=null){
+      if(_youtubeFailedIndices.contains(index))return false;
+      final opened=await _openYoutube(nextUrl,index);
+      if(!opened)_youtubeFailedIndices.add(index);
+      return opened;
+    }
+    if(_youtubeId!=null&&mounted)setState(_clearYoutube);
     currentServerIndex = index;
     _preferredServerSavedForPlayback = false;
     setState(() {
@@ -8302,6 +8443,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
   }
 
   Future<void> _handlePlaybackError(String message) async {
+    if(_youtubeId!=null)return;
     if (widget.contentType == 'channel') {
       await _handleLivePlaybackError();
       return;
@@ -8941,6 +9083,11 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
       return;
     }
 
+    if(youtubeVideoId(rawUrl)!=null||_youtubeId!=null){
+      _youtubeFailedIndices.clear();
+      if(!(await _tryMovieServer(index))&&mounted)setState((){opening=false;error='تعذر تشغيل السيرفر';});
+      return;
+    }
     var url = rawUrl;
     if (widget.contentType == 'channel') {
       final prepared = await _prepareChannelServerUrl(rawUrl, index);
@@ -9322,6 +9469,7 @@ void _toggleControlsLock() {
     controlsTimer?.cancel();
     _liveWatchdogTimer?.cancel();
     _liveCancellation?.cancel();
+    _clearYoutube();
     _pendingLiveChannel = null;
     _liveSearchController.dispose();
     _playbackErrorSubscription?.cancel();
@@ -9340,6 +9488,8 @@ void _toggleControlsLock() {
   Widget build(BuildContext context) {
     final media = MediaQuery.of(context);
     final live = widget.contentType == 'channel';
+    final youtube=_youtubeId;
+    if(youtube!=null)return _youtubePlayerPage(context,youtube);
     final panelVisible = _hasLiveChannelList && _channelListVisible;
     final showPlayerControls = controlsVisible || (live && panelVisible);
     final panelWidth = _livePanelWidths.fit(media.size.width - media.padding.horizontal - 4,

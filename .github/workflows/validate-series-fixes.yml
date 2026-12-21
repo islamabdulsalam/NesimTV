@@ -14,6 +14,7 @@ on:
       - work/shamtv-xtream-merge-plus-20261221
       - work/shamtv-server-ui-regular-20261221
       - work/shamtv-server-ui-plus-20261221
+      - work/shamtv-youtube-regular-20261222
   pull_request:
     paths:
       - 'lib/similar*'
