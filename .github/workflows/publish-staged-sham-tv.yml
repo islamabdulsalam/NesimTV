@@ -58,14 +58,8 @@ jobs:
             fi
           }
           verify_existing "$REGULAR_TAG" SHAM-TV.apk cc5f5b147bb8fff0a6cf84d1de9b5c8432131c2eea7b30a7e620f89feb9847db
-          verify_existing "$PLUS_TAG" SHAM-TV-Plus.apk f8009d3e0bf99d8f2530a96dfdf60f6c14d3c3ef4029a1030745d9e755fdf9f6
           if ! gh release view "$REGULAR_TAG" >/dev/null 2>&1; then
             gh release create "$REGULAR_TAG" SHAM-TV.apk --target "$GITHUB_SHA" --draft --title 'SHAM TV 1.0.1 (Build 291)' --notes 'Drag and numeric server ordering; compact live channel editor; Xtream quality matching improvements.'
           fi
-          if ! gh release view "$PLUS_TAG" >/dev/null 2>&1; then
-            gh release create "$PLUS_TAG" SHAM-TV-Plus.apk --target "$PLUS_PROMOTION_SHA" --draft --title 'SHAM TV Plus 1.0.1 (Build 461)' --notes 'Drag and numeric server ordering; compact live channel editor; Xtream quality matching improvements.'
-          fi
           gh release edit "$REGULAR_TAG" --draft=false --latest
-          gh release edit "$PLUS_TAG" --draft=false --latest=false
           gh release view "$REGULAR_TAG" --json tagName,isDraft,assets
-          gh release view "$PLUS_TAG" --json tagName,isDraft,assets
