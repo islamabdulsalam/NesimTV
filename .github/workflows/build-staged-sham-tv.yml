@@ -84,7 +84,7 @@ jobs:
             work/shamtv-server-ui-regular-20261221)
               APP=SHAM-TV; PACKAGE_ID=com.shamtv.app; BUILD_NUMBER=291 ;;
             work/shamtv-server-ui-plus-20261221)
-              APP=SHAM-TV-Plus; PACKAGE_ID=com.shamtv.landscape; BUILD_NUMBER=461 ;;
+              APP=SHAM-TV-Plus; PACKAGE_ID=com.shamtv.landscape; BUILD_NUMBER=464 ;;
             *) echo "Refusing to build an unexpected branch"; exit 1 ;;
           esac
           test -n "$VERSION_NAME"
