@@ -162,6 +162,131 @@ class _AdminPageState extends State<AdminPage> {
       TextEditingController();
 
   String searchQuery = '';
+  Timer? _adminSearchTimer;
+  int _adminSearchRevision = 0;
+  static const int _adminPageSize = 100;
+  bool _adminHasMore = false;
+  int _adminNextOffset = 0;
+  bool _adminSearchLoading = false;
+  bool _adminLoadingMore = false;
+  String? _adminSearchError;
+
+  bool get _isSearchableCatalogue =>
+      const ['movies', 'series', 'channels'].contains(currentSection);
+
+  List<Map<String, dynamic>> _adminRows(String section) =>
+      section == 'movies' ? movies : section == 'series' ? series : channels;
+
+  void _setAdminRows(String section, List<Map<String, dynamic>> rows) {
+    if (section == 'movies') { movies = rows; }
+    else if (section == 'series') { series = rows; }
+    else { channels = rows; }
+  }
+
+  void _cancelAdminSearch() {
+    _adminSearchTimer?.cancel();
+    _adminSearchRevision++;
+    _adminSearchLoading = false;
+    _adminLoadingMore = false;
+    _adminHasMore = false;
+    _adminNextOffset = 0;
+    _adminSearchError = null;
+  }
+
+  void _scheduleAdminSearch() {
+    if (!_isSearchableCatalogue) return;
+    _adminSearchTimer?.cancel();
+    _adminSearchRevision++;
+    final section = currentSection;
+    setState(() {
+      _adminSearchLoading = true;
+      _adminLoadingMore = false;
+      _adminHasMore = false;
+      _adminSearchError = null;
+      _setAdminRows(section, []);
+    });
+    _adminSearchTimer = Timer(const Duration(milliseconds: 250), () {
+      if (mounted && currentSection == section) {
+        unawaited(_loadAdminCatalogue(section, searchOnly: true));
+      }
+    });
+  }
+
+  Future<void> _loadAdminCatalogue(String section, {bool searchOnly = false, bool append = false}) async {
+    if (!mounted || !AuthService.isLoggedIn || !AuthService.isAdmin ||
+        currentSection != section) return;
+    if (append && (!_adminHasMore || _adminLoadingMore || _adminSearchLoading)) return;
+    _adminSearchTimer?.cancel();
+    final revision = ++_adminSearchRevision;
+    final query = searchQuery;
+    final initial = !searchOnly && !append;
+    final offset = append ? _adminNextOffset : 0;
+    setState(() {
+      _adminSearchError = null;
+      _adminLoadingMore = append;
+      _adminSearchLoading = searchOnly;
+      if (initial) {
+        if (section == 'movies') { loading = true; errorMessage = null; }
+        else { catalogLoading = true; catalogError = null; }
+      }
+      if (!append) _adminHasMore = false;
+    });
+    try {
+      final rpc = section == 'movies' ? 'sham_admin_movie_search'
+          : section == 'series' ? 'sham_admin_series_search' : 'sham_admin_channel_search';
+      final data = await AuthService.client.rpc(rpc, params: {
+        'p_query': query, 'p_offset': offset, 'p_limit': _adminPageSize + 1,
+      });
+      if (!mounted || currentSection != section || revision != _adminSearchRevision) return;
+      final page = (data as List).map((row) => Map<String, dynamic>.from(row as Map)).toList();
+      final rows = page.take(_adminPageSize).toList();
+      setState(() {
+        _adminHasMore = page.length > _adminPageSize;
+        _adminNextOffset = offset + rows.length;
+        if (append) {
+          final old = _adminRows(section);
+          final ids = old.map((row) => row['id']).toSet();
+          _setAdminRows(section, [...old, ...rows.where((row) => ids.add(row['id']))]);
+        } else {
+          _setAdminRows(section, rows);
+        }
+      });
+    } catch (e) {
+      if (!mounted || currentSection != section || revision != _adminSearchRevision) return;
+      setState(() {
+        if (initial) {
+          if (section == 'movies') errorMessage = e.toString();
+          else catalogError = e.toString();
+        } else {
+          _adminSearchError = 'تعذر البحث أو تحميل المزيد. حاول مرة أخرى.';
+        }
+      });
+    } finally {
+      if (mounted && currentSection == section && revision == _adminSearchRevision) {
+        setState(() {
+          _adminSearchLoading = false;
+          _adminLoadingMore = false;
+          if (section == 'movies') loading = false;
+          else catalogLoading = false;
+        });
+      }
+    }
+  }
+
+  Widget _adminLoadMore(String section) => Padding(
+    padding: const EdgeInsets.all(12),
+    child: OutlinedButton(
+      onPressed: _adminLoadingMore ? null : () => _loadAdminCatalogue(section, append: true),
+      child: Text(_adminLoadingMore ? 'جاري التحميل...' : 'تحميل المزيد'),
+    ),
+  );
+
+  Widget _adminSearchStatus() {
+    if (_adminSearchLoading) return const LinearProgressIndicator();
+    if (_adminSearchError == null) return const SizedBox.shrink();
+    return TextButton(onPressed: () => _loadAdminCatalogue(currentSection, searchOnly: true),
+        child: Text(_adminSearchError!));
+  }
 
   Map<String, String> get headers => {
         'apikey': SupabaseService.publishableKey,
@@ -212,6 +337,7 @@ class _AdminPageState extends State<AdminPage> {
   void dispose() {
     AppTheme.revision.removeListener(_onThemeChanged);
     _presenceTimer?.cancel();
+    _adminSearchTimer?.cancel();
     searchController.dispose();
     inviteLinkController.dispose();
     updateNotesController.dispose();
@@ -1896,6 +2022,7 @@ class _AdminPageState extends State<AdminPage> {
   }
 
   void navigateTo(String section) {
+    _cancelAdminSearch();
     setState(() {
       selectedMovieIds.clear();
       selectedCatalogIds.clear();
@@ -1936,6 +2063,7 @@ class _AdminPageState extends State<AdminPage> {
   }
 
   void goBack() {
+    _cancelAdminSearch();
     _presenceTimer?.cancel();
     if (currentSection == 'userList') {
       setState(() {
@@ -1995,49 +2123,7 @@ class _AdminPageState extends State<AdminPage> {
   // الأفلام
   // =========================
 
-  Future<void> loadMovies() async {
-    if (!AuthService.isLoggedIn || !AuthService.isAdmin) {
-      if (!mounted) return;
-
-      setState(() {
-        loading = false;
-        errorMessage = 'ليس لديك صلاحية الوصول إلى لوحة الإدارة';
-      });
-      return;
-    }
-
-    setState(() {
-      loading = true;
-      errorMessage = null;
-    });
-
-    try {
-      final response = await http.get(
-        moviesUrl.replace(
-          queryParameters: {
-            'select': '*',
-            'order': 'created_at.desc',
-          },
-        ),
-        headers: headers,
-      );
-
-      if (response.statusCode != 200) {
-        throw Exception(_readError(response));      }
-
-      final data = jsonDecode(response.body) as List;
-
-      movies = data
-          .map((item) => Map<String, dynamic>.from(item))
-          .toList();
-    } catch (e) {
-      errorMessage = e.toString();
-    }
-
-    if (mounted) {
-      setState(() => loading = false);
-    }
-  }
+  Future<void> loadMovies() => _loadAdminCatalogue('movies');
 
   String? _returnedRowId(String body) {
     if (body.trim().isEmpty) return null;
@@ -2197,38 +2283,7 @@ class _AdminPageState extends State<AdminPage> {
         '${SupabaseService.projectUrl}/rest/v1/$table',
       );
 
-  Future<void> loadCatalog(String section) async {
-    if (!AuthService.isLoggedIn || !AuthService.isAdmin) return;
-    final table = section == 'series' ? 'series' : 'channels';
-    setState(() {
-      catalogLoading = true;
-      catalogError = null;
-    });
-    try {
-      final response = await http.get(
-        catalogUrl(table).replace(queryParameters: {
-          'select': '*',
-          'order': 'created_at.desc',
-        }),
-        headers: headers,
-      );
-      if (response.statusCode != 200) {
-        throw Exception(_readError(response));
-      }
-      final data = jsonDecode(response.body) as List;
-      final items = data
-          .map((item) => Map<String, dynamic>.from(item))
-          .toList();
-      if (section == 'series') {
-        series = items;
-      } else {
-        channels = items;
-      }
-    } catch (e) {
-      catalogError = e.toString();
-    }
-    if (mounted) setState(() => catalogLoading = false);
-  }
+  Future<void> loadCatalog(String section) => _loadAdminCatalogue(section);
 
   Future<String?> saveCatalogItem(
     String section,
@@ -2380,18 +2435,7 @@ class _AdminPageState extends State<AdminPage> {
     }
   }
 
-  List<Map<String, dynamic>> get filteredCatalogItems {
-    final items = currentSection == 'series' ? series : channels;
-    final query = searchQuery.trim().toLowerCase();
-    if (query.isEmpty) return items;
-    return items.where((item) {
-      final fields = currentSection == 'series'
-          ? ['title', 'category', 'release_year', 'tmdb_id']
-          : ['name', 'category', 'stream_url'];
-      return fields.any((field) =>
-          (item[field]?.toString().toLowerCase() ?? '').contains(query));
-    }).toList();
-  }
+  List<Map<String, dynamic>> get filteredCatalogItems => _adminRows(currentSection);
 
   Future<Map<String, dynamic>> _inspectContentPage(String rawUrl, String expectedType) async {
     final data = await ContentPageImportService.inspect(rawUrl);
@@ -2987,8 +3031,19 @@ final result = await showDialog<Map<String, dynamic>>(
   Future<void> _mergeSelectedSeries() async {
     if(selectedCatalogIds.length!=2 || mergingSeries)return;
     final ids=selectedCatalogIds.toList();
-    final a=series.firstWhere((x)=>x['id'].toString()==ids[0]);
-    final b=series.firstWhere((x)=>x['id'].toString()==ids[1]);
+    late Map<String,dynamic> a,b;
+    try {
+      final rows=await AuthService.client.from('series').select().inFilter('id',ids);
+      if (!mounted) return;
+      final byId={for(final row in rows) row['id'].toString():Map<String,dynamic>.from(row)};
+      if (!byId.containsKey(ids[0]) || !byId.containsKey(ids[1])) {
+        showMessage('تعذر العثور على المسلسلين المحددين',isError:true); return;
+      }
+      a=byId[ids[0]]!; b=byId[ids[1]]!;
+    } catch (e) {
+      if(mounted) showMessage('تعذر جلب المسلسلين المحددين: $e',isError:true);
+      return;
+    }
     String primary=ids[0]; int aStart=1,bStart=2;
     final ok=await showDialog<bool>(context:context,builder:(ctx)=>StatefulBuilder(builder:(ctx,dlg)=>Directionality(textDirection:TextDirection.rtl,child:AlertDialog(
       backgroundColor:adminPanel,title:Text('دمج مسلسلين',style:TextStyle(color:adminGold)),
@@ -3367,8 +3422,9 @@ final result = await showDialog<Map<String, dynamic>>(
         ),
         _bulkDeleteProgress(),
         searchBox(hint: isSeries ? 'ابحث عن مسلسل بالاسم أو التصنيف' : 'ابحث عن قناة بالاسم أو التصنيف'),
+        _adminSearchStatus(),
         Expanded(
-          child: list.isEmpty
+          child: _adminSearchLoading ? const SizedBox.shrink() : list.isEmpty
               ? RefreshIndicator(
                   color: adminGold,
                   onRefresh: () => loadCatalog(section),
@@ -3382,8 +3438,9 @@ final result = await showDialog<Map<String, dynamic>>(
                   onRefresh: () => loadCatalog(section),
                   child: ListView.builder(
                     padding: const EdgeInsets.only(bottom: 90),
-                    itemCount: list.length,
-                    itemBuilder: (context, index) => catalogCard(section, list[index]),
+                    itemCount: list.length + (_adminHasMore ? 1 : 0),
+                    itemBuilder: (context, index) => index == list.length
+                        ? _adminLoadMore(section) : catalogCard(section, list[index]),
                   ),
                 ),
         ),
@@ -4886,31 +4943,7 @@ final result = await showDialog<Map<String, dynamic>>(
     }).toList();
   }
 
-  String _normalizeArabicSearchText(String value) {
-    return value
-        .toLowerCase()
-        .replaceAll(RegExp(r'[\u064B-\u065F\u0670\u0640]'), '')
-        .replaceAll(RegExp(r'[أإآٱ]'), 'ا')
-        .replaceAll('ى', 'ي')
-        .replaceAll('ة', 'ه')
-        .replaceAll('ک', 'ك')
-        .replaceAll('ی', 'ي')
-        .replaceAll(RegExp(r'\s+'), ' ')
-        .trim();
-  }
-
-  List<Map<String, dynamic>> get filteredMovies {
-    final query = _normalizeArabicSearchText(searchQuery);
-    if (query.isEmpty) return movies;
-    return movies.where((movie) {
-      final title = _normalizeArabicSearchText(movie['title']?.toString() ?? '');
-      final category = _normalizeArabicSearchText(movie['category']?.toString() ?? '');
-      final tmdb = movie['tmdb_id']?.toString().toLowerCase() ?? '';
-      final year = movie['release_year']?.toString().toLowerCase() ?? '';
-      return title.contains(query) || category.contains(query) ||
-          tmdb.contains(query) || year.contains(query);
-    }).toList();
-  }
+  List<Map<String, dynamic>> get filteredMovies => movies;
 
   int get normalUsersCount {
     return users.where((user) {
@@ -5136,6 +5169,7 @@ final result = await showDialog<Map<String, dynamic>>(
           setState(() {
             searchQuery = value;
           });
+          _scheduleAdminSearch();
         },
         decoration: InputDecoration(
           hintText: hint,
@@ -5153,6 +5187,7 @@ final result = await showDialog<Map<String, dynamic>>(
                       searchQuery = '';
                       searchController.clear();
                     });
+                    _scheduleAdminSearch();
                   },
                   icon: Icon(
                     Icons.close,
@@ -6280,7 +6315,7 @@ final result = await showDialog<Map<String, dynamic>>(
             TextButton.icon(
               onPressed: bulkDeleting ? null : selectAll,
               icon: const Icon(Icons.select_all, size: 18),
-              label: const Text('تحديد الكل'),
+              label: Text(_adminHasMore ? 'تحديد المحمّل' : 'تحديد الكل'),
             ),
             TextButton.icon(
               onPressed: bulkDeleting || selectedIds.isEmpty ? null : clearSelection,
@@ -6806,13 +6841,13 @@ final result = await showDialog<Map<String, dynamic>>(
                     ),
                     Text(
                       isMovies
-                          ? '${movies.length} فيلم'
+                          ? '${movies.length}${_adminHasMore ? "+" : ""} فيلم'
                           : isPresence
                               ? '${activeSessions.length} متصل'
                               : isSeries
-                              ? '${series.length} مسلسل'
+                              ? '${series.length}${_adminHasMore ? "+" : ""} مسلسل'
                               : isChannels
-                                  ? '${channels.length} قناة'
+                                  ? '${channels.length}${_adminHasMore ? "+" : ""} قناة'
                                   : isBlocked
                                       ? '${blockedTitles.length} عنوان'
                                       : isUsers
@@ -6905,8 +6940,9 @@ final result = await showDialog<Map<String, dynamic>>(
         searchBox(
           hint: 'ابحث عن فيلم بالاسم أو التصنيف أو TMDB',
         ),
+        _adminSearchStatus(),
         Expanded(
-          child: list.isEmpty
+          child: _adminSearchLoading ? const SizedBox.shrink() : list.isEmpty
               ? RefreshIndicator(
                   color: adminGold,
                   onRefresh: loadMovies,
@@ -6935,8 +6971,9 @@ final result = await showDialog<Map<String, dynamic>>(
                     padding: const EdgeInsets.only(
                       bottom: 90,
                     ),
-                    itemCount: list.length,
+                    itemCount: list.length + (_adminHasMore ? 1 : 0),
                     itemBuilder: (context, index) {
+                      if(index == list.length) return _adminLoadMore('movies');
                       return movieCard(list[index]);
                     },
                   ),
