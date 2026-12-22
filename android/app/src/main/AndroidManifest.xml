@@ -21,7 +21,7 @@
     <application
         android:allowBackup="false"
         android:label="SHAM TV"
-        android:icon="@drawable/ic_launcher"
+        android:icon="@drawable/brand_launcher"
         android:theme="@style/NormalTheme">
         <activity
             android:name=".MainActivity"

@@ -136,6 +136,16 @@ class NetworkProtectionBlockedPage extends StatelessWidget {
     valueListenable:NetworkProtectionController.instance.reason,
     builder:(context,reason,_){
       final checking=reason=='checking';
+      if(checking)return Scaffold(
+        backgroundColor:Colors.black,
+        body:Center(child:LayoutBuilder(builder:(context,constraints){
+          final wide=constraints.maxWidth>constraints.maxHeight;
+          return SizedBox.expand(child:Image.asset(
+            wide?'assets/branding/splash_landscape.webp':'assets/branding/splash.webp',
+            fit:BoxFit.contain,alignment:Alignment.center,
+          ));
+        })),
+      );
       return Scaffold(body:SafeArea(child:Center(child:SingleChildScrollView(
         padding:const EdgeInsets.all(24),
         child:Column(mainAxisSize:MainAxisSize.min,children:[
