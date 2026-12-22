@@ -1,4 +1,5 @@
 import 'network_protection.dart';
+import 'poster_badge.dart';
 import 'youtube_playlist_import_page.dart';
 import 'catalogue_order.dart';
 import 'live_server_editor.dart';
@@ -106,7 +107,7 @@ class _AdminPageState extends State<AdminPage> {
   bool usersLoading = false;
 
   // إعداد عام لإظهار أو إخفاء ليبل التصنيف على البوسترات.
-  bool showCategoryBadge = true;
+  PosterBadgeMode posterBadgeMode = PosterBadgeMode.category;
   bool badgeSettingLoading = true;
   bool badgeSettingSaving = false;
   String? badgeSettingError;
@@ -389,15 +390,13 @@ class _AdminPageState extends State<AdminPage> {
       }
 
       final rows = jsonDecode(response.body) as List;
-      var enabled = true;
-      if (rows.isNotEmpty) {
-        final value = rows.first['setting_value'];
-        enabled = value == true || value.toString().toLowerCase() == 'true';
-      }
+      final mode = PosterBadgeMode.fromSetting(
+        rows.isEmpty ? null : rows.first['setting_value'],
+      );
 
       if (mounted) {
         setState(() {
-          showCategoryBadge = enabled;
+          posterBadgeMode = mode;
           badgeSettingError = null;
         });
       }
@@ -412,7 +411,7 @@ class _AdminPageState extends State<AdminPage> {
     }
   }
 
-  Future<void> saveCategoryBadgeSetting(bool enabled) async {
+  Future<void> saveCategoryBadgeSetting(PosterBadgeMode mode) async {
     if (badgeSettingSaving) return;
 
     setState(() {
@@ -431,7 +430,7 @@ class _AdminPageState extends State<AdminPage> {
         },
         body: jsonEncode({
           'setting_key': 'show_category_badge',
-          'setting_value': enabled,
+          'setting_value': mode.settingValue,
         }),
       );
 
@@ -442,13 +441,13 @@ class _AdminPageState extends State<AdminPage> {
       }
 
       if (!mounted) return;
-      setState(() => showCategoryBadge = enabled);
+      setState(() => posterBadgeMode = mode);
       appSettingsRefreshNotifier.value++;
-      showMessage(
-        enabled
-            ? 'تم تفعيل ليبل التصنيف لجميع المستخدمين'
-            : 'تم إخفاء ليبل التصنيف عن جميع المستخدمين',
-      );
+      showMessage(switch (mode) {
+        PosterBadgeMode.category => 'تم إظهار التصنيف على البوسترات',
+        PosterBadgeMode.rating => 'تم إظهار التقييم على البوسترات',
+        PosterBadgeMode.hidden => 'تم إخفاء شارات البوسترات',
+      });
     } catch (e) {
       showMessage(e.toString(), isError: true);
     } finally {
@@ -1446,26 +1445,26 @@ class _AdminPageState extends State<AdminPage> {
           icon: Icons.grid_view_rounded,
           children: [Card(
           color: adminPanel,
-          child: SwitchListTile(
-            value: showCategoryBadge,
-            onChanged: badgeSettingSaving
-                ? null
-                : saveCategoryBadgeSetting,
-            activeColor: adminGold,
-            title: Text(
-              'إظهار تصنيف البوستر',
-              style: TextStyle(
-                color: adminText,
-                fontWeight: FontWeight.bold,
-              ),
+          child: ListTile(
+            leading: Icon(Icons.local_offer_outlined, color: adminGold),
+            title: Text('شارة بوستر الأفلام والمسلسلات',
+              style: TextStyle(color: adminText, fontWeight: FontWeight.bold)),
+            subtitle: DropdownButton<PosterBadgeMode>(
+              value: posterBadgeMode,
+              isExpanded: true,
+              dropdownColor: adminPanel,
+              style: TextStyle(color: adminText, fontSize: 14),
+              items: const [
+                DropdownMenuItem(value: PosterBadgeMode.category, child: Text('إظهار التصنيف')),
+                DropdownMenuItem(value: PosterBadgeMode.rating, child: Text('إظهار التقييم ★')),
+                DropdownMenuItem(value: PosterBadgeMode.hidden, child: Text('إخفاء الشارة')),
+              ],
+              onChanged: badgeSettingSaving ? null : (mode) {
+                if (mode != null && mode != posterBadgeMode) {
+                  saveCategoryBadgeSetting(mode);
+                }
+              },
             ),
-            subtitle: Text(
-              showCategoryBadge
-                  ? 'الليبل الأساسي ظاهر على بوسترات الأفلام والمسلسلات والقنوات'
-                  : 'الليبل مخفي عن جميع المستخدمين',
-              style: TextStyle(color: adminSecondaryText),
-            ),
-            secondary: Icon(Icons.local_offer_outlined, color: adminGold),
           ),
         ),
         if (badgeSettingSaving)
