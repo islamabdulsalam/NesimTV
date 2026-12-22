@@ -770,9 +770,12 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   late Future<List<Map<String, dynamic>>> anime;
   late Future<List<Map<String, dynamic>>> channels;
   late Future<List<Map<String, dynamic>>> recentHistory;
-  final PageController _featuredController = PageController(viewportFraction: 0.65);
+  // A multiple of every supported shelf length (1–10), leaving room to loop both ways.
+  static const int _featuredOrigin = 25200;
+  final PageController _featuredController = PageController(
+      initialPage: _featuredOrigin, viewportFraction: 0.5);
   Timer? _featuredTimer;
-  int _featuredIndex = 0;
+  int _featuredPage = _featuredOrigin;
 
   final List<String> categories = [
     'الكل',
@@ -1025,8 +1028,6 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           ]..sort((a, b) => _homeDate(b).compareTo(_homeDate(a)));
           setState(() {
             _featureCards..clear()..addAll(next.take(10));
-            _featuredIndex = _featureCards.isEmpty ? 0 :
-                _featuredIndex.clamp(0, _featureCards.length - 1).toInt();
           });
         }
       }
@@ -1074,7 +1075,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           !_featuredController.hasClients ||
           _featuredController.position.isScrollingNotifier.value ||
           ModalRoute.of(context)?.isCurrent != true) return;
-      final next = (_featuredIndex + 1) % count;
+      final next = _featuredPage + 1;
       _featuredController.animateToPage(next,
         duration: const Duration(milliseconds: 480), curve: Curves.easeInOut);
     });
@@ -1386,7 +1387,6 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             style: TextStyle(color: homeSecondaryText)))));
     }
     _startFeaturedTimer();
-    final selected = items[_featuredIndex.clamp(0, items.length - 1).toInt()];
     return Column(children: [
       Padding(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
@@ -1395,30 +1395,61 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             style: TextStyle(color: homeText, fontSize: 17, fontWeight: FontWeight.bold))),
       ),
       Center(child: SizedBox(
-        width: MediaQuery.sizeOf(context).width.clamp(0.0, landscape ? 355.0 : 460.0).toDouble(),
-        height: height,
+        width: MediaQuery.sizeOf(context).width.clamp(0.0, (height * 2 / 3 + 8) * 2).toDouble(),
+        height: height + 58,
         child: PageView.builder(
           controller: _featuredController,
-          itemCount: items.length,
+          physics: items.length == 1 ? const NeverScrollableScrollPhysics() : null,
           onPageChanged: (index) {
-            if (mounted) setState(() => _featuredIndex = index);
+            if (!mounted) return;
+            setState(() => _featuredPage = index);
+            // Recenter only after travelling thousands of pages backwards.
+            if (index < 100) {
+              WidgetsBinding.instance.addPostFrameCallback((_) {
+                if (!mounted || !_featuredController.hasClients ||
+                    _featuredPage != index || _featureCards.isEmpty) return;
+                _featuredController.jumpToPage(
+                    _featuredOrigin + index % _featureCards.length);
+              });
+            }
           },
           itemBuilder: (context, index) {
-            final item = items[index];
-            final active = index == _featuredIndex;
+            if (items.length == 1 && index != _featuredPage) {
+              return const SizedBox.shrink();
+            }
+            final item = items[index % items.length];
+            final active = index == _featuredPage;
             final poster = valueOf(item['poster_url']);
             final title = valueOf(item['title'], appText('محتوى', 'Content', 'İçerik'));
             final year = valueOf(item['release_year']);
             final rating = valueOf(item['rating']);
-            return AnimatedScale(
-              scale: active ? 1.0 : 0.86,
-              duration: const Duration(milliseconds: 250),
-              child: AnimatedOpacity(
-                opacity: active ? 1.0 : 0.60,
-                duration: const Duration(milliseconds: 250),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 4),
-                  child: Center(child: AspectRatio(
+            return AnimatedBuilder(
+              animation: _featuredController,
+              builder: (context, child) {
+                final position = _featuredController.hasClients &&
+                    _featuredController.position.hasContentDimensions
+                    ? (_featuredController.page ?? _featuredPage.toDouble())
+                    : _featuredPage.toDouble();
+                final offset = (index - position).clamp(-1.0, 1.0).toDouble();
+                final distance = offset.abs();
+                final direction = Directionality.of(context) == TextDirection.rtl ? -1.0 : 1.0;
+                return Opacity(
+                  opacity: 1.0 - 0.20 * distance,
+                  child: Transform(
+                    alignment: Alignment.center,
+                    transform: Matrix4.identity()
+                      ..setEntry(3, 2, 0.001)
+                      ..translate(0.0, 7.0 * distance, 0.0)
+                      ..rotateY(-direction * offset * 0.20)
+                      ..scale(1.0 - 0.04 * distance),
+                    child: child,
+                  ),
+                );
+              },
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 3),
+                child: Column(children: [
+                  SizedBox(height: height, child: Center(child: AspectRatio(
                     aspectRatio: 2 / 3,
                     child: Material(
                       color: panel, borderRadius: BorderRadius.circular(16), clipBehavior: Clip.antiAlias,
@@ -1454,29 +1485,44 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                         ]),
                       ),
                     ),
-                  )),
-                ),
+                  ))),
+                  const SizedBox(height: 8),
+                  SizedBox(
+                    height: 44,
+                    child: Row(children: [
+                      Expanded(child: FilledButton.icon(
+                        style: FilledButton.styleFrom(
+                          backgroundColor: gold, foregroundColor: Colors.white,
+                          padding: const EdgeInsets.symmetric(horizontal: 6),
+                          minimumSize: const Size(0, 40),
+                          textStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                        ),
+                        onPressed: () => openDetails(item, isSeries: item['_isSeries'] == true),
+                        icon: const Icon(Icons.play_arrow_rounded, size: 18),
+                        label: Text(appText('شاهد الآن', 'Watch now', 'Şimdi izle'),
+                          maxLines: 1, overflow: TextOverflow.ellipsis),
+                      )),
+                      const SizedBox(width: 4),
+                      FutureBuilder<bool>(
+                        future: _featuredFavorite(item),
+                        builder: (context, snapshot) => IconButton.outlined(
+                          tooltip: appText('المفضلة', 'Favorites', 'Favoriler'),
+                          style: IconButton.styleFrom(
+                            minimumSize: const Size(40, 40),
+                            padding: const EdgeInsets.all(8),
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          ),
+                          onPressed: () => _toggleFeaturedFavorite(item),
+                          icon: Icon(snapshot.data == true ? Icons.favorite : Icons.favorite_border,
+                            size: 20, color: snapshot.data == true ? gold : homeText))),
+                    ]),
+                  ),
+                ]),
               ),
             );
           },
         ),
       )),
-      const SizedBox(height: 10),
-      Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-        FilledButton.icon(
-          style: FilledButton.styleFrom(backgroundColor: gold, foregroundColor: Colors.white),
-          onPressed: () => openDetails(selected, isSeries: selected['_isSeries'] == true),
-          icon: const Icon(Icons.play_arrow_rounded),
-          label: Text(appText('شاهد الآن', 'Watch now', 'Şimdi izle'))),
-        const SizedBox(width: 10),
-        FutureBuilder<bool>(
-          future: _featuredFavorite(selected),
-          builder: (context, snapshot) => IconButton.outlined(
-            tooltip: appText('المفضلة', 'Favorites', 'Favoriler'),
-            onPressed: () => _toggleFeaturedFavorite(selected),
-            icon: Icon(snapshot.data == true ? Icons.favorite : Icons.favorite_border,
-              color: snapshot.data == true ? gold : homeText))),
-      ]),
       const SizedBox(height: 6),
     ]);
   }
