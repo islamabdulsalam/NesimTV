@@ -1,5 +1,6 @@
 import 'network_protection.dart';
 import 'poster_badge.dart';
+import 'sham_depth.dart';
 import 'sham_youtube_video.dart';
 import 'live_server_editor.dart';
 import 'live_request_parser.dart';
@@ -102,6 +103,7 @@ Future<void> main() async {
   try {
     final startupPrefs = await SharedPreferences.getInstance()
         .timeout(const Duration(seconds: 3));
+    ShamDepthSettings.load(startupPrefs);
     final savedLanguage = startupPrefs.getString('shamtv_language') ?? 'ar';
     appLocaleNotifier.value = Locale(savedLanguage);
     await applyAppOrientationPolicy(true).timeout(const Duration(seconds: 2));
@@ -1216,11 +1218,12 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   }) {
     final poster = valueOf(item['poster_url']);
 
-    return GestureDetector(
-      onTap: () => openDetails(item, isSeries: isSeries),
-      child: Container(
-        width: 108,
-        margin: const EdgeInsets.only(left: 10),
+    return Container(
+      width: 108,
+      margin: const EdgeInsets.only(left: 10),
+      child: ShamDepthSurface(
+        radius: 12,
+        onTap: () => openDetails(item, isSeries: isSeries),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -1496,7 +1499,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       return Expanded(
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 4),
-          child: Material(
+          child: ShamDepthSurface(radius: 18, child: Material(
             color: Colors.transparent,
             child: InkWell(
               borderRadius: BorderRadius.circular(18),
@@ -1556,7 +1559,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                 ),
               ),
             ),
-          ),
+          )),
         ),
       );
     }
@@ -2545,7 +2548,8 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
                   final item = contents[index];
                   return SizedBox(
                     width: cardWidth,
-                    child: GestureDetector(
+                    child: ShamDepthSurface(
+                      radius: 8,
                       onTap: () => widget.onSelect(item),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
@@ -2646,7 +2650,7 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
             final active = id == selectedPackageId;
             return Padding(
               padding: const EdgeInsets.only(bottom: 6),
-              child: Material(
+              child: ShamDepthSurface(selected: active, radius: 8, child: Material(
                 color: active ? packageMenuPrimary : packageMenuPanel,
                 borderRadius: BorderRadius.circular(8),
                 child: InkWell(
@@ -2683,7 +2687,7 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
                     ),
                   ),
                 ),
-              ),
+              )),
             );
           }),
         ],
@@ -2816,7 +2820,8 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
                         itemCount: contents.length,
                         itemBuilder: (context, index) {
                           final item = contents[index];
-                          return GestureDetector(
+                          return ShamDepthSurface(
+                            radius: 8,
                             onTap: () => widget.onSelect(item),
                             child: SizedBox(
                               width: double.infinity,
@@ -3899,6 +3904,20 @@ class _AppSettingsPageState extends State<AppSettingsPage> {
           ),
           Card(
             color: panel,
+            child: ValueListenableBuilder<bool>(
+              valueListenable: ShamDepthSettings.enabled,
+              builder: (context, value, _) => SwitchListTile(
+                value: value, activeColor: gold, secondary: Icon(Icons.layers_outlined, color: gold),
+                title: Text(appText('المظهر ثلاثي الأبعاد الخفيف', 'Light 3D appearance', 'Hafif 3D görünüm'), style: TextStyle(color: settingsText)),
+                subtitle: Text(appText('بروز البوسترات والبطاقات وتأثيرات الضغط. أوقفه إذا كان جهازك ضعيفاً', 'Card depth and press effects. Turn off on low-power devices', 'Kart derinliği ve basma efektleri. Zayıf cihazlarda kapatın'), style: TextStyle(color: settingsSecondaryText, fontSize: 12)),
+                onChanged: (enabled) async {
+                  await ShamDepthSettings.setEnabled(enabled);
+                },
+              ),
+            ),
+          ),
+          Card(
+            color: panel,
             child: SwitchListTile(
               value: showEpisodeImages, activeColor: gold, secondary: Icon(Icons.image_outlined, color: gold),
               title: Text(appText('عرض صور الحلقات', 'Show episode images', 'Bölüm resimlerini göster'), style: TextStyle(color: settingsText)),
@@ -4897,7 +4916,7 @@ class _DetailsPageState extends State<DetailsPage> {
           itemBuilder: (context, index) {
             final episode = episodes[index];
             final number = valueOf(episode['episode_number'], '${index + 1}');
-            return SizedBox(width: cardWidth, child: Material(
+            return SizedBox(width: cardWidth, child: ShamDepthSurface(radius: 10, child: Material(
               color: panel, borderRadius: BorderRadius.circular(10), clipBehavior: Clip.antiAlias,
               child: InkWell(
                 onTap: () => _playSeasonEpisode(episode, episodes, index, selected!),
@@ -4914,7 +4933,7 @@ class _DetailsPageState extends State<DetailsPage> {
                     maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w600)))),
                 ]),
               ),
-            ));
+            )));
           },
         )),
       const SizedBox(height: 18),
@@ -5942,7 +5961,7 @@ class _ChannelsPackagesPageState extends State<ChannelsPackagesPage> {
 
   Widget _channelTile(Map<String, dynamic> channel) {
     final logo = valueOf(channel['logo_url']);
-    return InkWell(
+    return ShamDepthSurface(radius: 10, child: InkWell(
       borderRadius: BorderRadius.circular(10),
       onTap: () => _playChannel(channel),
       child: ClipRRect(
@@ -6008,7 +6027,7 @@ class _ChannelsPackagesPageState extends State<ChannelsPackagesPage> {
           ],
         ),
       ),
-    );
+    ));
   }
 
   Widget _packageSidebar() {
