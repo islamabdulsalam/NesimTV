@@ -289,8 +289,49 @@ async function inspectMovie(card: {url:string;title:string;poster:string}, host:
   return {...parseMetadata(page.html,page.url,card.title,card.poster,category),
     page_url:page.url.toString(),sources:unique};
 }
+// A successful HTML player page alone is not proof of a playable media stream.
+async function probeMovieMedia(urlValue: string, referer?: string): Promise<boolean> {
+  try {
+    let url = validateUrl(urlValue);
+    const signal = AbortSignal.timeout(5000);
+    for (let i=0;i<4;i++) {
+      const response = await fetch(url, {redirect:"manual",signal,headers:{
+        "User-Agent":"Mozilla/5.0 (Linux; Android 10) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36",
+        "Range":"bytes=0-1023","Accept":"*/*", ...(referer ? {"Referer":referer} : {}),
+      }});
+      if ([301,302,303,307,308].includes(response.status)) {
+        const next = response.headers.get("location");
+        await response.body?.cancel().catch(()=>{});
+        if (!next) return false;
+        url = validateUrl(new URL(next,url).toString());
+        continue;
+      }
+      const mime = (response.headers.get("content-type") || "").toLowerCase();
+      if (!response.ok || !response.body || !/^(video\/|application\/(?:vnd\.apple\.mpegurl|x-mpegurl|dash\+xml))/.test(mime)) {
+        await response.body?.cancel().catch(()=>{});
+        return false;
+      }
+      const reader = response.body.getReader();
+      try { const chunk = await reader.read(); return !chunk.done && Boolean(chunk.value?.length); }
+      finally { await reader.cancel().catch(()=>{}); }
+    }
+  } catch {}
+  return false;
+}
+async function pickVerifiedMovieSources<T extends {url:string;name:string;referer?:string}>(sources:T[], pageUrl:string):Promise<T[]> {
+  const unique = [...new Map(sources.map(s=>[s.url,s])).values()];
+  if (unique.length < 3) return [];
+  const verified:T[]=[];
+  for(let offset=0;offset<Math.min(unique.length,12) && verified.length<3;offset+=4) {
+    const group=unique.slice(offset,offset+4);
+    const results=await Promise.all(group.map(s=>probeMovieMedia(s.url,s.referer || pageUrl)));
+    verified.push(...group.filter((_,index)=>results[index]));
+  }
+  return verified.slice(0,3);
+}
+
 async function replaceMoviePageServers(db: any, movieId: string, pageUrl: string, sources: {url:string;name:string}[]) {
-  const fresh = [...new Map(sources.filter(source => /^https?:\/\//i.test(source.url.trim())).map(source => [source.url, source])).values()];
+  let fresh = [...new Map(sources.filter(source => /^https?:\/\//i.test(source.url.trim())).map(source => [source.url, source])).values()];
   if (!fresh.length || !pageUrl.trim()) return null;
   // Only rows owned by this exact public source may be replaced.
   const managed = (row: any) => !String(row.source_id || "").trim() &&
@@ -309,6 +350,12 @@ async function replaceMoviePageServers(db: any, movieId: string, pageUrl: string
     }
   };
   const old = await readRows();
+  const oldActiveUrls=new Set(old.filter(row=>row.is_active && managed(row)).map(row=>row.stream_url));
+  const prioritized=[...fresh].sort((a,b)=>Number(oldActiveUrls.has(b.url))-Number(oldActiveUrls.has(a.url)));
+  const chosen = await pickVerifiedMovieSources(prioritized,pageUrl);
+  if (chosen.length === 3) fresh = chosen;
+  // A failed or inconclusive probe must not remove existing working fallbacks.
+  const safeToTrim = chosen.length === 3;
   const pending: any[] = [];
   for (let index = 0; index < fresh.length; index++) {
     const source = fresh[index];
@@ -338,7 +385,7 @@ async function replaceMoviePageServers(db: any, movieId: string, pageUrl: string
     throw new Error("تعذر التأكد من حفظ جميع السيرفرات الجديدة؛ تم الاحتفاظ بالقديمة");
   }
   const keep = new Set(fresh.map(source => source.url));
-  const stale = old.filter(row => managed(row) && !keep.has(row.stream_url)).map(row => row.id);
+  const stale = safeToTrim ? old.filter(row => managed(row) && !keep.has(row.stream_url)).map(row => row.id) : [];
   for (let offset = 0; offset < stale.length; offset += 100) {
     const ids = stale.slice(offset,offset+100);
     const {error} = await db.from("playback_servers").delete()
@@ -537,10 +584,11 @@ Deno.serve(async (req: Request) => {
               if (packageError) throw packageError;
             }
             if (movie.sources.length) {
-              const rows = movie.sources.map((s,index)=>({movie_id:movieId,source_page_url:card.url,server_name:s.name || ("السيرفر "+(index+1)),
-                stream_url:s.url,sort_order:index,is_active:true}));
-              const {error:serverError} = await db.from("playback_servers").insert(rows);
-              if (serverError) throw serverError;
+              const primaryUrl=await replaceMoviePageServers(db,movieId,card.url,movie.sources);
+              if (primaryUrl) {
+                const {error:primaryError}=await db.from("movies").update({stream_url:primaryUrl}).eq("id",movieId);
+                if(primaryError) throw primaryError;
+              }
             }
           }
           processed++;
