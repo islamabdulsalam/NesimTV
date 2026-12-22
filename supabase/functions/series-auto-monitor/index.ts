@@ -248,40 +248,62 @@ async function collectEpisodeLinks(startHtml: string, startUrl: URL, host: strin
 }
 
 async function replaceEpisodePageServers(db: any, episodeId: string, pageUrl: string, sources: {url:string;name:string}[]) {
-  if (!sources.length) return null;
-  const {data:oldServers,error:readError} = await db.from("playback_servers")
-    .select("id,stream_url,server_name,sort_order,is_active").eq("episode_id",episodeId).eq("source_page_url",pageUrl);
-  if (readError) throw readError;
-  const oldUrls = new Set((oldServers || []).map((server:any) => server.stream_url));
-  for (const server of oldServers || []) {
-    const matchIndex = sources.findIndex(source => source.url === server.stream_url);
-    const match = matchIndex >= 0 ? sources[matchIndex] : null;
-    const nextActive = match !== null;
-    const nextName = match ? (match.name || ("السيرفر " + (matchIndex + 1))) : server.server_name;
-    const nextOrder = match ? matchIndex : server.sort_order;
-    // Avoid writing unchanged rows: repeated scans used to PATCH every server on every run.
-    if (server.is_active === nextActive &&
-        server.server_name === nextName &&
-        server.sort_order === nextOrder) continue;
-    const updates:any = {is_active:nextActive};
-    if (match) {
-      updates.sort_order = nextOrder;
-      updates.server_name = nextName;
+  const fresh = [...new Map(sources.filter(source => /^https?:\/\//i.test(source.url.trim())).map(source => [source.url, source])).values()];
+  if (!fresh.length || !pageUrl.trim()) return null;
+  // Only rows owned by this exact public source may be replaced.
+  const managed = (row: any) => !String(row.source_id || "").trim() &&
+    !String(row.source_key || "").trim() && !String(row.drm_key || "").trim() &&
+    !String(row.license_url || "").trim();
+  const readRows = async () => {
+    const result: any[] = [];
+    for (let offset = 0; ; offset += 500) {
+      const {data,error} = await db.from("playback_servers")
+        .select("id,stream_url,server_name,sort_order,is_active,source_id,source_key,drm_key,license_url")
+        .eq("episode_id",episodeId).eq("source_page_url",pageUrl)
+        .order("id").range(offset,offset+499);
+      if (error) throw error;
+      result.push(...(data || []));
+      if (!data || data.length < 500) return result;
     }
-    const {error:updateError} = await db.from("playback_servers")
-      .update(updates).eq("id",server.id);
-    if (updateError) throw updateError;
+  };
+  const old = await readRows();
+  const pending: any[] = [];
+  for (let index = 0; index < fresh.length; index++) {
+    const source = fresh[index];
+    const name = source.name || ("S" + (index+1));
+    const matches = old.filter(row => row.stream_url === source.url);
+    const existing = matches.find(managed);
+    if (existing) {
+      if (!existing.is_active || existing.server_name !== name || existing.sort_order !== index+1) {
+        const {error} = await db.from("playback_servers").update({
+          is_active:true,server_name:name,sort_order:index+1,
+        }).eq("id",existing.id).eq("episode_id",episodeId).eq("source_page_url",pageUrl);
+        if (error) throw error;
+      }
+    } else if (!matches.some(row => row.is_active)) {
+      pending.push({episode_id:episodeId,source_page_url:pageUrl,server_name:name,
+        stream_url:source.url,sort_order:index+1,is_active:true});
+    }
   }
-  const rows = sources.filter(source => !oldUrls.has(source.url)).map((source,index) => ({
-    episode_id:episodeId, source_page_url:pageUrl,
-    server_name:source.name || ("السيرفر " + (index + 1)),
-    stream_url:source.url, sort_order:index, is_active:true,
-  }));
-  if (rows.length) {
-    const {error:insertError} = await db.from("playback_servers").insert(rows);
-    if (insertError) throw insertError;
+  // Persist all replacements before touching any stale server.
+  if (pending.length) {
+    const {error} = await db.from("playback_servers").insert(pending);
+    if (error) throw error;
   }
-  return sources[0].url;
+  const saved = await readRows();
+  const activeUrls = new Set(saved.filter(row => row.is_active).map(row => row.stream_url));
+  if (!fresh.every(source => activeUrls.has(source.url))) {
+    throw new Error("تعذر التأكد من حفظ جميع السيرفرات الجديدة؛ تم الاحتفاظ بالقديمة");
+  }
+  const keep = new Set(fresh.map(source => source.url));
+  const stale = old.filter(row => managed(row) && !keep.has(row.stream_url)).map(row => row.id);
+  for (let offset = 0; offset < stale.length; offset += 100) {
+    const ids = stale.slice(offset,offset+100);
+    const {error} = await db.from("playback_servers").delete()
+      .eq("episode_id",episodeId).eq("source_page_url",pageUrl).in("id",ids);
+    if (error) throw error;
+  }
+  return fresh[0].url;
 }
 
 async function verifyAdminBearer(db: any, req: Request): Promise<boolean> {
