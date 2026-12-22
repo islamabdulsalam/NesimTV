@@ -3,13 +3,19 @@ name: Build staged SHAM TV APK (no release)
 on:
   push:
     branches:
-      - work/shamtv-server-ui-regular-20261221
-      - work/shamtv-server-ui-plus-20261221
+      - work/shamtv-youtube-regular-20261222
+      - work/shamtv-youtube-plus-20261222
     paths:
       - '.github/workflows/build-staged-sham-tv.yml'
       - 'lib/xtream_import.dart'
       - 'supabase/functions/sham-xtream-auto-sync/**'
       - 'lib/main.dart'
+      - 'lib/network_protection.dart'
+      - 'lib/sham_youtube_video.dart'
+      - 'lib/youtube_playlist_import_page.dart'
+      - 'android/**'
+      - 'assets/branding/**'
+      - 'pubspec.yaml'
       - 'lib/live_server_editor.dart'
       - 'lib/catalogue_order.dart'
       - 'lib/live_name_format.dart'
@@ -81,10 +87,10 @@ jobs:
           VERSION="$(sed -n 's/^version: *//p' pubspec.yaml | tr -d '[:space:]')"
           VERSION_NAME="${VERSION%%+*}"
           case "${GITHUB_REF_NAME}" in
-            work/shamtv-server-ui-regular-20261221)
-              APP=SHAM-TV; PACKAGE_ID=com.shamtv.app; BUILD_NUMBER=291 ;;
-            work/shamtv-server-ui-plus-20261221)
-              APP=SHAM-TV-Plus; PACKAGE_ID=com.shamtv.landscape; BUILD_NUMBER=461 ;;
+            work/shamtv-youtube-regular-20261222)
+              APP=SHAM-TV; PACKAGE_ID=com.shamtv.app; BUILD_NUMBER=292 ;;
+            work/shamtv-youtube-plus-20261222)
+              APP=SHAM-TV-Plus; PACKAGE_ID=com.shamtv.landscape; BUILD_NUMBER=465 ;;
             *) echo "Refusing to build an unexpected branch"; exit 1 ;;
           esac
           test -n "$VERSION_NAME"

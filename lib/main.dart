@@ -6576,7 +6576,11 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
       if(mounted&&generation==_youtubeGeneration)await _youtubeFallback(generation);
       return;
     }
-    final failed=currentServerIndex;
+    await _fallbackFromYoutube(currentServerIndex);
+  }
+
+  Future<void> _fallbackFromYoutube(int failed) async {
+    if(!mounted)return;
     _youtubeFailedIndices.add(failed);
     setState(_clearYoutube);
     if(widget.contentType=='channel'){
@@ -7309,7 +7313,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
       final raw=url??widget.url;
       if(youtubeVideoId(raw)!=null){
         if(await _openYoutube(raw,currentServerIndex))return;
-        if(mounted){_youtubeFailedIndices.add(currentServerIndex); await _handlePlaybackError('تعذر تشغيل YouTube');}
+        if(mounted)await _fallbackFromYoutube(currentServerIndex);
         return;
       }
       if(_youtubeId!=null&&mounted)setState(_clearYoutube);
