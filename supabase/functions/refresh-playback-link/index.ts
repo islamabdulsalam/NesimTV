@@ -336,6 +336,47 @@ async function probePlaybackUrl(server: PlaybackServerRow): Promise<boolean> {
   }
 }
 
+// A successful HTML player page alone is not proof of a playable media stream.
+async function probeMovieMedia(urlValue: string, referer?: string): Promise<boolean> {
+  try {
+    let url = validateUrl(urlValue);
+    const signal = AbortSignal.timeout(5000);
+    for (let i=0;i<4;i++) {
+      const response = await fetch(url, {redirect:"manual",signal,headers:{
+        "User-Agent":"Mozilla/5.0 (Linux; Android 10) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36",
+        "Range":"bytes=0-1023","Accept":"*/*", ...(referer ? {"Referer":referer} : {}),
+      }});
+      if ([301,302,303,307,308].includes(response.status)) {
+        const next = response.headers.get("location");
+        await response.body?.cancel().catch(()=>{});
+        if (!next) return false;
+        url = validateUrl(new URL(next,url).toString());
+        continue;
+      }
+      const mime = (response.headers.get("content-type") || "").toLowerCase();
+      if (!response.ok || !response.body || !/^(video\/|application\/(?:vnd\.apple\.mpegurl|x-mpegurl|dash\+xml))/.test(mime)) {
+        await response.body?.cancel().catch(()=>{});
+        return false;
+      }
+      const reader = response.body.getReader();
+      try { const chunk = await reader.read(); return !chunk.done && Boolean(chunk.value?.length); }
+      finally { await reader.cancel().catch(()=>{}); }
+    }
+  } catch {}
+  return false;
+}
+async function pickVerifiedMovieSources<T extends {url:string;name:string;referer?:string}>(sources:T[], pageUrl:string):Promise<T[]> {
+  const unique = [...new Map(sources.map(s=>[s.url,s])).values()];
+  if (unique.length < 3) return [];
+  const verified:T[]=[];
+  for(let offset=0;offset<Math.min(unique.length,12) && verified.length<3;offset+=4) {
+    const group=unique.slice(offset,offset+4);
+    const results=await Promise.all(group.map(s=>probeMovieMedia(s.url,s.referer || pageUrl)));
+    verified.push(...group.filter((_,index)=>results[index]));
+  }
+  return verified.slice(0,3);
+}
+
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
   if (req.method !== "POST") return json({ error: "Method not allowed" }, 405);
@@ -446,11 +487,17 @@ Deno.serve(async (req: Request) => {
         return json({ success: false, refreshed: false, reason: "no_healthy_new_sources", newServers: [], servers: [] });
       }
 
+      // Only cap films when three distinct media responses were confirmed.
+      const verifiedMovieSources = contentType === "movie"
+        ? await pickVerifiedMovieSources(healthyCandidates.map(item=>item.candidate),sourcePageUrl) : [];
+      const selectedCandidates = verifiedMovieSources.length === 3
+        ? healthyCandidates.filter(item=>verifiedMovieSources.some(source=>source.url===item.candidate.url))
+        : healthyCandidates;
       const rotateOnly = body.rotateOnly === true;
       const savedRows: any[] = [];
       let addedServers = 0;
-      for (let index = 0; index < healthyCandidates.length; index++) {
-        const { candidate, known } = healthyCandidates[index];
+      for (let index = 0; index < selectedCandidates.length; index++) {
+        const { candidate, known } = selectedCandidates[index];
         let saved: any = known;
         if (!saved) {
           const { data: inserted, error: insertError } = await db.from("playback_servers")
@@ -504,7 +551,7 @@ Deno.serve(async (req: Request) => {
       if (!finalRows.length || finalRows.length !== savedRows.length) throw new Error("لم يتم التحقق من حفظ جميع السيرفرات البديلة");
 
       let removedOldServers = 0;
-      {
+      if (contentType !== "movie" || verifiedMovieSources.length === 3) {
         // Delete the entire stale set owned by this exact source only after
         // every replacement has been saved and read back successfully.
         // Manual links and DRM/license-protected rows are preserved.
@@ -523,6 +570,10 @@ Deno.serve(async (req: Request) => {
           })
           .map((row: any) => row.id);
         if (staleManagedIds.length) {
+          if (contentType === "movie" && !finalRows.some(row=>row.stream_url===content.stream_url)) {
+            const {error:primaryError}=await db.from(table).update({stream_url:finalRows[0].stream_url}).eq("id",contentId);
+            if(primaryError) throw primaryError;
+          }
           for (let offset = 0; offset < staleManagedIds.length; offset += 100) {
             const ids = staleManagedIds.slice(offset, offset + 100);
             const { data: deleted, error: deleteError } = await db.from("playback_servers")
@@ -592,17 +643,33 @@ Deno.serve(async (req: Request) => {
       const healthyReplacements = checked
         .filter(item => item.healthy)
         .map(item => item.row);
+      const healthyManaged = healthyReplacements.filter(row=>
+        String(row.source_page_url || "").trim()===sourcePageUrl && !!sourcePageUrl &&
+        !row.source_id?.trim() && !row.source_key?.trim());
+      const orderedManaged = [...healthyManaged].sort((a,b)=>
+        Number(b.id===preserveServerId)-Number(a.id===preserveServerId) ||
+        (a.sort_order??0)-(b.sort_order??0));
+      const selectedHealthy = contentType==="movie" && orderedManaged.length>3
+        ? await pickVerifiedMovieSources(orderedManaged.map(row=>({url:row.stream_url,name:row.server_name||"",referer:row.referer||undefined})),sourcePageUrl) : [];
+      // Keep the currently playing server even when its URL cannot be verified by the backend.
+      const keptHealthy = selectedHealthy.length===3
+        ? orderedManaged.filter(row=>selectedHealthy.some(source=>source.url===row.stream_url)).slice(0,3) : [];
+      const mayTrimHealthy = keptHealthy.length===3 &&
+        (!orderedManaged.some(row=>row.id===preserveServerId) || keptHealthy.some(row=>row.id===preserveServerId));
+      const excessHealthy = mayTrimHealthy
+        ? orderedManaged.filter(row=>!keptHealthy.some(keep=>keep.id===row.id)) : [];
       const staleIds = failedEligible
         .filter(failed => healthyReplacements.some(replacement =>
           replacement.id !== failed.id && replacement.stream_url !== failed.stream_url))
         .map(server => server.id);
+      if (mayTrimHealthy) staleIds.push(...excessHealthy.map(server=>server.id));
 
       if (staleIds.length) {
-        const staleUrls = new Set(failedEligible
+        const staleUrls = new Set([...failedEligible,...excessHealthy]
           .filter(server => staleIds.includes(server.id))
           .map(server => server.stream_url));
         const replacement = healthyReplacements
-          .filter(server => !staleUrls.has(server.stream_url))
+          .filter(server => !staleIds.includes(server.id))
           .sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0))[0];
 
         if (replacement && staleUrls.has(String(content.stream_url || ""))) {
@@ -619,7 +686,7 @@ Deno.serve(async (req: Request) => {
           .select("id").eq(foreignKey, contentId).eq("is_active", true);
         if (verifyError) throw verifyError;
         const verifiedIds = new Set((verified || []).map((row: any) => row.id));
-        if (!healthyReplacements.some(server => verifiedIds.has(server.id))) {
+        if ((mayTrimHealthy && !keptHealthy.every(server=>verifiedIds.has(server.id))) || !healthyReplacements.some(server => !staleIds.includes(server.id) && verifiedIds.has(server.id))) {
           throw new Error("لم يتم التحقق من وجود سيرفر بديل محفوظ");
         }
 
@@ -665,7 +732,8 @@ Deno.serve(async (req: Request) => {
     if (oldError) throw oldError;
 
     const oldUrls = new Set((oldManaged || []).map((row: any) => String(row.stream_url || "")));
-    const sources = inspected.sources;
+    const verifiedMovieSources = contentType==="movie" ? await pickVerifiedMovieSources(inspected.sources,sourcePageUrl) : [];
+    const sources = verifiedMovieSources.length===3 ? verifiedMovieSources : inspected.sources;
     const sourceUrls = new Set(sources.map(source => source.url));
 
     // Save newly discovered links first. If this fails, no old managed link is deleted.
@@ -715,7 +783,7 @@ Deno.serve(async (req: Request) => {
 
     // Delete only stale rows owned by this exact source page, and only after
     // the replacement links and the content's primary URL were saved/read back.
-    const staleIds = (oldManaged || [])
+    const staleIds = (contentType!=="movie" || verifiedMovieSources.length===3 ? (oldManaged || []) : [])
       .filter((row: any) => !sourceUrls.has(String(row.stream_url || "")) &&
         !String(row.source_id || '').trim() && !String(row.source_key || '').trim() &&
         !String(row.drm_key || '').trim() && !String(row.license_url || '').trim())
