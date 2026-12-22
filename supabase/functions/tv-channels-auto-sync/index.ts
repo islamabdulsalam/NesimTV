@@ -12,6 +12,7 @@ type PlaylistSource = {
 // Sources are managed in public.tv_channel_sources so every built-in and custom
 // playlist can be enabled or paused independently from the admin panel.
 const MAX_CUSTOM_SOURCES = 20;
+const ARABIC_LANGUAGE_SOURCE = "builtin:hacks-tools:ara";
 
 // Owner-approved language playlists go into one named package.
 const dedicatedBuiltinPackages = new Map<string, string>([
@@ -1416,7 +1417,7 @@ async function syncChannels(db: any, runId?: string) {
       source: x.source,
       // Apply the same catalogue policy to every source: Arabic, Turkish,
       // and sports channels from any country; exclude unrelated foreign channels.
-      entries: x.entries.filter(entry => (x.source.isBuiltin && dedicatedBuiltinPackages.has(x.source.id)) || isWantedChannel(entry)),
+      entries: x.entries.filter(entry => (x.source.isBuiltin && (dedicatedBuiltinPackages.has(x.source.id) || x.source.id === ARABIC_LANGUAGE_SOURCE)) || isWantedChannel(entry)),
     }));
   const websitePlaybackHeaders = new Map<string, { user_agent?: string; referer: string; origin: string }>();
   for (const source of sources) {
@@ -1443,7 +1444,7 @@ async function syncChannels(db: any, runId?: string) {
   for (const result of settledSources) {
     if (!result.source.dbId) continue;
     const effectiveEntries = result.status === "fulfilled"
-      ? result.entries.filter(entry => (result.source.isBuiltin && dedicatedBuiltinPackages.has(result.source.id)) || isWantedChannel(entry))
+      ? result.entries.filter(entry => (result.source.isBuiltin && (dedicatedBuiltinPackages.has(result.source.id) || result.source.id === ARABIC_LANGUAGE_SOURCE)) || isWantedChannel(entry))
       : [];
     const entryCount = result.status === "fulfilled" ? effectiveEntries.length : null;
     const previousHash = String((allSourceRows || []).find((row: any) => String(row.id) === result.source.dbId)?.last_content_hash || "");
@@ -1506,6 +1507,27 @@ async function syncChannels(db: any, runId?: string) {
     if (!byCanonicalName.has(canonical)) byCanonicalName.set(canonical, row);
   }
 
+  // Arabic imports attach to existing owner-created channels without changing
+  // channel metadata, package membership, or ownership.
+  const arabicKeys = new Set([...grouped].filter(([,entries]) => entries.some(e => e.sourceId === ARABIC_LANGUAGE_SOURCE)).map(([key]) => key));
+  const manualByName = new Map<string, any>();
+  if (arabicKeys.size) {
+    for (let offset = 0; ; offset += 1000) {
+      const {data,error} = await db.from("channels").select("id,name,name_en,is_published")
+        .is("external_source_key",null).order("is_published",{ascending:false}).order("id").range(offset,offset+999);
+      if (error) throw new Error("manual channel lookup: " + JSON.stringify(error));
+      for (const row of data || []) {
+        for (const name of [row.name,row.name_en]) {
+          if (!name) continue;
+          const key = canonicalKey("",String(name),"");
+          if (!manualByName.has(key)) manualByName.set(key,row);
+        }
+      }
+      if (!data || data.length < 1000) break;
+    }
+  }
+  const preservedArabicChannels = new Map<string,string>();
+  const manualArabicKeys = new Set<string>();
   const channelRows: Record<string,unknown>[] = [];
   const streamRows: Record<string,unknown>[] = [];
   const categoryByKey = new Map<string,string>();
@@ -1522,8 +1544,12 @@ async function syncChannels(db: any, runId?: string) {
     const aliases = [...new Set(uniqueStreams.map(x=>x.name).filter(x=>x !== preferred.name))];
     const arabic = uniqueStreams.map(x=>x.name).find(x=>/[\u0600-\u06FF]/.test(x)) || arabicAlias(preferred.name);
     const channelName = arabic || baseChannelName(preferred.name);
-    const existing = byExternalKey.get(key) || byCanonicalName.get(key) || null;
-    const assignedId = existing?.id && !assignedChannelIds.has(existing.id) ? existing.id : crypto.randomUUID();
+    const manualMatch = arabicKeys.has(key) ? manualByName.get(key) : null;
+    const existing = manualMatch || byExternalKey.get(key) || byCanonicalName.get(key) || null;
+    const preserveArabic = arabicKeys.has(key) && !!existing?.id;
+    const assignedId = existing?.id && (preserveArabic || !assignedChannelIds.has(existing.id)) ? existing.id : crypto.randomUUID();
+    if (preserveArabic) preservedArabicChannels.set(key,assignedId);
+    if (manualMatch) manualArabicKeys.add(key);
     assignedChannelIds.add(assignedId);
     // Keep an admin-edited display name when it differs from the imported source name.
     // name_en remains the source-derived name, so the override survives future sync runs.
@@ -1542,7 +1568,7 @@ async function syncChannels(db: any, runId?: string) {
       external_source_key: key,
       updated_at: new Date().toISOString(),
     };
-    channelRows.push(channelRow);
+    if (!preserveArabic) channelRows.push(channelRow);
     categoryByKey.set(key,category);
     for (const stream of uniqueStreams) {
       streamRows.push({
@@ -1581,6 +1607,7 @@ async function syncChannels(db: any, runId?: string) {
     if (!data || data.length < 1000) break;
   }
   const channelIds = new Map(syncedChannels.map((x:any)=>[x.external_source_key,x.id]));
+  for (const [key,id] of preservedArabicChannels) channelIds.set(key,id);
   // Owner-excluded broken links stay excluded even when the next source sync sees them again.
   const ignoredSourceKeys = new Set<string>();
   const syncSourceIds = [...activeSourceIds];
@@ -1645,12 +1672,31 @@ async function syncChannels(db: any, runId?: string) {
     .filter(result => result.source.isBuiltin && dedicatedBuiltinPackages.has(result.source.id))
     .map(result => [result.source.id, dedicatedBuiltinPackages.get(result.source.id)!]));
   const dedicatedMemberships = new Map<string,Set<string>>();
+  const arabicMemberships = new Map<string,string>();
+  const existingArabicMembershipIds = new Set<string>();
+  const existingArabicIds = [...new Set([...preservedArabicChannels].filter(([key])=>!manualArabicKeys.has(key)).map(([,id])=>id))];
+  for (let offset=0;offset<existingArabicIds.length;offset+=200) {
+    const {data,error} = await db.from("content_package_items").select("content_id").eq("content_type","channel")
+      .in("content_id",existingArabicIds.slice(offset,offset+200));
+    if (error) throw error;
+    for (const row of data || []) existingArabicMembershipIds.add(String(row.content_id));
+  }
   const packageDefinitions = new Map<string,number>();
   const memberships = new Map<string,Set<string>>();
   for (const [key, entries] of grouped) {
     const explicitLabels = new Set(entries.map(entry => dedicatedSourceIds.get(entry.sourceId)).filter((label): label is string => Boolean(label)));
     if (explicitLabels.size) dedicatedMemberships.set(key,explicitLabels);
-    const remaining = entries.filter(entry => !dedicatedSourceIds.has(entry.sourceId));
+    // Assign only genuinely new Arabic channels; matched channels retain the owner's packages.
+    const arabicEntries = entries.filter(entry => entry.sourceId === ARABIC_LANGUAGE_SOURCE);
+    if (arabicEntries.length && !manualArabicKeys.has(key) && !existingArabicMembershipIds.has(String(preservedArabicChannels.get(key)))) {
+      const category = categoryByKey.get(key) || "عامة";
+      const specific = ["beIN SPORTS","MBC","رياضية","إخبارية","أطفال","وثائقية","دينية"];
+      const country = arabicEntries.map(e => countryPackageLabel({
+        ...e, tvgCountry: e.tvgCountry || e.tvgId.match(/\.([a-z]{2})$/i)?.[1] || "",
+      })).find(label => label !== "قنوات عربية متنوعة");
+      arabicMemberships.set(key,specific.includes(category) ? category : country || "قنوات عربية متنوعة");
+    }
+    const remaining = entries.filter(entry => !dedicatedSourceIds.has(entry.sourceId) && entry.sourceId !== ARABIC_LANGUAGE_SOURCE);
     const uniqueStreams = [...new Map(remaining.map(e => [e.sourceId + "|" + e.url,e])).values()];
     // Website-imported channels receive only the package selected by the owner
     // in the per-channel review dialog; do not auto-assign country/category packages.
@@ -1710,6 +1756,44 @@ async function syncChannels(db: any, runId?: string) {
     for (const label of labels) {
       const packageId = dedicatedIds.get(label);
       if (packageId) itemRows.push({package_id:packageId,content_type:"channel",content_id:channelId});
+    }
+  }
+  // Reuse the owner's existing country/category packages by explicit aliases.
+  // New automatic packages are appended without modifying existing sort orders.
+  if (arabicMemberships.size) {
+    const {data: allPackages,error: allPackagesError} = await db.from("content_packages")
+      .select("id,name,sort_order").eq("content_type","channel").order("sort_order",{ascending:true});
+    if (allPackagesError) throw allPackagesError;
+    const arabicPackageAliases: Record<string,string[]> = {
+      "beIN SPORTS":["BEIN SPORTS"], "MBC":["MBC"], "رياضية":["ARABIC SPORTS","رياضية"],
+      "إخبارية":["الاخبارية","إخبارية"], "أطفال":["اطفال","أطفال"],
+      "وثائقية":["DOCUMENTARY","وثائقية"], "دينية":["اسلامية","دينية"],
+      "سوريا":["SYRIA"], "لبنان":["LEBANON"], "مصر":["EGYPT"], "الأردن":["JORDAN"],
+      "فلسطين":["PALESTINE"], "الكويت":["AL KUWAIT","KUWAIT"], "البحرين":["AL BAHRAIN","BAHRAIN"],
+      "قطر":["QATAR"], "السعودية":["SAUDI ARABIA"], "الإمارات":["UAE","UNITED ARAB EMIRATES"],
+      "عُمان":["OMAN"], "العراق":["IRAQ"], "المغرب":["MOROCCO"], "الجزائر":["ALGERIA"],
+      "تونس":["TUNISIA"], "ليبيا":["LIBYA"], "اليمن":["YEMEN"], "السودان":["SUDAN"],
+      "قنوات عربية متنوعة":["ARABIC CHANNELS"],
+    };
+    let lastOrder = Math.max(0,...(allPackages || []).map((p:any)=>Number(p.sort_order)||0));
+    const resolved = new Map<string,string>();
+    for (const [key,label] of arabicMemberships) {
+      const id = channelIds.get(key);
+      if (!id) continue;
+      let packageId = resolved.get(label);
+      if (!packageId) {
+        const names = new Set([label,...(arabicPackageAliases[label] || []),"قنوات تلقائية — " + label].map(normalizeName));
+        const existing = (allPackages || []).find((p:any)=>names.has(normalizeName(p.name)));
+        if (existing) packageId = String(existing.id);
+        else {
+          const {data: created,error} = await db.from("content_packages")
+            .insert({name:"قنوات تلقائية — " + label,content_type:"channel",sort_order:++lastOrder}).select("id").single();
+          if (error) throw error;
+          packageId = String(created.id);
+        }
+        resolved.set(label,packageId);
+      }
+      itemRows.push({package_id:packageId,content_type:"channel",content_id:id});
     }
   }
   const requestedTargetPackageIds = [...new Set(
