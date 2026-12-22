@@ -878,7 +878,16 @@ class ContentPageImportService {
     return found.values.take(40).toList();
   }
 
-    static List<Map<String, dynamic>> _extractStreamSources(String html, Uri pageUri) {
+    /// Read only direct media explicitly present in a public page's HTML.
+  static Future<List<Map<String, dynamic>>> inspectPublicMediaPage(String rawUrl) async {
+    final uri = _validatedUri(rawUrl);
+    if (isRejectedContentPage(rawUrl)) return [];
+    final html = await _fetchPublicHtml(uri);
+    return _extractStreamSources(html, uri)
+        .where((source) => source['kind'] == 'media').toList();
+  }
+
+  static List<Map<String, dynamic>> _extractStreamSources(String html, Uri pageUri) {
     final found = <String, Map<String, dynamic>>{};
 
     bool isDirectMedia(Uri uri) => RegExp(
@@ -931,6 +940,7 @@ class ContentPageImportService {
         'url': url,
         'name': quality.isEmpty ? providerName : '$quality - $providerName',
         'kind': isDirectMedia(uri) ? 'media' : kind,
+        'referer': pageUri.toString(),
         if (quality.isNotEmpty) 'quality': quality,
       };
     }

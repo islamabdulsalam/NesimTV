@@ -7,6 +7,7 @@ import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'admin_auth_service.dart';
+import 'device_playback_refresh.dart';
 import 'app_theme.dart';
 import 'movie_monitor_page.dart';
 import 'series_monitor_page.dart';
@@ -214,7 +215,7 @@ class _AutomaticMonitoringPageState extends State<AutomaticMonitoringPage> {
     }
   }
 
-  Future<void> _runRefreshItems(List<Map<String, String>> items, String label) async {
+  Future<void> _runRefreshItems(List<Map<String, String>> items, String label, {bool allowDeviceFallback = false}) async {
     final startedAt = DateTime.now().toIso8601String();
     _failedRefreshItems = [];
     setState(() {
@@ -247,6 +248,16 @@ class _AutomaticMonitoringPageState extends State<AutomaticMonitoringPage> {
           return {'status': 'success'};
         }
         if (data is Map && data['reason'] == 'no_source_page') return {'status': 'skipped'};
+        if (allowDeviceFallback && mounted && data is Map &&
+            const ['no_healthy_new_sources', 'no_verified_movie_media'].contains(data['reason'])) {
+          try {
+            final count = await DevicePlaybackRefresh.refresh(type, id);
+            if (count > 0) return {'status': 'success'};
+            return {'status': 'failed', 'reason': 'لم يعثر الخادم ولا الجهاز على رابط فيديو مباشر صالح؛ بقيت السيرفرات القديمة'};
+          } catch (_) {
+            return {'status': 'failed', 'reason': 'تعذر الفحص أو الحفظ من الجهاز؛ بقيت السيرفرات القديمة'};
+          }
+        }
         return {
           'status': 'failed',
           'reason': data is Map
@@ -346,7 +357,7 @@ class _AutomaticMonitoringPageState extends State<AutomaticMonitoringPage> {
         _message(forSeries ? 'المسلسل لا يحتوي على حلقات' : 'لم يتم العثور على الفيلم');
         return;
       }
-      await _runRefreshItems(items, 'تحديث سيرفرات ${selected['title']}');
+      await _runRefreshItems(items, 'تحديث سيرفرات ${selected['title']}', allowDeviceFallback: true);
     } catch (e) {
       _message('تعذر تحديث المحتوى: $e', error: true);
     } finally {
@@ -388,7 +399,7 @@ class _AutomaticMonitoringPageState extends State<AutomaticMonitoringPage> {
     final retryItems = List<Map<String, String>>.from(_failedRefreshItems);
     setState(() => _starting = true);
     try {
-      await _runRefreshItems(retryItems, 'إعادة محاولة السيرفرات الفاشلة');
+      await _runRefreshItems(retryItems, 'إعادة محاولة السيرفرات الفاشلة', allowDeviceFallback: retryItems.length <= 10);
     } finally {
       if (mounted) setState(() => _starting = false);
     }
