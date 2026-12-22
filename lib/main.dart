@@ -9,6 +9,7 @@ import 'season_numbers.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -770,12 +771,6 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   late Future<List<Map<String, dynamic>>> anime;
   late Future<List<Map<String, dynamic>>> channels;
   late Future<List<Map<String, dynamic>>> recentHistory;
-  // A multiple of every supported shelf length (1–10), leaving room to loop both ways.
-  static const int _featuredOrigin = 25200;
-  final PageController _featuredController = PageController(
-      initialPage: _featuredOrigin, viewportFraction: 0.5);
-  Timer? _featuredTimer;
-  int _featuredPage = _featuredOrigin;
 
   final List<String> categories = [
     'الكل',
@@ -996,8 +991,6 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     appSettingsRefreshNotifier.removeListener(onHomeSettingsChanged);
     localProfileRefreshNotifier.removeListener(onProfileChanged);
     channelRefreshNotifier.removeListener(onChannelsChanged);
-    _featuredTimer?.cancel();
-    _featuredController.dispose();
     super.dispose();
   }
 
@@ -1065,20 +1058,6 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     for (final future in [movies, series, anime, channels]) {
       unawaited(future.then<void>((_) {}, onError: (Object _, StackTrace __) {}));
     }
-  }
-
-  void _startFeaturedTimer() {
-    if (_featuredTimer != null) return;
-    _featuredTimer = Timer.periodic(const Duration(seconds: 5), (_) {
-      final count = _featureCards.length;
-      if (!mounted || selectedTab != 0 || count < 2 ||
-          !_featuredController.hasClients ||
-          _featuredController.position.isScrollingNotifier.value ||
-          ModalRoute.of(context)?.isCurrent != true) return;
-      final next = _featuredPage + 1;
-      _featuredController.animateToPage(next,
-        duration: const Duration(milliseconds: 480), curve: Curves.easeInOut);
-    });
   }
 
   String _featuredKey(Map<String, dynamic> item) =>
@@ -1377,16 +1356,14 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   }
 
   Widget featuredHero() {
-    final items = _featureCards;
+    final items = List<Map<String, dynamic>>.of(_featureCards);
     final landscape = MediaQuery.of(context).orientation == Orientation.landscape;
-    final height = landscape ? 226.0 : 306.0;
     if (items.isEmpty) {
       return SizedBox(height: 100, child: Center(
         child: _latestHomeLoading ? CircularProgressIndicator(color: gold) :
           TextButton(onPressed: refreshData, child: Text(appText('إعادة تحميل أحدث الإضافات', 'Reload latest additions', 'Son eklenenleri yenile'),
             style: TextStyle(color: homeSecondaryText)))));
     }
-    _startFeaturedTimer();
     return Column(children: [
       Padding(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
@@ -1395,131 +1372,89 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             style: TextStyle(color: homeText, fontSize: 17, fontWeight: FontWeight.bold))),
       ),
       Center(child: SizedBox(
-        width: MediaQuery.sizeOf(context).width.clamp(0.0, (height * 2 / 3 + 8) * 2).toDouble(),
-        height: height + 58,
-        child: PageView.builder(
-          controller: _featuredController,
-          physics: items.length == 1 ? const NeverScrollableScrollPhysics() : null,
-          onPageChanged: (index) {
-            if (!mounted) return;
-            setState(() => _featuredPage = index);
-            // Recenter only after travelling thousands of pages backwards.
-            if (index < 100) {
-              WidgetsBinding.instance.addPostFrameCallback((_) {
-                if (!mounted || !_featuredController.hasClients ||
-                    _featuredPage != index || _featureCards.isEmpty) return;
-                _featuredController.jumpToPage(
-                    _featuredOrigin + index % _featureCards.length);
-              });
-            }
-          },
-          itemBuilder: (context, index) {
-            if (items.length == 1 && index != _featuredPage) {
-              return const SizedBox.shrink();
-            }
-            final item = items[index % items.length];
-            final active = index == _featuredPage;
+        width: MediaQuery.sizeOf(context).width.clamp(0.0, landscape ? 340.0 : 520.0).toDouble(),
+        child: _FeaturedOrbit(
+          count: items.length,
+          enabled: selectedTab == 0,
+          cardBuilder: (context, index, posterHeight, actionOpacity, onPosterTap) {
+            final item = items[index];
             final poster = valueOf(item['poster_url']);
             final title = valueOf(item['title'], appText('محتوى', 'Content', 'İçerik'));
             final year = valueOf(item['release_year']);
             final rating = valueOf(item['rating']);
-            return AnimatedBuilder(
-              animation: _featuredController,
-              builder: (context, child) {
-                final position = _featuredController.hasClients &&
-                    _featuredController.position.hasContentDimensions
-                    ? (_featuredController.page ?? _featuredPage.toDouble())
-                    : _featuredPage.toDouble();
-                final offset = (index - position).clamp(-1.0, 1.0).toDouble();
-                final distance = offset.abs();
-                final direction = Directionality.of(context) == TextDirection.rtl ? -1.0 : 1.0;
-                return Opacity(
-                  opacity: 1.0 - 0.20 * distance,
-                  child: Transform(
-                    alignment: Alignment.center,
-                    transform: Matrix4.identity()
-                      ..setEntry(3, 2, 0.001)
-                      ..translate(0.0, 7.0 * distance, 0.0)
-                      ..rotateY(-direction * offset * 0.20)
-                      ..scale(1.0 - 0.04 * distance),
-                    child: child,
+            void open() { openDetails(item, isSeries: item['_isSeries'] == true); }
+            return Column(children: [
+              SizedBox(
+                height: posterHeight,
+                width: double.infinity,
+                child: Material(
+                  color: panel, borderRadius: BorderRadius.circular(18), clipBehavior: Clip.antiAlias,
+                  child: InkWell(
+                    onTap: onPosterTap ?? open,
+                    child: Stack(fit: StackFit.expand, children: [
+                      if (poster.isNotEmpty)
+                        Image.network(poster, fit: BoxFit.contain, cacheWidth: 600,
+                          errorBuilder: (_, __, ___) => Center(child: Icon(Icons.movie, color: gold, size: 44)))
+                      else Center(child: Icon(Icons.movie, color: gold, size: 44)),
+                      const DecoratedBox(decoration: BoxDecoration(gradient: LinearGradient(
+                        begin: Alignment.topCenter, end: Alignment.bottomCenter,
+                        colors: [Colors.black26, Colors.transparent, Colors.black87],
+                        stops: [0, 0.42, 1],
+                      ))),
+                      PositionedDirectional(top: 10, start: 10, end: 10,
+                        child: Row(children: [
+                          if (year.isNotEmpty) _featuredBadge(year),
+                          const Spacer(),
+                          if (rating.isNotEmpty) _featuredBadge('★ $rating', color: Colors.amber),
+                        ])),
+                      PositionedDirectional(start: 12, end: 12, bottom: 14,
+                        child: Text(title, maxLines: 2, overflow: TextOverflow.ellipsis,
+                          textAlign: TextAlign.center, style: const TextStyle(
+                            color: Colors.white, fontSize: 18, fontWeight: FontWeight.w800))),
+                    ]),
                   ),
-                );
-              },
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 3),
-                child: Column(children: [
-                  SizedBox(height: height, child: Center(child: AspectRatio(
-                    aspectRatio: 2 / 3,
-                    child: Material(
-                      color: panel, borderRadius: BorderRadius.circular(16), clipBehavior: Clip.antiAlias,
-                      child: InkWell(
-                        onTap: () {
-                          if (active) {
-                            openDetails(item, isSeries: item['_isSeries'] == true);
-                          } else {
-                            _featuredController.animateToPage(index,
-                                duration: const Duration(milliseconds: 280), curve: Curves.easeOut);
-                          }
-                        },
-                        child: Stack(fit: StackFit.expand, children: [
-                          if (poster.isNotEmpty)
-                            Image.network(poster, fit: BoxFit.contain, cacheWidth: 480,
-                              errorBuilder: (_, __, ___) => Center(child: Icon(Icons.movie, color: gold, size: 44)))
-                          else Center(child: Icon(Icons.movie, color: gold, size: 44)),
-                          const DecoratedBox(decoration: BoxDecoration(gradient: LinearGradient(
-                            begin: Alignment.topCenter, end: Alignment.bottomCenter,
-                            colors: [Colors.black26, Colors.transparent, Colors.black87],
-                            stops: [0, 0.42, 1],
-                          ))),
-                          PositionedDirectional(top: 8, start: 8, end: 8,
-                            child: Row(children: [
-                              if (year.isNotEmpty) _featuredBadge(year),
-                              const Spacer(),
-                              if (rating.isNotEmpty) _featuredBadge('★ $rating', color: Colors.amber),
-                            ])),
-                          PositionedDirectional(start: 10, end: 10, bottom: 12,
-                            child: Text(title, maxLines: 2, overflow: TextOverflow.ellipsis,
-                              textAlign: TextAlign.center, style: const TextStyle(
-                                color: Colors.white, fontSize: 16, fontWeight: FontWeight.w800))),
-                        ]),
-                      ),
-                    ),
-                  ))),
-                  const SizedBox(height: 8),
-                  SizedBox(
-                    height: 44,
-                    child: Row(children: [
-                      Expanded(child: FilledButton.icon(
+                ),
+              ),
+              const SizedBox(height: 12),
+              IgnorePointer(
+                ignoring: actionOpacity < 0.75,
+                child: Opacity(
+                  opacity: actionOpacity,
+                  child: SizedBox(
+                    height: 46,
+                    child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                      Flexible(child: FilledButton.icon(
                         style: FilledButton.styleFrom(
                           backgroundColor: gold, foregroundColor: Colors.white,
-                          padding: const EdgeInsets.symmetric(horizontal: 6),
-                          minimumSize: const Size(0, 40),
-                          textStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                          padding: const EdgeInsets.symmetric(horizontal: 12),
+                          minimumSize: const Size(0, 44),
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                          textStyle: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
                         ),
-                        onPressed: () => openDetails(item, isSeries: item['_isSeries'] == true),
-                        icon: const Icon(Icons.play_arrow_rounded, size: 18),
+                        onPressed: open,
+                        icon: const Icon(Icons.play_arrow_rounded, size: 20),
                         label: Text(appText('شاهد الآن', 'Watch now', 'Şimdi izle'),
                           maxLines: 1, overflow: TextOverflow.ellipsis),
                       )),
-                      const SizedBox(width: 4),
+                      const SizedBox(width: 8),
                       FutureBuilder<bool>(
                         future: _featuredFavorite(item),
                         builder: (context, snapshot) => IconButton.outlined(
                           tooltip: appText('المفضلة', 'Favorites', 'Favoriler'),
                           style: IconButton.styleFrom(
-                            minimumSize: const Size(40, 40),
+                            minimumSize: const Size(46, 44),
                             padding: const EdgeInsets.all(8),
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
                             tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                           ),
                           onPressed: () => _toggleFeaturedFavorite(item),
                           icon: Icon(snapshot.data == true ? Icons.favorite : Icons.favorite_border,
-                            size: 20, color: snapshot.data == true ? gold : homeText))),
+                            size: 22, color: snapshot.data == true ? gold : homeText))),
                     ]),
                   ),
-                ]),
+                ),
               ),
-            );
+            ]);
           },
         ),
       )),
@@ -10921,3 +10856,163 @@ class ShamTVSearch extends SearchDelegate {
 // آخر تعديل: إصلاح مراجع ألوان الصفحات العامة والتفاصيل والإعدادات والقنوات خارج صفحة الباقات | التاريخ: 2026-11-21 | الوقت: 23:50:00 بتوقيت تركيا
 
 // ShamTV - آخر تعديل: استعادة الملف الأساسي وإضافة دعم الترجمات الخارجية وروابط البث الموسعة ومعالجة بدء التشغيل دون اتصال | التاريخ والوقت: 22/11/2026، 01:15 بتوقيت تركيا.
+
+// A real circular carousel: cards are projected from angular positions on a
+// virtual wheel, scaled by depth and painted back-to-front. No horizontal pages.
+class _FeaturedOrbit extends StatefulWidget {
+  const _FeaturedOrbit({
+    required this.count,
+    required this.enabled,
+    required this.cardBuilder,
+  });
+
+  final int count;
+  final bool enabled;
+  final Widget Function(BuildContext context, int index, double posterHeight,
+      double actionOpacity, VoidCallback? onPosterTap) cardBuilder;
+
+  @override
+  State<_FeaturedOrbit> createState() => _FeaturedOrbitState();
+}
+
+class _FeaturedOrbitState extends State<_FeaturedOrbit>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _rotation;
+  Timer? _timer;
+  bool _dragging = false;
+  double _dragStart = 0;
+  DateTime _lastInteraction = DateTime.now();
+
+  @override
+  void initState() {
+    super.initState();
+    _rotation = AnimationController.unbounded(vsync: this, value: 0);
+    _timer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!mounted || !widget.enabled || widget.count < 2 || _dragging ||
+          _rotation.isAnimating || !TickerMode.of(context) ||
+          ModalRoute.of(context)?.isCurrent != true ||
+          DateTime.now().difference(_lastInteraction) < const Duration(seconds: 5)) {
+        return;
+      }
+      _rotateTo(_rotation.value.round() + 1);
+    });
+  }
+
+  @override
+  void didUpdateWidget(covariant _FeaturedOrbit oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.count == 1 && oldWidget.count != 1) {
+      _rotation.stop();
+      _rotation.value = 0;
+      _dragging = false;
+    }
+  }
+
+  void _rotateTo(int slot) {
+    if (widget.count < 2) return;
+    _lastInteraction = DateTime.now();
+    _rotation.animateTo(slot.toDouble(),
+      duration: const Duration(milliseconds: 520), curve: Curves.easeInOutCubic);
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    _rotation.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(builder: (context, constraints) {
+      final width = constraints.maxWidth;
+      final cardWidth = width * 0.66;
+      final posterHeight = cardWidth * 1.42;
+      final cardHeight = posterHeight + 58;
+      final direction = Directionality.of(context) == TextDirection.rtl ? -1.0 : 1.0;
+      final dragDistance = width * 0.62;
+      return SizedBox(
+        height: cardHeight,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onHorizontalDragStart: widget.count < 2 ? null : (_) {
+            _rotation.stop();
+            _dragging = true;
+            _dragStart = _rotation.value;
+            _lastInteraction = DateTime.now();
+          },
+          onHorizontalDragUpdate: widget.count < 2 ? null : (details) {
+            _rotation.value = (_rotation.value - details.delta.dx * direction / dragDistance)
+                .clamp(_dragStart - 1.1, _dragStart + 1.1).toDouble();
+          },
+          onHorizontalDragEnd: widget.count < 2 ? null : (details) {
+            _dragging = false;
+            final velocity = -(details.primaryVelocity ?? 0) * direction;
+            final displacement = _rotation.value - _dragStart;
+            final target = displacement.abs() > 0.24
+                ? _dragStart.round() + displacement.sign.toInt()
+                : velocity.abs() > 260
+                    ? _dragStart.round() + velocity.sign.toInt()
+                    : _rotation.value.round();
+            _rotateTo(target);
+          },
+          onHorizontalDragCancel: widget.count < 2 ? null : () {
+            _dragging = false;
+            _rotateTo(_rotation.value.round());
+          },
+          child: AnimatedBuilder(
+            animation: _rotation,
+            builder: (context, _) {
+              final position = _rotation.value;
+              final centerSlot = position.round();
+              final slots = widget.count == 1 ? <int>[centerSlot] :
+                List<int>.generate(5, (i) => centerSlot + i - 2);
+              // Only the front arc is visible. Draw the farthest cards first.
+              slots.removeWhere((slot) => (slot - position).abs() >= 1.5);
+              slots.sort((a, b) => (b - position).abs().compareTo((a - position).abs()));
+              return Stack(
+                clipBehavior: Clip.hardEdge,
+                children: [
+                  for (final slot in slots)
+                    _orbitCard(context, slot, position, width, cardWidth,
+                        posterHeight, direction),
+                ],
+              );
+            },
+          ),
+        ),
+      );
+    });
+  }
+
+  Widget _orbitCard(BuildContext context, int slot, double position,
+      double width, double cardWidth, double posterHeight, double direction) {
+    final offset = slot - position;
+    final angle = offset * math.pi / 3;
+    final depth = math.cos(angle).clamp(0.0, 1.0).toDouble();
+    final scale = 0.60 + 0.40 * depth;
+    final x = width * 0.72 * math.sin(angle) * direction;
+    final y = (posterHeight * 0.5 + 4) * (1 - scale);
+    final actionOpacity = (1 - offset.abs() * 1.8).clamp(0.0, 1.0).toDouble();
+    final index = slot % widget.count;
+    final edgeFade = ((1.5 - offset.abs()) * 3).clamp(0.0, 1.0).toDouble();
+    return Positioned(
+      key: ValueKey(slot),
+      left: (width - cardWidth) / 2 + x,
+      top: y,
+      width: cardWidth,
+      child: Opacity(
+        opacity: (0.55 + 0.45 * depth) * edgeFade,
+        child: Transform(
+          alignment: Alignment.topCenter,
+          transform: Matrix4.identity()
+            ..setEntry(3, 2, 0.001)
+            ..rotateY(-angle * direction * 0.20)
+            ..scale(scale),
+          child: widget.cardBuilder(context, index, posterHeight, actionOpacity,
+              offset.abs() > 0.5 ? () => _rotateTo(slot) : null),
+        ),
+      ),
+    );
+  }
+}
