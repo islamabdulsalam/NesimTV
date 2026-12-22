@@ -15,6 +15,8 @@ on:
       - work/shamtv-server-ui-regular-20261221
       - work/shamtv-server-ui-plus-20261221
       - work/shamtv-youtube-regular-20261222
+      - work/shamtv-catalog-regular-20261222
+      - work/shamtv-catalog-plus-20261222
   pull_request:
     paths:
       - 'lib/similar*'
@@ -85,6 +87,7 @@ jobs:
       - run: psql -v ON_ERROR_STOP=1 -f supabase/tests/sham_package_cleanup_and_live_audio_test.sql
       - run: psql -v ON_ERROR_STOP=1 -f supabase/migrations/20261220115036_sham_xtream_original_playback_urls.sql
       - run: psql -v ON_ERROR_STOP=1 -f supabase/tests/xtream_direct_urls_test.sql
+      - run: psql -v ON_ERROR_STOP=1 -f supabase/tests/series_package_page_test.sql
   xtream-proxy:
     runs-on: ubuntu-24.04
     steps:

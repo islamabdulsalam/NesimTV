@@ -2009,7 +2009,8 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
   List<Map<String, dynamic>> packages = [];
   static const int _packagePageSize = 50;
   final Map<String, List<Map<String, dynamic>>> packageContents = {};
-  final Map<String, List<Map<String, dynamic>>> _allPackageSeriesContents = {};
+  bool _refreshingPackages = false;
+  int _catalogRevision = 0;
   final Map<String, int> _packageOffsets = {};
   final Map<String, bool> _packageHasMore = {};
   final Map<String, bool> _packageLoadingMore = {};
@@ -2258,56 +2259,68 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
     }
   }
 
-  Future<void> _loadMorePackage(String packageId) async {
-    if (_packageLoadingMore[packageId] == true ||
-        _packageHasMore[packageId] != true) return;
-    if (mounted) {
-      setState(() => _packageLoadingMore[packageId] = true);
+  Future<({List<Map<String, dynamic>> items, int nextOffset, bool hasMore})>
+      _fetchPackagePage(String packageId, int offset) async {
+    if (widget.contentType == 'series') {
+      final result = await AuthService.client.rpc('sham_series_package_page',
+          params: {'p_package_id': packageId, 'p_offset': offset,
+            'p_limit': _packagePageSize});
+      final data = Map<String, dynamic>.from(result as Map);
+      final items = (data['items'] as List)
+          .map((row) => Map<String, dynamic>.from(row as Map)).toList();
+      return (items: items, nextOffset: offset + items.length,
+          hasMore: data['has_more'] == true);
     }
+    final links = await AuthService.client.from('content_package_items')
+        .select('content_id').eq('package_id', packageId)
+        .eq('content_type', widget.contentType).order('id', ascending: true)
+        .range(offset, offset + _packagePageSize - 1);
+    final ids = links.map((row) => valueOf(row['content_id']))
+        .where((id) => id.isNotEmpty).toSet().toList();
+    final items = <Map<String, dynamic>>[];
+    if (ids.isNotEmpty) {
+      final rows = await AuthService.client.from(tableName).select()
+          .inFilter('id', ids).eq('is_published', true);
+      items.addAll(rows.map((row) => Map<String, dynamic>.from(row)));
+    }
+    items.sort((a, b) => _seriesDisplayDate(b).compareTo(_seriesDisplayDate(a)));
+    return (items: items, nextOffset: offset + links.length,
+        hasMore: links.length == _packagePageSize);
+  }
+
+  Future<void> _loadMorePackage(String packageId) async {
+    if (!mounted || _refreshingPackages ||
+        _packageLoadingMore[packageId] == true ||
+        _packageHasMore[packageId] != true) return;
+    final revision = _catalogRevision;
+    setState(() => _packageLoadingMore[packageId] = true);
     try {
-      final offset = _packageOffsets[packageId] ?? 0;
-      final cachedSeries = _allPackageSeriesContents[packageId];
-      if (widget.contentType == 'series' && cachedSeries != null) {
-        final nextItems = cachedSeries.skip(offset).take(_packagePageSize).toList();
-        packageContents[packageId] = [
-          ...(packageContents[packageId] ?? <Map<String, dynamic>>[]),
-          ...nextItems,
-        ];
-        _packageOffsets[packageId] = offset + nextItems.length;
-        _packageHasMore[packageId] = _packageOffsets[packageId]! < cachedSeries.length;
-        return;
-      }
-      final links = await AuthService.client
-          .from('content_package_items')
-          .select('content_id')
-          .eq('package_id', packageId)
-          .eq('content_type', widget.contentType)
-          .order('id', ascending: true)
-          .range(offset, offset + _packagePageSize - 1);
-      final ids = links
-          .map((row) => row['content_id'].toString())
-          .where((id) => id.isNotEmpty)
-          .toList();
-      final items = <Map<String, dynamic>>[];
-      if (ids.isNotEmpty) {
-        final contentRows = await AuthService.client
-            .from(tableName)
-            .select()
-            .inFilter('id', ids)
-            .eq('is_published', true);
-        items.addAll(contentRows.map((row) => Map<String, dynamic>.from(row)));
-      }
-      final current = packageContents[packageId] ?? <Map<String, dynamic>>[];
+      final page = await _fetchPackagePage(packageId, _packageOffsets[packageId] ?? 0);
+      if (!mounted || revision != _catalogRevision) return;
+      final current = [...(packageContents[packageId] ?? <Map<String, dynamic>>[])];
       final seen = current.map((item) => valueOf(item['id'])).toSet();
-      current.addAll(items.where((item) => !seen.contains(valueOf(item['id']))));
-      current.sort((a, b) => _seriesDisplayDate(b).compareTo(_seriesDisplayDate(a)));
-      packageContents[packageId] = await _applySimilarContentGroups(current, packageId: packageId);
-      _packageOffsets[packageId] = offset + links.length;
-      _packageHasMore[packageId] = links.length == _packagePageSize;
-    } catch (e) {
-      error = e.toString();
+      current.addAll(page.items.where((item) => seen.add(valueOf(item['id']))));
+      final List<Map<String, dynamic>> items;
+      if (widget.contentType == 'series') {
+        // The server already resolves groups and orders the complete catalogue.
+        items = current;
+      } else {
+        current.sort((a, b) => _seriesDisplayDate(b).compareTo(_seriesDisplayDate(a)));
+        items = await _applySimilarContentGroups(current, packageId: packageId);
+      }
+      if (!mounted || revision != _catalogRevision) return;
+      setState(() {
+        packageContents[packageId] = items;
+        _packageOffsets[packageId] = page.nextOffset;
+        _packageHasMore[packageId] = page.hasMore;
+      });
+    } catch (_) {
+      if (mounted && revision == _catalogRevision) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(
+          appText('تعذر تحميل المزيد. حاول مرة أخرى', 'Could not load more. Try again', 'Daha fazla içerik yüklenemedi'))));
+      }
     } finally {
-      if (mounted) {
+      if (mounted && revision == _catalogRevision) {
         setState(() => _packageLoadingMore[packageId] = false);
       }
     }
@@ -2315,7 +2328,7 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
 
   Widget _loadMorePackageButton(String packageId) {
     if (_packageHasMore[packageId] != true) return const SizedBox.shrink();
-    final isLoading = _packageLoadingMore[packageId] == true;
+    final isLoading = _refreshingPackages || _packageLoadingMore[packageId] == true;
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 10),
       child: Center(
@@ -2341,119 +2354,94 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
   }
 
   Future<void> _loadPackages() async {
-    if (mounted) {
-      setState(() {
-        loading = true;
-        error = null;
-        selectedPackageId = null;
-      });
-    }
-    try {
-      try {
-        final namespacedGridKey = widget.contentType == 'movie'
-            ? 'movies_grid_columns_sham_tv'
-            : 'series_grid_columns_sham_tv';
-        final legacyGridKey = widget.contentType == 'movie'
-            ? 'movies_grid_columns'
-            : 'series_grid_columns';
-        var gridSetting = await AuthService.client
-            .from('app_settings')
-            .select('setting_value')
-            .eq('setting_key', namespacedGridKey)
-            .maybeSingle();
-        // Preserve the previous layout the first time this app-specific key is used.
-        gridSetting ??= await AuthService.client
-            .from('app_settings')
-            .select('setting_value')
-            .eq('setting_key', legacyGridKey)
-            .maybeSingle();
-        final savedColumns = int.tryParse(
-          gridSetting?['setting_value']?.toString() ?? '',
-        );
-        gridColumns = (savedColumns ?? 5).clamp(2, 6).toInt();
-      } catch (_) {
-        gridColumns = 5;
-      }
-
-      final loadedPackages = await loadOrderedPackages(widget.contentType);
-      packageContents.clear();
-      _packageOffsets.clear();
-      _allPackageSeriesContents.clear();
-      _packageHasMore.clear();
+    if (!mounted || _refreshingPackages) return;
+    final revision = ++_catalogRevision;
+    setState(() {
+      _refreshingPackages = true;
+      // A refresh should never blank a catalogue that is already visible.
+      loading = packages.isEmpty;
+      error = null;
       _packageLoadingMore.clear();
-      allCatalogItems = [];
-      _allCatalogItemsLoaded = false;
-
+    });
+    try {
+      if (packages.isEmpty) {
+        try {
+          final namespacedGridKey = widget.contentType == 'movie'
+              ? 'movies_grid_columns_sham_tv'
+              : 'series_grid_columns_sham_tv';
+          final legacyGridKey = widget.contentType == 'movie'
+              ? 'movies_grid_columns'
+              : 'series_grid_columns';
+          var gridSetting = await AuthService.client
+              .from('app_settings')
+              .select('setting_value')
+              .eq('setting_key', namespacedGridKey)
+              .maybeSingle();
+          // Preserve the previous layout the first time this app-specific key is used.
+          gridSetting ??= await AuthService.client
+              .from('app_settings')
+              .select('setting_value')
+              .eq('setting_key', legacyGridKey)
+              .maybeSingle();
+          final savedColumns = int.tryParse(
+            gridSetting?['setting_value']?.toString() ?? '',
+          );
+          gridColumns = (savedColumns ?? 5).clamp(2, 6).toInt();
+        } catch (_) {
+          gridColumns = 5;
+        }
+      }
+      final loadedPackages = await loadOrderedPackages(widget.contentType);
+      final nextContents = <String, List<Map<String, dynamic>>>{};
+      final nextOffsets = <String, int>{};
+      final nextHasMore = <String, bool>{};
       await Future.wait(loadedPackages.map((package) async {
-        final packageId = package['id'].toString();
-        // Fetch package links in bounded pages. Series packages may contain
-        // thousands of records; avoid one unbounded response and a giant IN filter.
-        final links = <Map<String, dynamic>>[];
-        if (widget.contentType == 'series') {
-          for (var linkOffset = 0;; linkOffset += 500) {
-            final page = await AuthService.client
-                .from('content_package_items')
-                .select('content_id')
-                .eq('package_id', packageId)
-                .eq('content_type', widget.contentType)
-                .order('id', ascending: true)
-                .range(linkOffset, linkOffset + 499);
-            links.addAll(page.map((row) => Map<String, dynamic>.from(row)));
-            if (page.length < 500) break;
-          }
-        } else {
-          final page = await AuthService.client
-              .from('content_package_items')
-              .select('content_id')
-              .eq('package_id', packageId)
-              .eq('content_type', widget.contentType)
-              .order('id', ascending: true)
-              .range(0, _packagePageSize - 1);
-          links.addAll(page.map((row) => Map<String, dynamic>.from(row)));
-        }
-        final ids = links
-            .map((row) => row['content_id'].toString())
-            .where((id) => id.isNotEmpty)
-            .toSet()
-            .toList();
-        var items = <Map<String, dynamic>>[];
-        // Keep each PostgREST IN filter short instead of sending every series ID.
-        const contentBatchSize = 50;
-        for (var start = 0; start < ids.length; start += contentBatchSize) {
-          final end = (start + contentBatchSize < ids.length)
-              ? start + contentBatchSize
-              : ids.length;
-          final contentRows = await AuthService.client
-              .from(tableName)
-              .select()
-              .inFilter('id', ids.sublist(start, end))
-              .eq('is_published', true);
-          items.addAll(contentRows.map((row) => Map<String, dynamic>.from(row)));
-        }
-        items.sort((a, b) => _seriesDisplayDate(b).compareTo(_seriesDisplayDate(a)));
-        items = await _applySimilarContentGroups(items, packageId: packageId);
-        if (widget.contentType == 'series') {
-          _allPackageSeriesContents[packageId] = items;
-          items = items.take(_packagePageSize).toList();
-          _packageOffsets[packageId] = items.length;
-          _packageHasMore[packageId] =
-              _packageOffsets[packageId]! < _allPackageSeriesContents[packageId]!.length;
-        } else {
-          _packageOffsets[packageId] = links.length;
-          _packageHasMore[packageId] = links.length == _packagePageSize;
-        }
-        packageContents[packageId] = items;
-        _packageLoadingMore[packageId] = false;
+        final id = valueOf(package['id']);
+        final page = await _fetchPackagePage(id, 0);
+        nextContents[id] = widget.contentType == 'series' ? page.items :
+            await _applySimilarContentGroups(page.items, packageId: id);
+        nextOffsets[id] = page.nextOffset;
+        nextHasMore[id] = page.hasMore;
       }));
-
-      packages = loadedPackages;
-      selectedPackageId = loadedPackages.isNotEmpty
-          ? loadedPackages.first['id'].toString()
-          : null;
+      if (!mounted || revision != _catalogRevision) return;
+      setState(() {
+        packages = loadedPackages;
+        packageContents..clear()..addAll(nextContents);
+        _packageOffsets..clear()..addAll(nextOffsets);
+        _packageHasMore..clear()..addAll(nextHasMore);
+        if (!packages.any((p) => valueOf(p['id']) == selectedPackageId)) {
+          selectedPackageId = packages.isEmpty ? null : valueOf(packages.first['id']);
+        }
+        _allCatalogItemsLoaded = false;
+      });
+      if (_searchFocused || _searchQuery.isNotEmpty || _selectedSearchCategory != null) {
+        unawaited(() async {
+          final pendingSearch = _searchCatalogFuture;
+          if (pendingSearch != null) await pendingSearch;
+          if (mounted && revision == _catalogRevision) {
+            _allCatalogItemsLoaded = false;
+            await _loadAllCatalogItemsForSearch();
+          }
+        }());
+      }
     } catch (e) {
-      error = e.toString();
+      if (!mounted || revision != _catalogRevision) return;
+      if (packages.isEmpty) {
+        error = e.toString();
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(
+            appText('تعذر التحديث. المحتوى السابق ما زال متاحاً',
+              'Refresh failed. Previous content is still available',
+              'Güncelleme başarısız. Önceki içerik kullanılabilir'))));
+      }
+    } finally {
+      if (mounted && revision == _catalogRevision) {
+        setState(() {
+          loading = false;
+          _refreshingPackages = false;
+        });
+      }
     }
-    if (mounted) setState(() => loading = false);
   }
 
   List<String> get _availableSearchCategories {
@@ -2815,7 +2803,18 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
                   color: sectionPrimary,
                   backgroundColor: sectionPanel,
                   onRefresh: _loadPackages,
-                  child: GridView.builder(
+                  child: NotificationListener<ScrollNotification>(
+                    onNotification: (notification) {
+                      final id = selectedPackageId;
+                      if (id != null && _searchQuery.trim().isEmpty &&
+                          _selectedSearchCategory == null &&
+                          notification.metrics.axis == Axis.vertical &&
+                          notification.metrics.extentAfter < 360) {
+                        unawaited(_loadMorePackage(id));
+                      }
+                      return false;
+                    },
+                    child: GridView.builder(
                     physics: const AlwaysScrollableScrollPhysics(),
                     padding: const EdgeInsets.fromLTRB(6, 6, 6, 16),
                   gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
@@ -2860,6 +2859,7 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
                       ),
                     );
                   },
+                ),
                 ),
                 ),
         ),
