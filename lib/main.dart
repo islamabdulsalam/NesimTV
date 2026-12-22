@@ -1926,152 +1926,20 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
     return _searchCatalogFuture!;
   }
 
-  Future<List<Map<String, dynamic>>> _applySimilarContentGroups(
-    List<Map<String, dynamic>> sourceItems, {
-    String? packageId,
-  }) async {
-    if (widget.contentType != 'movie' && widget.contentType != 'series') {
-      return sourceItems;
-    }
-    try {
-      final row = await AuthService.client
-          .from('app_settings')
-          .select('setting_value')
-          .eq('setting_key', 'similar_content_groups')
-          .maybeSingle();
-      final raw = row?['setting_value'];
-      final value = raw is Map
-          ? Map<String, dynamic>.from(raw)
-          : raw is String && raw.trim().isNotEmpty
-              ? Map<String, dynamic>.from(jsonDecode(raw) as Map)
-              : <String, dynamic>{};
-      final groups = (value['groups'] as List? ?? const [])
-          .whereType<Map>()
-          .map((group) => Map<String, dynamic>.from(group))
-          .where((group) => group['content_type']?.toString() == widget.contentType)
-          .toList();
-      if (groups.isEmpty) return sourceItems;
-
-      final flatItems = <Map<String, dynamic>>[];
-      for (final item in sourceItems) {
-        if (item['_isSimilarGroup'] == true) {
-          flatItems.addAll((item['_similarGroupMembers'] as List? ?? const [])
-              .whereType<Map>()
-              .map((member) => Map<String, dynamic>.from(member)));
-        } else {
-          flatItems.add(Map<String, dynamic>.from(item));
-        }
-      }
-      final byId = <String, Map<String, dynamic>>{
-        for (final item in flatItems)
-          if (valueOf(item['id']).isNotEmpty) valueOf(item['id']): item,
-      };
-      final replacements = <int, Map<String, dynamic>>{};
-      final hiddenIds = <String>{};
-      final claimedIds = <String>{};
-
-      for (final group in groups) {
-        final members = (group['members'] as List? ?? const [])
-            .whereType<Map>()
-            .map((member) => Map<String, dynamic>.from(member))
-            .toList()
-          ..sort((a, b) => ((a['order'] as num?)?.toInt() ?? 0)
-              .compareTo((b['order'] as num?)?.toInt() ?? 0));
-        if (members.length < 2) continue;
-        final memberIds = members.map((m) => valueOf(m['id'])).toList();
-        if (memberIds.any((id) => id.isEmpty) || memberIds.toSet().length != memberIds.length) continue;
-        // Protect records from duplicate/overlapping group metadata.
-        if (memberIds.any(claimedIds.contains)) continue;
-        if (packageId != null) {
-          final links = await AuthService.client.from('content_package_items')
-              .select('content_id')
-              .eq('package_id', packageId)
-              .eq('content_type', widget.contentType)
-              .inFilter('content_id', memberIds);
-          final linkedIds = links.map((link) => valueOf(link['content_id'])).toSet();
-          // A merged group belongs here when at least one member is linked to this package.
-          // Keep all group members together so seasons/parts remain accessible.
-          if (!memberIds.any(linkedIds.contains)) continue;
-        }
-        final missingIds = memberIds.where((id) => !byId.containsKey(id)).toList();
-        for (var start = 0; start < missingIds.length; start += 50) {
-          final end = start + 50 < missingIds.length ? start + 50 : missingIds.length;
-          final rows = await AuthService.client.from(tableName).select()
-              .inFilter('id', missingIds.sublist(start, end))
-              .eq('is_published', true);
-          for (final row in rows) {
-            final record = Map<String, dynamic>.from(row);
-            byId[valueOf(record['id'])] = record;
-          }
-        }
-        if (memberIds.any((id) => !byId.containsKey(id))) continue;
-        final records = <Map<String, dynamic>>[];
-        for (var i = 0; i < members.length; i++) {
-          final record = Map<String, dynamic>.from(byId[memberIds[i]]!);
-          record['_groupOrder'] = (members[i]['order'] as num?)?.toInt() ?? i + 1;
-          record['_groupLabel'] = valueOf(members[i]['label'],
-              widget.contentType == 'series' ? 'الموسم ${i + 1}' : 'الجزء ${i + 1}');
-          records.add(record);
-        }
-        final primaryId = valueOf(group['primary_id']);
-        final primary = records.firstWhere((record) => valueOf(record['id']) == primaryId,
-            orElse: () => records.first);
-        final firstIndex = flatItems.indexWhere((item) => memberIds.contains(valueOf(item['id'])));
-        if (firstIndex < 0) continue;
-        replacements[firstIndex] = {
-          ...primary,
-          'title': valueOf(group['title'], valueOf(primary['title'])),
-          'poster_url': valueOf(group['poster_url'], valueOf(primary['poster_url'])),
-          '_isSimilarGroup': true,
-          '_similarGroupType': widget.contentType,
-          '_similarGroupMembers': records,
-          '_isSeries': widget.contentType == 'series',
-        };
-        hiddenIds.addAll(memberIds);
-        claimedIds.addAll(memberIds);
-      }
-
-      final result = <Map<String, dynamic>>[];
-      for (var i = 0; i < flatItems.length; i++) {
-        final replacement = replacements[i];
-        if (replacement != null) result.add(replacement);
-        if (!hiddenIds.contains(valueOf(flatItems[i]['id']))) {
-          result.add(flatItems[i]);
-        }
-      }
-      return result;
-    } catch (_) {
-      return sourceItems;
-    }
-  }
-
   Future<({List<Map<String, dynamic>> items, int nextOffset, bool hasMore})>
       _fetchPackagePage(String packageId, int offset) async {
-    if (widget.contentType == 'series') {
-      final result = await AuthService.client.rpc('sham_series_package_page',
-          params: {'p_package_id': packageId, 'p_offset': offset,
-            'p_limit': _packagePageSize});
-      final data = Map<String, dynamic>.from(result as Map);
-      final items = (data['items'] as List)
-          .map((row) => Map<String, dynamic>.from(row as Map)).toList();
-      return (items: items, nextOffset: offset + items.length,
-          hasMore: data['has_more'] == true);
-    }
-    final links = await AuthService.client.from('content_package_items')
-        .select('content_id').eq('package_id', packageId)
-        .eq('content_type', widget.contentType).order('id', ascending: true)
-        .range(offset, offset + _packagePageSize - 1);
-    final ids = links.map((row) => valueOf(row['content_id']))
-        .where((id) => id.isNotEmpty).toSet().toList();
-    final items = <Map<String, dynamic>>[];
-    if (ids.isNotEmpty) {
-      final rows = await AuthService.client.from(tableName).select()
-          .inFilter('id', ids).eq('is_published', true);
-      items.addAll(rows.map((row) => Map<String, dynamic>.from(row)));
-    }
-    items.sort((a, b) => _seriesDisplayDate(b).compareTo(_seriesDisplayDate(a)));
-    return (items: items, nextOffset: offset + links.length,
-        hasMore: links.length == _packagePageSize);
+    // The backend resolves merged cards and sorts all eligible content before
+    // paging, using package membership time (plus episode activity for series).
+    final rpc = widget.contentType == 'series'
+        ? 'sham_series_package_page' : 'sham_movie_package_page';
+    final result = await AuthService.client.rpc(rpc,
+        params: {'p_package_id': packageId, 'p_offset': offset,
+          'p_limit': _packagePageSize});
+    final data = Map<String, dynamic>.from(result as Map);
+    final items = (data['items'] as List)
+        .map((row) => Map<String, dynamic>.from(row as Map)).toList();
+    return (items: items, nextOffset: offset + items.length,
+        hasMore: data['has_more'] == true);
   }
 
   Future<void> _loadMorePackage(String packageId) async {
@@ -2086,14 +1954,7 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
       final current = [...(packageContents[packageId] ?? <Map<String, dynamic>>[])];
       final seen = current.map((item) => valueOf(item['id'])).toSet();
       current.addAll(page.items.where((item) => seen.add(valueOf(item['id']))));
-      final List<Map<String, dynamic>> items;
-      if (widget.contentType == 'series') {
-        // The server already resolves groups and orders the complete catalogue.
-        items = current;
-      } else {
-        current.sort((a, b) => _seriesDisplayDate(b).compareTo(_seriesDisplayDate(a)));
-        items = await _applySimilarContentGroups(current, packageId: packageId);
-      }
+      final items = current;
       if (!mounted || revision != _catalogRevision) return;
       setState(() {
         packageContents[packageId] = items;
@@ -2184,8 +2045,7 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
       await Future.wait(loadedPackages.map((package) async {
         final id = valueOf(package['id']);
         final page = await _fetchPackagePage(id, 0);
-        nextContents[id] = widget.contentType == 'series' ? page.items :
-            await _applySimilarContentGroups(page.items, packageId: id);
+        nextContents[id] = page.items;
         nextOffsets[id] = page.nextOffset;
         nextHasMore[id] = page.hasMore;
       }));
