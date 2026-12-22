@@ -762,8 +762,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   late Future<List<Map<String, dynamic>>> anime;
   late Future<List<Map<String, dynamic>>> channels;
   late Future<List<Map<String, dynamic>>> recentHistory;
-  late Future<List<Map<String, dynamic>>> featuredItems;
-  final PageController _featuredController = PageController();
+  final PageController _featuredController = PageController(viewportFraction: 0.65);
   Timer? _featuredTimer;
   int _featuredIndex = 0;
 
@@ -987,6 +986,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   }
 
   void onProfileChanged() {
+    _featuredFavoriteStates.clear();
     recentHistory = ShamTVLocalStore.getHistory();
     if (mounted) setState(() {});
   }
@@ -1017,227 +1017,107 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     super.dispose();
   }
 
-  Future<List<Map<String, dynamic>>> _loadAnimeFromPackages() async {
+  final Map<String, List<Map<String, dynamic>>> _latestHomeCache = {};
+  final List<Map<String, dynamic>> _featureCards = [];
+  int _homeRevision = 0;
+  bool _latestHomeLoading = true;
+  final Map<String, Future<bool>> _featuredFavoriteStates = {};
+
+  DateTime _homeDate(Map<String, dynamic> item) =>
+      DateTime.tryParse(valueOf(item['_catalogue_updated_at'])) ?? _seriesDisplayDate(item);
+
+  Future<List<Map<String, dynamic>>> _latestHome(String type, int revision,
+      {bool animeOnly = false}) async {
+    final key = animeOnly ? 'anime:$type' : type;
     try {
-      // Read anime-named packages regardless of singular/plural type spelling.
-      final packageRows = await AuthService.client
-          .from('content_packages')
-          .select('id,name,content_type');
-      final animePackages = packageRows
-          .map((row) => Map<String, dynamic>.from(row))
-          .where((row) {
-            final name = valueOf(row['name'])
-                .toLowerCase()
-                .replaceAll('أ', 'ا')
-                .replaceAll('إ', 'ا')
-                .replaceAll('آ', 'ا');
-            return name.contains('انمي') || name.contains('anime');
-          })
-          .toList();
-
-      final byKey = <String, Map<String, dynamic>>{};
-      await Future.wait(animePackages.map((package) async {
-        final rawType = valueOf(package['content_type']).toLowerCase();
-        final type = (rawType == 'movie' || rawType == 'movies' ||
-                rawType == 'film' || rawType == 'films')
-            ? 'movie'
-            : (rawType == 'series' || rawType == 'serie' ||
-                    rawType == 'tv' || rawType == 'show')
-                ? 'series'
-                : '';
-        if (type.isEmpty) return;
-
-        final packageId = valueOf(package['id']);
-        if (packageId.isEmpty) return;
-        // The package already determines the content table. Do not require
-        // an exact content_type match on the junction table.
-        final links = <Map<String, dynamic>>[];
-        for (var offset = 0;; offset += 500) {
-          final page = await AuthService.client
-              .from('content_package_items')
-              .select('content_id')
-              .eq('package_id', packageId)
-              .order('id', ascending: true)
-              .range(offset, offset + 499);
-          links.addAll(page.map((row) => Map<String, dynamic>.from(row)));
-          if (page.length < 500) break;
+      final response = await AuthService.client.rpc('sham_latest_catalogue',
+          params: {'p_content_type': type, 'p_limit': 10, 'p_anime_only': animeOnly})
+          .timeout(const Duration(seconds: 12));
+      final result = (response as List).map((row) =>
+          Map<String, dynamic>.from(row as Map)).toList();
+      if (mounted && revision == _homeRevision) {
+        _latestHomeCache[key] = result;
+        if (!animeOnly) {
+          final next = [
+            ...(_latestHomeCache['movie'] ?? <Map<String, dynamic>>[]),
+            ...(_latestHomeCache['series'] ?? <Map<String, dynamic>>[]),
+          ]..sort((a, b) => _homeDate(b).compareTo(_homeDate(a)));
+          setState(() {
+            _featureCards..clear()..addAll(next.take(10));
+            _featuredIndex = _featureCards.isEmpty ? 0 :
+                _featuredIndex.clamp(0, _featureCards.length - 1).toInt();
+          });
         }
-        final ids = links
-            .map((row) => valueOf(row['content_id']))
-            .where((id) => id.isNotEmpty)
-            .toSet()
-            .toList();
-        if (ids.isEmpty) return;
-
-        final table = type == 'movie' ? 'movies' : 'series';
-        // Load package content in small batches. Anime packages can contain
-        // hundreds of movies, and one huge IN-filter creates an oversized URL.
-        const batchSize = 50;
-        for (var start = 0; start < ids.length; start += batchSize) {
-          final end = (start + batchSize < ids.length)
-              ? start + batchSize
-              : ids.length;
-          final batchIds = ids.sublist(start, end);
-          final rows = await AuthService.client
-              .from(table)
-              .select()
-              .inFilter('id', batchIds)
-              .eq('is_published', true)
-              .order('created_at', ascending: false)
-              .limit(10);
-          for (final row in rows) {
-            final item = Map<String, dynamic>.from(row);
-            final id = valueOf(item['id']);
-            if (id.isEmpty) continue;
-            byKey['$type:$id'] = {...item, '_isSeries': type == 'series'};
-          }
-        }
-      }));
-
-      final result = byKey.values.toList();
-      result.sort((a, b) {
-        final dateA = DateTime.tryParse(valueOf(a['created_at'])) ?? DateTime(1970);
-        final dateB = DateTime.tryParse(valueOf(b['created_at'])) ?? DateTime(1970);
-        return dateB.compareTo(dateA);
-      });
-      return result.take(10).toList();
-    } catch (_) {
-      // Fallback: include anime-tagged records from the published catalogs.
-      final lists = await Future.wait([movies, series]);
-      return [
-        ...lists[0]
-            .where((item) => _hasAnimeCategory(item['category']))
-            .take(10)
-            .map((item) => {...item, '_isSeries': false}),
-        ...lists[1]
-            .where((item) => _hasAnimeCategory(item['category']))
-            .take(10)
-            .map((item) => {...item, '_isSeries': true}),
-      ];
-    }
-  }
-
-  bool _hasAnimeCategory(dynamic value) {
-    final category = valueOf(value).toLowerCase();
-    return category.contains('أنمي') ||
-        category.contains('انمي') ||
-        category.contains('anime');
-  }
-
-  Future<List<Map<String, dynamic>>> _applyHomeSimilarGroups(
-    List<Map<String, dynamic>> sourceItems,
-    String contentType,
-  ) async {
-    try {
-      final row = await AuthService.client.from('app_settings')
-          .select('setting_value')
-          .eq('setting_key', 'similar_content_groups').maybeSingle();
-      final raw = row?['setting_value'];
-      final value = raw is Map
-          ? Map<String, dynamic>.from(raw)
-          : raw is String && raw.trim().isNotEmpty
-              ? Map<String, dynamic>.from(jsonDecode(raw) as Map)
-              : <String, dynamic>{};
-      final groups = (value['groups'] as List? ?? const [])
-          .whereType<Map>()
-          .map((g) => Map<String, dynamic>.from(g))
-          .where((g) => g['content_type']?.toString() == contentType)
-          .toList();
-      if (groups.isEmpty) return sourceItems;
-      final byId = <String, Map<String, dynamic>>{
-        for (final item in sourceItems)
-          if (valueOf(item['id']).isNotEmpty) valueOf(item['id']): item,
-      };
-      final replacements = <int, Map<String, dynamic>>{};
-      final hidden = <String>{};
-      final claimedIds = <String>{};
-      for (final group in groups) {
-        final members = (group['members'] as List? ?? const [])
-            .whereType<Map>().map((m) => Map<String, dynamic>.from(m)).toList()
-          ..sort((a, b) => ((a['order'] as num?)?.toInt() ?? 0)
-              .compareTo((b['order'] as num?)?.toInt() ?? 0));
-        if (members.length < 2) continue;
-        final ids = members.map((m) => valueOf(m['id'])).toList();
-        if (ids.any((id) => id.isEmpty) || ids.toSet().length != ids.length) continue;
-        if (ids.any(claimedIds.contains)) continue;
-        final missingIds = ids.where((id) => !byId.containsKey(id)).toList();
-        final table = contentType == 'movie' ? 'movies' : 'series';
-        for (var start = 0; start < missingIds.length; start += 50) {
-          final end = start + 50 < missingIds.length ? start + 50 : missingIds.length;
-          final rows = await AuthService.client.from(table).select()
-              .inFilter('id', missingIds.sublist(start, end))
-              .eq('is_published', true);
-          for (final row in rows) {
-            final record = Map<String, dynamic>.from(row);
-            byId[valueOf(record['id'])] = record;
-          }
-        }
-        if (ids.any((id) => !byId.containsKey(id))) continue;
-        final records = <Map<String, dynamic>>[];
-        for (var i = 0; i < members.length; i++) {
-          final member = Map<String, dynamic>.from(byId[ids[i]]!);
-          member['_groupOrder'] = (members[i]['order'] as num?)?.toInt() ?? i + 1;
-          member['_groupLabel'] = valueOf(members[i]['label'],
-              contentType == 'series' ? 'الموسم ${i + 1}' : 'الجزء ${i + 1}');
-          records.add(member);
-        }
-        final primaryId = valueOf(group['primary_id']);
-        final primary = records.firstWhere((record) => valueOf(record['id']) == primaryId,
-            orElse: () => records.first);
-        final firstIndex = sourceItems.indexWhere((item) => ids.contains(valueOf(item['id'])));
-        if (firstIndex < 0) continue;
-        replacements[firstIndex] = {
-          ...primary,
-          'title': valueOf(group['title'], valueOf(primary['title'])),
-          'poster_url': valueOf(group['poster_url'], valueOf(primary['poster_url'])),
-          '_isSimilarGroup': true,
-          '_similarGroupType': contentType,
-          '_similarGroupMembers': records,
-          '_isSeries': contentType == 'series',
-        };
-        hidden.addAll(ids);
-        claimedIds.addAll(ids);
-      }
-      final result = <Map<String, dynamic>>[];
-      for (var i = 0; i < sourceItems.length; i++) {
-        if (replacements[i] != null) result.add(replacements[i]!);
-        if (!hidden.contains(valueOf(sourceItems[i]['id']))) result.add(sourceItems[i]);
       }
       return result;
     } catch (_) {
-      return sourceItems;
+      if (_latestHomeCache.containsKey(key)) return _latestHomeCache[key]!;
+      rethrow;
     }
+  }
+
+  Future<List<Map<String, dynamic>>> _loadLatestAnime(int revision) async {
+    final lists = await Future.wait([
+      _latestHome('movie', revision, animeOnly: true).catchError((_) => <Map<String, dynamic>>[]),
+      _latestHome('series', revision, animeOnly: true).catchError((_) => <Map<String, dynamic>>[]),
+    ]);
+    final items = [...lists[0], ...lists[1]]
+      ..sort((a,b) => _homeDate(b).compareTo(_homeDate(a)));
+    return items.take(10).toList();
   }
 
   void loadData() {
-    movies = SupabaseService.getMovies(limit: 10).then((items) => _applyHomeSimilarGroups(items, 'movie'));
-    series = SupabaseService.getSeries(limit: 10).then((items) => _applyHomeSimilarGroups(items, 'series'));
-    anime = _loadAnimeFromPackages();
-    channels = SupabaseService.getChannels();
-    featuredItems = Future.wait([movies, series]).then((lists) {
-      final latestMovies = lists[0].take(2).map((item) => {...item, '_isSeries': false});
-      final latestSeries = lists[1].take(2).map((item) => {...item, '_isSeries': true});
-      return [...latestMovies, ...latestSeries];
-    });
-    _featuredTimer?.cancel();
-    _featuredTimer = null;
-    _featuredIndex = 0;
-    if (_featuredController.hasClients) {
-      _featuredController.jumpToPage(0);
+    final revision = ++_homeRevision;
+    _latestHomeLoading = true;
+    movies = _latestHome('movie', revision);
+    series = _latestHome('series', revision);
+    anime = _loadLatestAnime(revision);
+    channels = SupabaseService.getChannels(limit: 10);
+    unawaited(Future.wait([
+      movies.then<void>((_) {}, onError: (Object _, StackTrace __) {}),
+      series.then<void>((_) {}, onError: (Object _, StackTrace __) {}),
+    ]).then((_) {
+      if (mounted && revision == _homeRevision) setState(() => _latestHomeLoading = false);
+    }));
+    // Attach error handlers even on the Plus home where these shelves are hidden.
+    for (final future in [movies, series, anime, channels]) {
+      unawaited(future.then<void>((_) {}, onError: (Object _, StackTrace __) {}));
     }
   }
 
-  void _startFeaturedTimer(int count) {
-    if (count < 2 || _featuredTimer != null) return;
+  void _startFeaturedTimer() {
+    if (_featuredTimer != null) return;
     _featuredTimer = Timer.periodic(const Duration(seconds: 5), (_) {
-      if (!mounted || !_featuredController.hasClients) return;
+      final count = _featureCards.length;
+      if (!mounted || selectedTab != 0 || count < 2 ||
+          !_featuredController.hasClients ||
+          _featuredController.position.isScrollingNotifier.value ||
+          ModalRoute.of(context)?.isCurrent != true) return;
       final next = (_featuredIndex + 1) % count;
-      _featuredController.animateToPage(
-        next,
-        duration: const Duration(milliseconds: 550),
-        curve: Curves.easeInOut,
-      );
+      _featuredController.animateToPage(next,
+        duration: const Duration(milliseconds: 480), curve: Curves.easeInOut);
     });
+  }
+
+  String _featuredKey(Map<String, dynamic> item) =>
+      '${item['_isSeries'] == true ? 'series' : 'movie'}:${valueOf(item['id'])}';
+
+  Future<bool> _featuredFavorite(Map<String, dynamic> item) {
+    final type = item['_isSeries'] == true ? 'series' : 'movie';
+    return _featuredFavoriteStates.putIfAbsent(_featuredKey(item), () =>
+        ShamTVLocalStore.isFavorite(type, valueOf(item['id'])));
+  }
+
+  Future<void> _toggleFeaturedFavorite(Map<String, dynamic> item) async {
+    final id = valueOf(item['id']);
+    if (id.isEmpty) return;
+    final isSeries = item['_isSeries'] == true;
+    final saved = await ShamTVLocalStore.toggleFavorite({
+      'contentType': isSeries ? 'series' : 'movie', 'contentId': id,
+      'title': valueOf(item['title']), 'poster_url': valueOf(item['poster_url']),
+      'item': Map<String, dynamic>.from(item), 'isSeries': isSeries, 'isChannel': false,
+    });
+    if (mounted) setState(() => _featuredFavoriteStates[_featuredKey(item)] = Future.value(saved));
   }
 
   Future<void> refreshData() async {
@@ -1426,7 +1306,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           child: FutureBuilder<List<Map<String, dynamic>>>(
             future: future,
             builder: (context, snapshot) {
-              if (snapshot.connectionState == ConnectionState.waiting) {
+              if (snapshot.connectionState == ConnectionState.waiting && !snapshot.hasData) {
                 return Center(
                   child: CircularProgressIndicator(color: gold),
                 );
@@ -1515,177 +1395,116 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   }
 
   Widget featuredHero() {
-    return FutureBuilder<List<Map<String, dynamic>>>(
-      future: featuredItems,
-      builder: (context, snapshot) {
-        final items = snapshot.data ?? [];
-        if (snapshot.connectionState == ConnectionState.waiting && items.isEmpty) {
-          return Container(
-            height: 365,
-            margin: const EdgeInsets.fromLTRB(12, 2, 12, 12),
-            decoration: BoxDecoration(color: panel, borderRadius: BorderRadius.circular(16)),
-            child: Center(child: CircularProgressIndicator(color: gold)),
-          );
-        }
-        if (items.isEmpty) {
-          return Container(
-            height: 365,
-            margin: const EdgeInsets.fromLTRB(12, 2, 12, 12),
-            decoration: BoxDecoration(color: panel, borderRadius: BorderRadius.circular(16)),
-            child: Center(
-              child: Text(
-                appText('لا يوجد محتوى مضاف حديثاً', 'No recent additions', 'Yeni eklenen içerik yok'),
-                style: TextStyle(color: homeSecondaryText),
-              ),
-            ),
-          );
-        }
-        _startFeaturedTimer(items.length);
-        return Container(
-          height: 365,
-          margin: const EdgeInsets.fromLTRB(12, 2, 12, 12),
-          clipBehavior: Clip.antiAlias,
-          decoration: BoxDecoration(
-            color: const Color(0xFF171717),
-            borderRadius: BorderRadius.circular(16),
-          ),
-          child: Stack(
-            fit: StackFit.expand,
-            children: [
-              PageView.builder(
-                controller: _featuredController,
-                itemCount: items.length,
-                onPageChanged: (index) {
-                  if (mounted) setState(() => _featuredIndex = index);
-                },
-                itemBuilder: (context, index) {
-                  final featured = items[index];
-                  final isSeries = featured['_isSeries'] == true;
-                  final poster = valueOf(featured['poster_url']);
-                  final title = valueOf(
-                    featured['title'],
-                    appText('محتوى مميز', 'Featured content', 'Öne Çıkan İçerik'),
-                  );
-                  return Stack(
-                    fit: StackFit.expand,
-                    children: [
-                      if (poster.isNotEmpty)
-                        Image.network(
-                          poster,
-                          fit: BoxFit.cover,
-                          errorBuilder: (_, __, ___) => const ColoredBox(color: Color(0xFF171717)),
-                        )
-                      else
-                        const ColoredBox(color: Color(0xFF171717)),
-                      DecoratedBox(
-                        decoration: BoxDecoration(
-                          gradient: LinearGradient(
-                            begin: Alignment.topCenter,
-                            end: Alignment.bottomCenter,
-                            colors: [
-                              Colors.black.withOpacity(0.05),
-                              Colors.black.withOpacity(0.28),
-                              Colors.black.withOpacity(0.96),
-                            ],
-                            stops: const [0.0, 0.42, 1.0],
-                          ),
-                        ),
+    final items = _featureCards;
+    final landscape = MediaQuery.of(context).orientation == Orientation.landscape;
+    final height = landscape ? 226.0 : 306.0;
+    if (items.isEmpty) {
+      return SizedBox(height: 100, child: Center(
+        child: _latestHomeLoading ? CircularProgressIndicator(color: gold) :
+          TextButton(onPressed: refreshData, child: Text(appText('إعادة تحميل أحدث الإضافات', 'Reload latest additions', 'Son eklenenleri yenile'),
+            style: TextStyle(color: homeSecondaryText)))));
+    }
+    _startFeaturedTimer();
+    final selected = items[_featuredIndex.clamp(0, items.length - 1).toInt()];
+    return Column(children: [
+      Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+        child: Align(alignment: AlignmentDirectional.centerStart,
+          child: Text(appText('أحدث الإضافات', 'Latest additions', 'Son eklenenler'),
+            style: TextStyle(color: homeText, fontSize: 17, fontWeight: FontWeight.bold))),
+      ),
+      Center(child: SizedBox(
+        width: MediaQuery.sizeOf(context).width.clamp(0.0, landscape ? 355.0 : 460.0).toDouble(),
+        height: height,
+        child: PageView.builder(
+          controller: _featuredController,
+          itemCount: items.length,
+          onPageChanged: (index) {
+            if (mounted) setState(() => _featuredIndex = index);
+          },
+          itemBuilder: (context, index) {
+            final item = items[index];
+            final active = index == _featuredIndex;
+            final poster = valueOf(item['poster_url']);
+            final title = valueOf(item['title'], appText('محتوى', 'Content', 'İçerik'));
+            final year = valueOf(item['release_year']);
+            final rating = valueOf(item['rating']);
+            return AnimatedScale(
+              scale: active ? 1.0 : 0.86,
+              duration: const Duration(milliseconds: 250),
+              child: AnimatedOpacity(
+                opacity: active ? 1.0 : 0.60,
+                duration: const Duration(milliseconds: 250),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 4),
+                  child: Center(child: AspectRatio(
+                    aspectRatio: 2 / 3,
+                    child: Material(
+                      color: panel, borderRadius: BorderRadius.circular(16), clipBehavior: Clip.antiAlias,
+                      child: InkWell(
+                        onTap: () {
+                          if (active) {
+                            openDetails(item, isSeries: item['_isSeries'] == true);
+                          } else {
+                            _featuredController.animateToPage(index,
+                                duration: const Duration(milliseconds: 280), curve: Curves.easeOut);
+                          }
+                        },
+                        child: Stack(fit: StackFit.expand, children: [
+                          if (poster.isNotEmpty)
+                            Image.network(poster, fit: BoxFit.contain, cacheWidth: 480,
+                              errorBuilder: (_, __, ___) => Center(child: Icon(Icons.movie, color: gold, size: 44)))
+                          else Center(child: Icon(Icons.movie, color: gold, size: 44)),
+                          const DecoratedBox(decoration: BoxDecoration(gradient: LinearGradient(
+                            begin: Alignment.topCenter, end: Alignment.bottomCenter,
+                            colors: [Colors.black26, Colors.transparent, Colors.black87],
+                            stops: [0, 0.42, 1],
+                          ))),
+                          PositionedDirectional(top: 8, start: 8, end: 8,
+                            child: Row(children: [
+                              if (year.isNotEmpty) _featuredBadge(year),
+                              const Spacer(),
+                              if (rating.isNotEmpty) _featuredBadge('★ $rating', color: Colors.amber),
+                            ])),
+                          PositionedDirectional(start: 10, end: 10, bottom: 12,
+                            child: Text(title, maxLines: 2, overflow: TextOverflow.ellipsis,
+                              textAlign: TextAlign.center, style: const TextStyle(
+                                color: Colors.white, fontSize: 16, fontWeight: FontWeight.w800))),
+                        ]),
                       ),
-                      Positioned(
-                        top: 14,
-                        right: 14,
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                          decoration: BoxDecoration(color: gold, borderRadius: BorderRadius.circular(5)),
-                          child: Text(
-                            isSeries
-                                ? appText('مسلسل جديد', 'NEW SERIES', 'YENİ DİZİ')
-                                : appText('فيلم جديد', 'NEW MOVIE', 'YENİ FİLM'),
-                            style: TextStyle(color: homeText, fontSize: 10, fontWeight: FontWeight.w900, letterSpacing: 1),
-                          ),
-                        ),
-                      ),
-                      Positioned(
-                        left: 18,
-                        right: 18,
-                        bottom: 20,
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              appText('أحدث الإضافات', 'LATEST ADDITIONS', 'SON EKLENENLER'),
-                              style: const TextStyle(color: Color(0xFFFF4B55), fontSize: 11, fontWeight: FontWeight.bold, letterSpacing: 1),
-                            ),
-                            const SizedBox(height: 7),
-                            Text(
-                              title,
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(color: homeText, fontSize: 27, fontWeight: FontWeight.w900, height: 1.1),
-                            ),
-                            const SizedBox(height: 14),
-                            Row(
-                              children: [
-                                ElevatedButton.icon(
-                                  onPressed: () => openDetails(featured, isSeries: isSeries),
-                                  style: ElevatedButton.styleFrom(
-                                    backgroundColor: gold,
-                                    foregroundColor: homeText,
-                                    padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 11),
-                                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(7)),
-                                  ),
-                                  icon: const Icon(Icons.play_arrow, size: 21),
-                                  label: Text(appText('مشاهدة', 'Watch', 'İzle'), style: const TextStyle(fontWeight: FontWeight.bold)),
-                                ),
-                                const SizedBox(width: 9),
-                                OutlinedButton.icon(
-                                  onPressed: () => openDetails(featured, isSeries: isSeries),
-                                  style: OutlinedButton.styleFrom(
-                                    foregroundColor: homeText,
-                                    side: BorderSide(color: homeSecondaryText),
-                                    padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 11),
-                                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(7)),
-                                  ),
-                                  icon: const Icon(Icons.info_outline, size: 18),
-                                  label: Text(appText('التفاصيل', 'Details', 'Detaylar')),
-                                ),
-                              ],
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  );
-                },
-              ),
-              if (items.length > 1)
-                Positioned(
-                  bottom: 7,
-                  left: 0,
-                  right: 0,
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: List.generate(items.length, (index) {
-                      final active = index == _featuredIndex;
-                      return AnimatedContainer(
-                        duration: const Duration(milliseconds: 220),
-                        width: active ? 18 : 6,
-                        height: 6,
-                        margin: const EdgeInsets.symmetric(horizontal: 3),
-                        decoration: BoxDecoration(
-                          color: active ? gold : Colors.white54,
-                          borderRadius: BorderRadius.circular(6),
-                        ),
-                      );
-                    }),
-                  ),
+                    ),
+                  )),
                 ),
-            ],
-          ),
-        );
-      },
-    );
+              ),
+            );
+          },
+        ),
+      )),
+      const SizedBox(height: 10),
+      Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+        FilledButton.icon(
+          style: FilledButton.styleFrom(backgroundColor: gold, foregroundColor: Colors.white),
+          onPressed: () => openDetails(selected, isSeries: selected['_isSeries'] == true),
+          icon: const Icon(Icons.play_arrow_rounded),
+          label: Text(appText('شاهد الآن', 'Watch now', 'Şimdi izle'))),
+        const SizedBox(width: 10),
+        FutureBuilder<bool>(
+          future: _featuredFavorite(selected),
+          builder: (context, snapshot) => IconButton.outlined(
+            tooltip: appText('المفضلة', 'Favorites', 'Favoriler'),
+            onPressed: () => _toggleFeaturedFavorite(selected),
+            icon: Icon(snapshot.data == true ? Icons.favorite : Icons.favorite_border,
+              color: snapshot.data == true ? gold : homeText))),
+      ]),
+      const SizedBox(height: 6),
+    ]);
   }
+
+  Widget _featuredBadge(String text, {Color color = Colors.white}) => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+    decoration: BoxDecoration(color: Colors.black54, borderRadius: BorderRadius.circular(8)),
+    child: Text(text, style: TextStyle(color: color, fontWeight: FontWeight.w700, fontSize: 12)),
+  );
 
   Widget homeContent() {
     Widget mainCard({
@@ -3639,6 +3458,7 @@ class _AppSettingsPageState extends State<AppSettingsPage> {
   Color get settingsButton => AppTheme.sectionColor('settings', 'button');
   Color get settingsBorder => AppTheme.sectionColor('settings', 'border');
   bool swipeSidebarEnabled = true;
+  bool showEpisodeImages = true;
   String language = 'ar';
   double sidebarWidth = 110;
   double sidebarButtonSize = 42;
@@ -3696,6 +3516,7 @@ class _AppSettingsPageState extends State<AppSettingsPage> {
       packageIconSize = (prefs.getDouble('shamtv_catalog_package_icon') ?? 15).clamp(12, 22).toDouble();
       packageItemHeight = (prefs.getDouble('shamtv_catalog_package_height') ?? 38).clamp(30, 60).toDouble();
       swipeSidebarEnabled = prefs.getBool('shamtv_swipe_packages_sidebar') ?? true;
+      showEpisodeImages = prefs.getBool('shamtv_episode_images') ?? true;
       loading = false;
     });
   }
@@ -4091,6 +3912,18 @@ class _AppSettingsPageState extends State<AppSettingsPage> {
           Card(
             color: panel,
             child: SwitchListTile(
+              value: showEpisodeImages, activeColor: gold, secondary: Icon(Icons.image_outlined, color: gold),
+              title: Text(appText('عرض صور الحلقات', 'Show episode images', 'Bölüm resimlerini göster'), style: TextStyle(color: settingsText)),
+              onChanged: (value) async {
+                final prefs = await SharedPreferences.getInstance();
+                await prefs.setBool('shamtv_episode_images', value);
+                if (mounted) setState(() => showEpisodeImages = value);
+              },
+            ),
+          ),
+          Card(
+            color: panel,
+            child: SwitchListTile(
               value: swipeSidebarEnabled,
               activeColor: gold,
               secondary: Icon(Icons.swipe, color: gold),
@@ -4312,6 +4145,7 @@ class DetailsPage extends StatefulWidget {
 class _DetailsPageState extends State<DetailsPage> {
   bool isFavorite = false;
   bool seasonsLoading = false;
+  bool _showEpisodeImages = true;
   double myRating = 0;
   String myReaction = 'none';
   Map<String, dynamic> ratingSummary = {'average': 0.0, 'count': 0, 'likes': 0, 'dislikes': 0};
@@ -4326,7 +4160,10 @@ class _DetailsPageState extends State<DetailsPage> {
   void initState() {
     super.initState();
     _loadFavoriteState();
-    if (widget.isSeries) _loadSeasons();
+    if (widget.isSeries) {
+      unawaited(_loadEpisodeImagePreference());
+      unawaited(_loadSeasons());
+    }
   }
 
   Future<void> _loadFavoriteState() async {
@@ -4432,10 +4269,26 @@ class _DetailsPageState extends State<DetailsPage> {
           .whereType<Map>().map((m)=>Map<String,dynamic>.from(m)).toList()
           ..sort((x,y)=>((x['_groupOrder'] as num?)?.toInt()??0).compareTo((y['_groupOrder'] as num?)?.toInt()??0));
         final groups=<int,Map<String,dynamic>>{};
+        final memberIds=members.map((m)=>valueOf(m['id'])).where((id)=>id.isNotEmpty).toSet().toList();
+        final seasonsBySeries=<String,List<Map<String,dynamic>>>{};
+        for(var start=0;start<memberIds.length;start+=50){
+          final end=(start+50).clamp(0,memberIds.length).toInt();
+          for(var offset=0;;offset+=500){
+            final page=await AuthService.client.from('seasons').select()
+                .inFilter('series_id',memberIds.sublist(start,end))
+                .order('series_id').order('season_number').order('id')
+                .range(offset,offset+499);
+            for(final row in page){
+              final record=Map<String,dynamic>.from(row);
+              seasonsBySeries.putIfAbsent(valueOf(record['series_id']),()=>[]).add(record);
+            }
+            if(page.length<500)break;
+          }
+        }
         for(final member in members){
           final seriesId=valueOf(member['id']);
           if(seriesId.isEmpty)continue;
-          final rows=await SupabaseService.getSeasons(seriesId);
+          final rows=seasonsBySeries[seriesId]??<Map<String,dynamic>>[];
           final order=(member['_groupOrder'] as num?)?.toInt()??groups.length+1;
           final label=valueOf(member['_groupLabel'],'الموسم $order');
           final explicit=int.tryParse(RegExp(r'(?:الموسم|season)\s*(\d+)',caseSensitive:false).firstMatch(label)?.group(1)??'');
@@ -4472,7 +4325,7 @@ class _DetailsPageState extends State<DetailsPage> {
           .compareTo(int.tryParse(y['season_number']?.toString()??'')??999999));
       }
       if(!mounted)return;
-      setState(() { seasons=loaded;selectedSeasonId=loaded.isNotEmpty?loaded.first['id']?.toString():null; });
+      setState(() { seasons=loaded;seasonsLoading=false;selectedSeasonId=loaded.isNotEmpty?loaded.first['id']?.toString():null; });
       if(loaded.isNotEmpty)await _loadEpisodesForSeason(loaded.first);
     }catch(e){
       if(!mounted)return;setState(() { seasonsError=e.toString(); });
@@ -4966,74 +4819,117 @@ class _DetailsPageState extends State<DetailsPage> {
     ));
   }
 
+  Future<void> _loadEpisodeImagePreference() async {
+    final prefs = await SharedPreferences.getInstance();
+    if (mounted) setState(() => _showEpisodeImages = prefs.getBool('shamtv_episode_images') ?? true);
+  }
+
   Widget _seriesEpisodesSection() {
-    Map<String, dynamic>? selected;
+    final selectedId = selectedSeasonId ?? '';
+    Map<String, dynamic>? selectedSeason;
     for (final season in seasons) {
-      if (season['id']?.toString() == selectedSeasonId) { selected = season; break; }
+      if (valueOf(season['id']) == selectedId) { selectedSeason = season; break; }
     }
-    final sid = selectedSeasonId ?? '';
-    final episodes = _episodesBySeason[sid] ?? const <Map<String, dynamic>>[];
-    final loading = _loadingEpisodeSeasons.contains(sid);
-    final error = _episodeSeasonErrors[sid];
-    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      Text(appText('المواسم والحلقات', 'Seasons & Episodes', 'Sezonlar ve Bölümler'),
-        style: TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.bold)),
-      const SizedBox(height: 8),
-      if (seasonsLoading)
-        SizedBox(height: 260, child: Center(child: CircularProgressIndicator(color: gold)))
-      else if (seasonsError != null)
-        Text('تعذر تحميل المواسم: $seasonsError', style: const TextStyle(color: Colors.redAccent))
-      else if (seasons.isEmpty)
-        Text(appText('لا توجد مواسم منشورة حالياً', 'No seasons published yet', 'Henüz sezon yayınlanmadı'),
-          style: const TextStyle(color: Colors.white70))
+    final selected = selectedSeason;
+    final episodes = _episodesBySeason[selectedId] ?? const <Map<String, dynamic>>[];
+    final loadingEpisodes = _loadingEpisodeSeasons.contains(selectedId);
+    final episodeError = _episodeSeasonErrors[selectedId];
+    final backdrop = valueOf(widget.item['backdrop_url']);
+    final image = backdrop.isNotEmpty ? backdrop : valueOf(widget.item['poster_url']);
+    final showImage = _showEpisodeImages && image.isNotEmpty;
+    final landscape = MediaQuery.of(context).orientation == Orientation.landscape;
+    final cardWidth = showImage ? (landscape ? 138.0 : 150.0) : 94.0;
+    final imageHeight = showImage ? cardWidth * 9 / 16 : 48.0;
+
+    if (seasonsLoading && seasons.isEmpty) {
+      return SizedBox(height: 100, child: Center(child: CircularProgressIndicator(color: gold)));
+    }
+    if (seasonsError != null && seasons.isEmpty) {
+      return TextButton.icon(onPressed: _loadSeasons,
+        icon: Icon(Icons.refresh, color: gold), label: Text(appText('تعذر تحميل المواسم، إعادة المحاولة', 'Could not load seasons. Retry', 'Sezonlar yüklenemedi. Tekrar dene')));
+    }
+    if (seasons.isEmpty) {
+      return Padding(padding: const EdgeInsets.symmetric(vertical: 14),
+        child: Text(appText('لا توجد مواسم منشورة حالياً', 'No seasons published yet', 'Henüz sezon yayınlanmadı'), style: const TextStyle(color: Colors.white70)));
+    }
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Row(children: [
+        Expanded(child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          decoration: BoxDecoration(color: panel, borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: Colors.white12)),
+          child: DropdownButtonHideUnderline(child: DropdownButton<String>(
+            isExpanded: true,
+            value: selected == null ? null : selectedId,
+            hint: Text(appText('اختر الموسم', 'Select season', 'Sezon seç')),
+            menuMaxHeight: 340,
+            dropdownColor: panel,
+            icon: Icon(Icons.keyboard_arrow_down, color: gold),
+            style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600),
+            items: seasons.map((season) {
+              final n = valueOf(season['season_number']);
+              final label = valueOf(season['name'], appText('الموسم $n', 'Season $n', 'Sezon $n'));
+              return DropdownMenuItem<String>(
+                value: valueOf(season['id']),
+                child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis));
+            }).toList(),
+            onChanged: (id) {
+              if (id == null) return;
+              final season = seasons.firstWhere((s) => valueOf(s['id']) == id);
+              unawaited(_loadEpisodesForSeason(season));
+            },
+          )),
+        )),
+        const SizedBox(width: 10),
+        IconButton.outlined(
+          tooltip: isFavorite ? appText('إزالة من المفضلة', 'Remove favorite', 'Favorilerden kaldır') : appText('إضافة للمفضلة', 'Add favorite', 'Favorilere ekle'),
+          onPressed: _toggleFavorite,
+          icon: Icon(isFavorite ? Icons.favorite : Icons.favorite_border, color: isFavorite ? gold : Colors.white)),
+      ]),
+      const SizedBox(height: 12),
+      if (loadingEpisodes)
+        SizedBox(height: imageHeight + 32, child: Center(child: CircularProgressIndicator(color: gold)))
+      else if (episodeError != null)
+        TextButton.icon(
+          onPressed: selected == null ? null : () => _loadEpisodesForSeason(selected),
+          icon: Icon(Icons.refresh, color: gold),
+          label: Text(appText('تعذر تحميل الحلقات، إعادة المحاولة', 'Could not load episodes. Retry', 'Bölümler yüklenemedi. Tekrar dene')))
+      else if (episodes.isEmpty)
+        Padding(padding: const EdgeInsets.symmetric(vertical: 16), child: Text(
+          selected == null ? appText('اختر موسماً', 'Select a season', 'Sezon seçin') :
+          appText('لا توجد حلقات منشورة', 'No published episodes', 'Yayınlanmış bölüm yok'),
+          style: const TextStyle(color: Colors.white70)))
       else
-        Container(height: (MediaQuery.sizeOf(context).height - MediaQuery.paddingOf(context).vertical - kToolbarHeight - 36).clamp(200.0, 390.0).toDouble(), clipBehavior: Clip.antiAlias,
-          decoration: BoxDecoration(color: panel, borderRadius: BorderRadius.circular(12), border: Border.all(color: Colors.white10)),
-          child: Row(children: [
-            SizedBox(width: 132, child: Column(children: [
-              Padding(padding: const EdgeInsets.all(9), child: Text(appText('المواسم', 'Seasons', 'Sezonlar'),
-                style: TextStyle(color: gold, fontWeight: FontWeight.bold))),
-              const Divider(height: 1, color: Colors.white12),
-              Expanded(child: ListView.separated(primary: false, padding: const EdgeInsets.fromLTRB(7, 7, 7, 24), itemCount: seasons.length,
-                separatorBuilder: (_, __) => const SizedBox(height: 6),
-                itemBuilder: (context, index) {
-                  final season = seasons[index]; final id = season['id']?.toString() ?? '';
-                  final active = id == selectedSeasonId;
-                  final name = valueOf(season['name'], appText('الموسم ${season['season_number']}', 'Season ${season['season_number']}', 'Sezon ${season['season_number']}'));
-                  final group = valueOf(season['_groupLabel']);
-                  return Material(color: active ? gold.withOpacity(0.18) : Colors.white.withOpacity(0.035),
-                    borderRadius: BorderRadius.circular(8), child: InkWell(borderRadius: BorderRadius.circular(8),
-                      onTap: () => _loadEpisodesForSeason(season),
-                      child: Padding(padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 11),
-                        child: Text(group.isEmpty ? name : '$group\n$name', textAlign: TextAlign.center, maxLines: 3,
-                          overflow: TextOverflow.ellipsis, style: TextStyle(color: active ? gold : Colors.white, fontSize: 11,
-                            fontWeight: active ? FontWeight.bold : FontWeight.normal)))));
-                })),
-            ])),
-            const VerticalDivider(width: 1, color: Colors.white12),
-            Expanded(child: Column(children: [
-              Padding(padding: const EdgeInsets.all(9), child: Text(selected == null ? appText('الحلقات', 'Episodes', 'Bölümler') :
-                valueOf(selected['name'], appText('الموسم ${selected['season_number']}', 'Season ${selected['season_number']}', 'Sezon ${selected['season_number']}')),
-                maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold))),
-              const Divider(height: 1, color: Colors.white12),
-              Expanded(child: loading ? Center(child: CircularProgressIndicator(color: gold))
-                : error != null ? const Center(child: Text('تعذر تحميل الحلقات', style: TextStyle(color: Colors.redAccent)))
-                : episodes.isEmpty ? Center(child: Text(selected == null ? appText('اختر موسماً', 'Select a season', 'Sezon seçin') :
-                    appText('لا توجد حلقات منشورة', 'No published episodes', 'Yayınlanmış bölüm yok'), style: const TextStyle(color: Colors.white60)))
-                : ListView.separated(primary: false, padding: const EdgeInsets.fromLTRB(7, 7, 7, 24), itemCount: episodes.length,
-                  separatorBuilder: (_, __) => const SizedBox(height: 5),
-                  itemBuilder: (context, index) {
-                    final ep = episodes[index]; final number = ep['episode_number']?.toString() ?? '${index + 1}';
-                    return Material(color: Colors.white.withOpacity(0.045), borderRadius: BorderRadius.circular(8),
-                      child: InkWell(borderRadius: BorderRadius.circular(8),
-                        onTap: selected == null ? null : () => _playSeasonEpisode(ep, episodes, index, selected!),
-                        child: Padding(padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
-                          child: Row(children: [Icon(Icons.play_circle_outline, color: gold, size: 20), const SizedBox(width: 6),
-                            Expanded(child: Text(valueOf(ep['title'], 'الحلقة $number'), maxLines: 2, overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(color: Colors.white, fontSize: 11)))]))));
-                  })),
-            ])),
-          ])),
+        SizedBox(height: imageHeight + 33, child: ListView.separated(
+          key: ValueKey('season-episodes-$selectedId-$showImage'),
+          primary: false, scrollDirection: Axis.horizontal,
+          padding: const EdgeInsets.only(bottom: 3),
+          itemCount: episodes.length,
+          separatorBuilder: (_, __) => const SizedBox(width: 8),
+          itemBuilder: (context, index) {
+            final episode = episodes[index];
+            final number = valueOf(episode['episode_number'], '${index + 1}');
+            return SizedBox(width: cardWidth, child: Material(
+              color: panel, borderRadius: BorderRadius.circular(10), clipBehavior: Clip.antiAlias,
+              child: InkWell(
+                onTap: () => _playSeasonEpisode(episode, episodes, index, selected!),
+                child: Column(children: [
+                  SizedBox(height: imageHeight, width: cardWidth, child: Stack(
+                    fit: StackFit.expand, children: [
+                      if (showImage)
+                        Image.network(image, fit: backdrop.isNotEmpty ? BoxFit.cover : BoxFit.contain,
+                          cacheWidth: 384, errorBuilder: (_, __, ___) => ColoredBox(color: panel)),
+                      if (showImage) const ColoredBox(color: Colors.black26),
+                      Center(child: Icon(Icons.play_circle_fill, color: showImage ? Colors.white : gold, size: 29)),
+                    ])),
+                  Expanded(child: Center(child: Text(appText('الحلقة $number', 'Episode $number', 'Bölüm $number'),
+                    maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w600)))),
+                ]),
+              ),
+            ));
+          },
+        )),
+      const SizedBox(height: 18),
     ]);
   }
 
@@ -5061,7 +4957,7 @@ class _DetailsPageState extends State<DetailsPage> {
             onPressed: () => Navigator.of(context).popUntil((route) => route.isFirst),
             icon: Icon(Icons.home_rounded, color: gold),
           ),
-          IconButton(tooltip: isFavorite ? 'إزالة من المفضلة' : 'إضافة للمفضلة',
+          if (!isSeries) IconButton(tooltip: isFavorite ? 'إزالة من المفضلة' : 'إضافة للمفضلة',
             onPressed: _toggleFavorite,
             icon: Icon(isFavorite ? Icons.favorite : Icons.favorite_border, color: isFavorite ? gold : Colors.white)),
         ]),
@@ -5126,19 +5022,18 @@ class _DetailsPageState extends State<DetailsPage> {
                                   physics: const BouncingScrollPhysics(),
                                   child: Padding(
                                     padding: const EdgeInsets.only(right: 6, bottom: 8),
-                                    child: information,
+                                    child: isSeries
+                                        ? Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                                            _seriesEpisodesSection(), information,
+                                          ])
+                                        : information,
                                   ),
                                 ),
                               ),
                               const SizedBox(height: 12),
                               if (item['_isSimilarGroup'] == true && !isSeries)
                                 Expanded(flex: 6, child: SingleChildScrollView(child: _similarGroupMembersSection()))
-                              else if (isSeries)
-                                Expanded(flex: 6, child: SingleChildScrollView(
-                                  physics: const BouncingScrollPhysics(),
-                                  child: _seriesEpisodesSection(),
-                                ))
-                              else
+                              else if (!isSeries)
                                 Align(
                                   alignment: Alignment.centerRight,
                                   child: SizedBox(
@@ -5161,10 +5056,13 @@ class _DetailsPageState extends State<DetailsPage> {
                   Padding(
                     padding: const EdgeInsets.fromLTRB(12, 10, 12, 18),
                     child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                      if (item['_isSimilarGroup'] == true) ...[
+                      if (isSeries) ...[
+                        _seriesEpisodesSection(),
+                        information,
+                      ] else if (item['_isSimilarGroup'] == true) ...[
                         information,
                         const SizedBox(height: 20),
-                        if (isSeries) _seriesEpisodesSection() else _similarGroupMembersSection(),
+                        _similarGroupMembersSection(),
                       ] else ...[
                         if (!isSeries) ...[
                           _moviePlaySection(item, title, isChannel: isChannel),

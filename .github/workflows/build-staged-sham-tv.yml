@@ -3,8 +3,8 @@ name: Build staged SHAM TV APK (no release)
 on:
   push:
     branches:
-      - work/shamtv-catalog-regular-20261222
-      - work/shamtv-catalog-plus-20261222
+      - work/shamtv-home-regular-20261222
+      - work/shamtv-home-plus-20261222
     paths:
       - '.github/workflows/build-staged-sham-tv.yml'
       - 'lib/xtream_import.dart'
@@ -87,10 +87,10 @@ jobs:
           VERSION="$(sed -n 's/^version: *//p' pubspec.yaml | tr -d '[:space:]')"
           VERSION_NAME="${VERSION%%+*}"
           case "${GITHUB_REF_NAME}" in
-            work/shamtv-catalog-regular-20261222)
-              APP=SHAM-TV; PACKAGE_ID=com.shamtv.app; BUILD_NUMBER=293 ;;
-            work/shamtv-catalog-plus-20261222)
-              APP=SHAM-TV-Plus; PACKAGE_ID=com.shamtv.landscape; BUILD_NUMBER=468 ;;
+            work/shamtv-home-regular-20261222)
+              APP=SHAM-TV; PACKAGE_ID=com.shamtv.app; BUILD_NUMBER=294 ;;
+            work/shamtv-home-plus-20261222)
+              APP=SHAM-TV-Plus; PACKAGE_ID=com.shamtv.landscape; BUILD_NUMBER=469 ;;
             *) echo "Refusing to build an unexpected branch"; exit 1 ;;
           esac
           test -n "$VERSION_NAME"
