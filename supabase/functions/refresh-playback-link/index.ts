@@ -37,6 +37,7 @@ function validateUrl(raw: string): URL {
   if (!["http:", "https:"].includes(url.protocol) || url.username || url.password ||
       (url.port && !["80", "443"].includes(url.port))) throw new Error("رابط المصدر غير صالح");
   const host = url.hostname.toLowerCase();
+  if (host === "http" || host === "https") throw new Error("رابط مشوّه");
   if (host === "localhost" || host.endsWith(".localhost") || host === "0.0.0.0" || host === "::1" ||
       /^127\./.test(host) || /^10\./.test(host) || /^192\.168\./.test(host) || /^172\.(1[6-9]|2\d|3[01])\./.test(host)) {
     throw new Error("تم رفض عنوان شبكة محلية");
@@ -354,12 +355,22 @@ async function probeMovieMedia(urlValue: string, referer?: string): Promise<bool
         continue;
       }
       const mime = (response.headers.get("content-type") || "").toLowerCase();
-      if (!response.ok || !response.body || !/^(video\/|application\/(?:vnd\.apple\.mpegurl|x-mpegurl|dash\+xml))/.test(mime)) {
+      if (!response.ok || !response.body || /^(text\/html|application\/json)/.test(mime)) {
         await response.body?.cancel().catch(()=>{});
         return false;
       }
       const reader = response.body.getReader();
-      try { const chunk = await reader.read(); return !chunk.done && Boolean(chunk.value?.length); }
+      try {
+        const chunk = await reader.read();
+        const bytes = chunk.value;
+        if (chunk.done || !bytes?.length) return false;
+        const head = new TextDecoder().decode(bytes.slice(0,256)).trimStart();
+        if (/^(?:<!doctype html|<html|<head|<body)/i.test(head)) return false;
+        return /^(video\/|application\/(?:vnd\.apple\.mpegurl|x-mpegurl|dash\+xml))/.test(mime) ||
+          (bytes.length>=8 && String.fromCharCode(...bytes.slice(4,8))==="ftyp") ||
+          head.startsWith("#EXTM3U") || /^(?:<\?xml[^>]*>\s*)?<MPD\b/i.test(head) ||
+          (bytes.length>=4 && bytes[0]===0x1a && bytes[1]===0x45 && bytes[2]===0xdf && bytes[3]===0xa3);
+      }
       finally { await reader.cancel().catch(()=>{}); }
     }
   } catch {}
@@ -367,7 +378,7 @@ async function probeMovieMedia(urlValue: string, referer?: string): Promise<bool
 }
 async function pickVerifiedMovieSources<T extends {url:string;name:string;referer?:string}>(sources:T[], pageUrl:string):Promise<T[]> {
   const unique = [...new Map(sources.map(s=>[s.url,s])).values()];
-  if (unique.length < 3) return [];
+  if (!unique.length) return [];
   const verified:T[]=[];
   for(let offset=0;offset<Math.min(unique.length,12) && verified.length<3;offset+=4) {
     const group=unique.slice(offset,offset+4);
@@ -487,10 +498,13 @@ Deno.serve(async (req: Request) => {
         return json({ success: false, refreshed: false, reason: "no_healthy_new_sources", newServers: [], servers: [] });
       }
 
-      // Only cap films when three distinct media responses were confirmed.
+      // Cap films at up to three distinct independently verified media responses.
       const verifiedMovieSources = contentType === "movie"
         ? await pickVerifiedMovieSources(healthyCandidates.map(item=>item.candidate),sourcePageUrl) : [];
-      const selectedCandidates = verifiedMovieSources.length === 3
+      if (contentType === "movie" && !verifiedMovieSources.length) {
+        return json({success:false,refreshed:false,reason:"no_verified_movie_media",newServers:[],servers:[]});
+      }
+      const selectedCandidates = contentType === "movie"
         ? healthyCandidates.filter(item=>verifiedMovieSources.some(source=>source.url===item.candidate.url))
         : healthyCandidates;
       const rotateOnly = body.rotateOnly === true;
@@ -504,7 +518,7 @@ Deno.serve(async (req: Request) => {
             .insert({
               [foreignKey]: contentId,
               source_page_url: sourcePageUrl,
-              server_name: candidate.name || "السيرفر الجديد",
+              server_name: contentType==="movie" ? "S"+(index+1) : candidate.name || "السيرفر الجديد",
               stream_url: candidate.url,
               user_agent: "Mozilla/5.0 (Linux; Android 10) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36",
               referer: candidate.referer || sourcePageUrl,
@@ -517,7 +531,7 @@ Deno.serve(async (req: Request) => {
           if (!inserted?.id) throw new Error("لم يتم التحقق من حفظ السيرفر البديل");
           saved = inserted;
           addedServers++;
-        } else if (rotateOnly && String(known.source_page_url || '').trim() === sourcePageUrl &&
+         } else if ((rotateOnly || contentType==="movie") && String(known.source_page_url || '').trim() === sourcePageUrl &&
             !String(known.source_id || '').trim() && !String(known.source_key || '').trim()) {
           const nextSortOrder = index + 1;
           const { error: rotateError } = await db.from("playback_servers").update({
@@ -525,6 +539,7 @@ Deno.serve(async (req: Request) => {
             source_page_url: sourcePageUrl,
             referer: candidate.referer || sourcePageUrl,
             sort_order: nextSortOrder,
+            ...(contentType==="movie"?{server_name:"S"+nextSortOrder}:{}),
           }).eq("id", known.id).eq(foreignKey, contentId);
           if (rotateError) throw rotateError;
           saved = {
@@ -551,7 +566,7 @@ Deno.serve(async (req: Request) => {
       if (!finalRows.length || finalRows.length !== savedRows.length) throw new Error("لم يتم التحقق من حفظ جميع السيرفرات البديلة");
 
       let removedOldServers = 0;
-      if (contentType !== "movie" || verifiedMovieSources.length === 3) {
+      if (contentType !== "movie" || verifiedMovieSources.length > 0) {
         // Delete the entire stale set owned by this exact source only after
         // every replacement has been saved and read back successfully.
         // Manual links and DRM/license-protected rows are preserved.
@@ -649,21 +664,24 @@ Deno.serve(async (req: Request) => {
       const orderedManaged = [...healthyManaged].sort((a,b)=>
         Number(b.id===preserveServerId)-Number(a.id===preserveServerId) ||
         (a.sort_order??0)-(b.sort_order??0));
-      const selectedHealthy = contentType==="movie" && orderedManaged.length>3
+      const selectedHealthy = contentType==="movie"
         ? await pickVerifiedMovieSources(orderedManaged.map(row=>({url:row.stream_url,name:row.server_name||"",referer:row.referer||undefined})),sourcePageUrl) : [];
-      // Keep the currently playing server even when its URL cannot be verified by the backend.
-      const keptHealthy = selectedHealthy.length===3
-        ? orderedManaged.filter(row=>selectedHealthy.some(source=>source.url===row.stream_url)).slice(0,3) : [];
-      const mayTrimHealthy = keptHealthy.length===3 &&
-        (!orderedManaged.some(row=>row.id===preserveServerId) || keptHealthy.some(row=>row.id===preserveServerId));
+      const keptHealthy = selectedHealthy.map(source=>orderedManaged.find(row=>row.stream_url===source.url)!).filter(Boolean);
+      const current = orderedManaged.find(row=>row.id===preserveServerId);
+      // Retain the current playback as a fallback, but never authorize deletion solely from a client claim.
+      if (keptHealthy.length && current && !keptHealthy.some(row=>row.id===current.id)) {
+        const sameUrl=keptHealthy.findIndex(row=>row.stream_url===current.stream_url);
+        if(sameUrl>=0) keptHealthy.splice(sameUrl,1);
+        else if (keptHealthy.length===3) keptHealthy.pop();
+        keptHealthy.unshift(current);
+      }
+      const mayTrimHealthy = contentType==="movie" && selectedHealthy.length>0;
       const excessHealthy = mayTrimHealthy
         ? orderedManaged.filter(row=>!keptHealthy.some(keep=>keep.id===row.id)) : [];
-      const staleIds = failedEligible
-        .filter(failed => healthyReplacements.some(replacement =>
-          replacement.id !== failed.id && replacement.stream_url !== failed.stream_url))
-        .map(server => server.id);
-      if (mayTrimHealthy) staleIds.push(...excessHealthy.map(server=>server.id));
-
+      const staleIds = contentType==="movie"
+        ? (mayTrimHealthy ? [...new Set([...failedEligible,...excessHealthy].map(row=>row.id))] : [])
+        : failedEligible.filter(failed=>healthyReplacements.some(replacement=>
+            replacement.id!==failed.id && replacement.stream_url!==failed.stream_url)).map(row=>row.id);
       if (staleIds.length) {
         const staleUrls = new Set([...failedEligible,...excessHealthy]
           .filter(server => staleIds.includes(server.id))
@@ -733,16 +751,19 @@ Deno.serve(async (req: Request) => {
 
     const oldUrls = new Set((oldManaged || []).map((row: any) => String(row.stream_url || "")));
     const verifiedMovieSources = contentType==="movie" ? await pickVerifiedMovieSources(inspected.sources,sourcePageUrl) : [];
-    const sources = verifiedMovieSources.length===3 ? verifiedMovieSources : inspected.sources;
+    if (contentType==="movie" && !verifiedMovieSources.length) {
+      return json({success:false,refreshed:false,reason:"no_verified_movie_media",servers:[]});
+    }
+    const sources = contentType==="movie" ? verifiedMovieSources : inspected.sources;
     const sourceUrls = new Set(sources.map(source => source.url));
 
     // Save newly discovered links first. If this fails, no old managed link is deleted.
     const inserts = sources.filter(source => !oldUrls.has(source.url)).map((source, index) => ({
       [foreignKey]: contentId,
       source_page_url: sourcePageUrl,
-      server_name: source.name || ("السيرفر " + (index + 1)),
+      server_name: contentType==="movie" ? "S"+(index+1) : source.name || ("السيرفر " + (index + 1)),
       stream_url: source.url,
-      sort_order: index,
+      sort_order: contentType==="movie" ? index+1 : index,
       is_active: true,
     }));
     if (inserts.length) {
@@ -760,8 +781,8 @@ Deno.serve(async (req: Request) => {
       const { error } = await db.from("playback_servers").update({
         is_active: true,
         source_page_url: sourcePageUrl,
-        sort_order: index,
-        server_name: sources[index].name || ("السيرفر " + (index + 1)),
+        sort_order: contentType==="movie" ? index+1 : index,
+        server_name: contentType==="movie" ? "S"+(index+1) : sources[index].name || ("السيرفر " + (index + 1)),
       }).eq("id", old.id);
       if (error) throw error;
     }
@@ -779,12 +800,13 @@ Deno.serve(async (req: Request) => {
       .eq(foreignKey, contentId).eq("source_page_url", sourcePageUrl).eq("is_active", true)
       .order("sort_order", { ascending: true });
     if (serverReadError) throw serverReadError;
-    if (!verifiedServers?.length) throw new Error("لم يتم حفظ أي رابط مشاهدة صالح");
+    if (!verifiedServers?.length || (contentType==="movie" && !sources.every(source=>verifiedServers.some(row=>row.stream_url===source.url)))) throw new Error("لم يتم حفظ جميع روابط المشاهدة الصالحة");
 
     // Delete only stale rows owned by this exact source page, and only after
     // the replacement links and the content's primary URL were saved/read back.
-    const staleIds = (contentType!=="movie" || verifiedMovieSources.length===3 ? (oldManaged || []) : [])
-      .filter((row: any) => !sourceUrls.has(String(row.stream_url || "")) &&
+    const keepMovieIds = new Set(sources.map(source=>(verifiedServers || []).find(row=>row.stream_url===source.url)?.id).filter(Boolean));
+    const staleIds = (contentType!=="movie" || verifiedMovieSources.length>0 ? (oldManaged || []) : [])
+      .filter((row: any) => (!sourceUrls.has(String(row.stream_url || "")) || (contentType==="movie" && !keepMovieIds.has(row.id))) &&
         !String(row.source_id || '').trim() && !String(row.source_key || '').trim() &&
         !String(row.drm_key || '').trim() && !String(row.license_url || '').trim())
       .map((row: any) => row.id);
