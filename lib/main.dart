@@ -1,4 +1,5 @@
 import 'network_protection.dart';
+import 'poster_badge.dart';
 import 'sham_youtube_video.dart';
 import 'live_server_editor.dart';
 import 'live_request_parser.dart';
@@ -753,7 +754,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   Color get bottomNavSecondaryText => AppTheme.sectionColor('bottomNavigation', 'secondaryText');
 
   // إعداد إظهار أو إخفاء شارة التصنيف
-  bool showCategoryBadge = true;
+  PosterBadgeMode posterBadgeMode = PosterBadgeMode.category;
   int homeMoviesStripCount = 5;
   int homeSeriesStripCount = 5;
 
@@ -939,8 +940,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       final value = result?['setting_value'];
 
       setState(() {
-        showCategoryBadge = value == true ||
-            value.toString().toLowerCase() == 'true';
+        posterBadgeMode = PosterBadgeMode.fromSetting(value);
       });
     } catch (_) {
       // في حال فشل الاتصال يبقى الإعداد السابق كما هو.
@@ -1215,7 +1215,6 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     required bool isSeries,
   }) {
     final poster = valueOf(item['poster_url']);
-    final category = valueOf(item['category']);
 
     return GestureDetector(
       onTap: () => openDetails(item, isSeries: isSeries),
@@ -1235,31 +1234,10 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                   children: [
                     posterImage(poster),
 
-                    // إظهار التصنيف فوق البوستر حسب إعداد الإدارة
-                    if (showCategoryBadge &&
-                        category.trim().isNotEmpty)
-                      Positioned(
-                        top: 8,
-                        right: 8,
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 9,
-                            vertical: 5,
-                          ),
-                          decoration: BoxDecoration(
-                            color: homeBadge,
-                            borderRadius: BorderRadius.circular(7),
-                          ),
-                          child: Text(
-                            category,
-                            style: TextStyle(
-                              color: homeText,
-                              fontSize: 10,
-                              fontWeight: FontWeight.bold,
-                            ),
-                          ),
-                        ),
-                      ),
+                    PosterCornerBadge(
+                      mode: posterBadgeMode, item: item,
+                      categoryBackground: homeBadge, categoryText: homeText,
+                    ),
                   ],
                 ),
               ),
@@ -1978,6 +1956,7 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
   bool _searchFocused = false;
   String? selectedPackageId;
   int gridColumns = 5;
+  PosterBadgeMode posterBadgeMode = PosterBadgeMode.category;
   int _packagePageIndex = 0;
   double titleFontSize = 12;
   double posterScale = 1.0;
@@ -2038,6 +2017,7 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
           .select('setting_key,setting_value')
           .inFilter('setting_key', [
             key,
+            'show_category_badge',
             widget.contentType == 'movie'
                 ? 'movies_title_font_size_sham_tv_plus'
                 : 'series_title_font_size_sham_tv_plus',
@@ -2048,9 +2028,12 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
       int? columns;
       double? fontSize;
       double? savedPosterScale;
+      PosterBadgeMode? savedBadgeMode;
       for (final row in rows) {
         final settingKey = row['setting_key']?.toString();
-        if (settingKey == key) {
+        if (settingKey == 'show_category_badge') {
+          savedBadgeMode = PosterBadgeMode.fromSetting(row['setting_value']);
+        } else if (settingKey == key) {
           columns = int.tryParse(row['setting_value']?.toString() ?? '');
         } else if (settingKey?.endsWith('_title_font_size_sham_tv_plus') == true) {
           fontSize = double.tryParse(row['setting_value']?.toString() ?? '');
@@ -2060,6 +2043,7 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
       }
       if (mounted) {
         setState(() {
+          if (savedBadgeMode != null) posterBadgeMode = savedBadgeMode!;
           if (columns != null) gridColumns = columns!.clamp(2, 6).toInt();
           if (fontSize != null) titleFontSize = fontSize!.clamp(9, 18).toDouble();
           if (savedPosterScale != null) posterScale = savedPosterScale!.clamp(0.35, 2.0).toDouble();
@@ -2475,7 +2459,8 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
         width: displayWidth,
         child: AspectRatio(
           aspectRatio: 0.68,
-          child: url.isEmpty
+          child: Stack(fit: StackFit.expand, children: [
+            url.isEmpty
               ? Container(
                   color: sectionPanel,
                   child: Icon(Icons.movie, color: sectionPrimary, size: 28),
@@ -2488,6 +2473,9 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
                     child: Icon(Icons.movie, color: sectionPrimary, size: 28),
                   ),
                 ),
+            PosterCornerBadge(mode: posterBadgeMode, item: item,
+              categoryBackground: sectionBadge, categoryText: sectionText),
+          ]),
         ),
       ),
     );
