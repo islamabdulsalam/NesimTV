@@ -17,36 +17,36 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
-      PLUS_PROMOTION_SHA: 'eb1a68b70371848b28145332606efcb6b2127acd'
+      PLUS_PROMOTION_SHA: '237c2762175f521ee5d71ba6fef7aae40bdfcd4d'
     steps:
       - name: Download already tested regular build
         uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: '50874491862'
-          name: SHAM-TV-1.0.1-291-test
+          run-id: '50972183898'
+          name: SHAM-TV-1.0.1-292-test
           path: staged/regular
       - name: Download already tested Plus build
         uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: '50874481538'
-          name: SHAM-TV-Plus-1.0.1-461-test
+          run-id: '50972186342'
+          name: SHAM-TV-Plus-1.0.1-465-test
           path: staged/plus
       - name: Verify original APK hashes and code revision
         shell: bash
         run: |
           set -euo pipefail
-          cp staged/regular/SHAM-TV-1.0.1-291.apk SHAM-TV.apk
-          cp staged/plus/SHAM-TV-Plus-1.0.1-461.apk SHAM-TV-Plus.apk
-          printf '%s\n' 'cc5f5b147bb8fff0a6cf84d1de9b5c8432131c2eea7b30a7e620f89feb9847db  SHAM-TV.apk' 'f8009d3e0bf99d8f2530a96dfdf60f6c14d3c3ef4029a1030745d9e755fdf9f6  SHAM-TV-Plus.apk' | sha256sum --check
+          cp staged/regular/SHAM-TV-1.0.1-292.apk SHAM-TV.apk
+          cp staged/plus/SHAM-TV-Plus-1.0.1-465.apk SHAM-TV-Plus.apk
+          printf '%s\n' '3c55faec33fee9a90209bde49c2086291592f302e5d2bebcbcb39390ae641030  SHAM-TV.apk' '8e2e5fe2dc02ad2263a630e8721ce6607530d89b3fca0fbae1634c4e10f6c513  SHAM-TV-Plus.apk' | sha256sum --check
           test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/variant/sham-tv-landscape" --jq '.object.sha')" = "$PLUS_PROMOTION_SHA"
       - name: Create and publish official releases
         shell: bash
         run: |
           set -euo pipefail
-          REGULAR_TAG='v1.0.1+291'
-          PLUS_TAG='sham-tv-plus-v1.0.1+461'
+          REGULAR_TAG='v1.0.1+292'
+          PLUS_TAG='sham-tv-plus-v1.0.1+465'
           verify_existing() {
             local tag="$1" file="$2" expected="$3"
             if gh release view "$tag" >/dev/null 2>&1; then
@@ -57,9 +57,15 @@ jobs:
               printf '%s  %s\n' "$expected" "$dir/$file" | sha256sum --check
             fi
           }
-          verify_existing "$REGULAR_TAG" SHAM-TV.apk cc5f5b147bb8fff0a6cf84d1de9b5c8432131c2eea7b30a7e620f89feb9847db
+          verify_existing "$REGULAR_TAG" SHAM-TV.apk 3c55faec33fee9a90209bde49c2086291592f302e5d2bebcbcb39390ae641030
+          verify_existing "$PLUS_TAG" SHAM-TV-Plus.apk 8e2e5fe2dc02ad2263a630e8721ce6607530d89b3fca0fbae1634c4e10f6c513
           if ! gh release view "$REGULAR_TAG" >/dev/null 2>&1; then
-            gh release create "$REGULAR_TAG" SHAM-TV.apk --target "$GITHUB_SHA" --draft --title 'SHAM TV 1.0.1 (Build 291)' --notes 'Drag and numeric server ordering; compact live channel editor; Xtream quality matching improvements.'
+            gh release create "$REGULAR_TAG" SHAM-TV.apk --target "$GITHUB_SHA" --draft --title 'SHAM TV 1.0.1 (Build 292)' --notes 'New launcher and splash art; embedded YouTube playback and playlist import; optional network protection and VPN exceptions; server ordering and compact editor.'
+          fi
+          if ! gh release view "$PLUS_TAG" >/dev/null 2>&1; then
+            gh release create "$PLUS_TAG" SHAM-TV-Plus.apk --target "$PLUS_PROMOTION_SHA" --draft --title 'SHAM TV Plus 1.0.1 (Build 465)' --notes 'New launcher and splash art; embedded YouTube playback and playlist import; optional network protection and VPN exceptions; server ordering and compact editor.'
           fi
           gh release edit "$REGULAR_TAG" --draft=false --latest
+          gh release edit "$PLUS_TAG" --draft=false --latest=false
           gh release view "$REGULAR_TAG" --json tagName,isDraft,assets
+          gh release view "$PLUS_TAG" --json tagName,isDraft,assets
