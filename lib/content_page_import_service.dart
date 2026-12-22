@@ -356,8 +356,8 @@ class ContentPageImportService {
 
       final uniqueSources = <String, Map<String, dynamic>>{};
       for (final source in sources) {
-        final sourceUrl = source['url']?.toString() ?? '';
-        if (sourceUrl.isNotEmpty) uniqueSources[sourceUrl] = source;
+        final sourceUrl = _normalizeMalformedSourceUrl(source['url']?.toString() ?? '');
+        if (sourceUrl.isNotEmpty) uniqueSources[sourceUrl] = {...source, 'url': sourceUrl};
       }
       metadata['stream_sources'] = uniqueSources.values.toList();
       metadata['poster_url'] = _resolveImage(uri, metadata['poster_url']?.toString() ?? '');
@@ -640,8 +640,15 @@ class ContentPageImportService {
     }
   }
 
+  static String _normalizeMalformedSourceUrl(String raw) {
+    return raw.trim()
+        .replaceFirstMapped(RegExp(r'^https?://(https?)//', caseSensitive: false),
+            (match) => '${match.group(1)}://')
+        .replaceFirst(RegExp(r'^https?://(?=https?://)', caseSensitive: false), '');
+  }
+
   static Uri _validatedUri(String raw) {
-    final uri = Uri.tryParse(raw.trim());
+    final uri = Uri.tryParse(_normalizeMalformedSourceUrl(raw));
     if (uri == null ||
         (uri.scheme != 'https' && uri.scheme != 'http') ||
         uri.host.isEmpty ||
@@ -650,7 +657,7 @@ class ContentPageImportService {
       throw Exception('أدخل رابط صفحة صحيح يبدأ بـ HTTPS أو HTTP');
     }
     final host = uri.host.toLowerCase();
-    if (host == 'localhost' ||
+    if (host == 'http' || host == 'https' || host == 'localhost' ||
         host.endsWith('.localhost') ||
         host == '0.0.0.0' ||
         host == '::1' ||
@@ -755,7 +762,7 @@ class ContentPageImportService {
         if (urlMatch != null) candidates.add(urlMatch.group(0)!);
       }
       for (final raw in candidates) {
-        final parsed = Uri.tryParse(raw);
+        final parsed = Uri.tryParse(_normalizeMalformedSourceUrl(raw));
         if (parsed == null) continue;
         final target = pageUri.resolveUri(parsed);
         if ((target.scheme != 'http' && target.scheme != 'https') || target.host.isEmpty) continue;
@@ -800,7 +807,7 @@ class ContentPageImportService {
       final match = RegExp(r'''(?:https?://[^\s"'<>]+|/[^\s"'<>]+|\.{1,2}/[^\s"'<>]+)''')
           .firstMatch(cleaned);
       if (match == null) return;
-      final parsed = Uri.tryParse(match.group(0)!);
+      final parsed = Uri.tryParse(_normalizeMalformedSourceUrl(match.group(0)!));
       if (parsed == null) return;
       final target = pageUri.resolveUri(parsed);
       if ((target.scheme != 'http' && target.scheme != 'https') ||
@@ -911,7 +918,7 @@ class ContentPageImportService {
     }) {
       if (raw == null || raw.trim().isEmpty) return;
       final cleaned = raw.trim().replaceAll('&amp;', '&').replaceAll(r'\/', '/');
-      final resolved = Uri.tryParse(cleaned);
+      final resolved = Uri.tryParse(_normalizeMalformedSourceUrl(cleaned));
       if (resolved == null) return;
       final uri = pageUri.resolveUri(resolved);
       if ((uri.scheme != 'http' && uri.scheme != 'https') ||
