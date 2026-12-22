@@ -17,36 +17,36 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
-      PLUS_PROMOTION_SHA: '237c2762175f521ee5d71ba6fef7aae40bdfcd4d'
+      PLUS_PROMOTION_SHA: '7a196d3a94a2c0721d001fdb33b85dfbbe26d4ac'
     steps:
       - name: Download already tested regular build
         uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: '50972183898'
-          name: SHAM-TV-1.0.1-292-test
+          run-id: '50977880236'
+          name: SHAM-TV-1.0.1-293-test
           path: staged/regular
       - name: Download already tested Plus build
         uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: '50972186342'
-          name: SHAM-TV-Plus-1.0.1-465-test
+          run-id: '50977889957'
+          name: SHAM-TV-Plus-1.0.1-468-test
           path: staged/plus
       - name: Verify original APK hashes and code revision
         shell: bash
         run: |
           set -euo pipefail
-          cp staged/regular/SHAM-TV-1.0.1-292.apk SHAM-TV.apk
-          cp staged/plus/SHAM-TV-Plus-1.0.1-465.apk SHAM-TV-Plus.apk
-          printf '%s\n' '3c55faec33fee9a90209bde49c2086291592f302e5d2bebcbcb39390ae641030  SHAM-TV.apk' '8e2e5fe2dc02ad2263a630e8721ce6607530d89b3fca0fbae1634c4e10f6c513  SHAM-TV-Plus.apk' | sha256sum --check
+          cp staged/regular/SHAM-TV-1.0.1-293.apk SHAM-TV.apk
+          cp staged/plus/SHAM-TV-Plus-1.0.1-468.apk SHAM-TV-Plus.apk
+          printf '%s\n' '52898f0b11abe29f14643ba058762319cb2c784dd29cc590262b46a7a928d328  SHAM-TV.apk' '77738fee94df712d53b71744f0be1c89362bed612dd1b714868b12950007ed81  SHAM-TV-Plus.apk' | sha256sum --check
           test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/variant/sham-tv-landscape" --jq '.object.sha')" = "$PLUS_PROMOTION_SHA"
       - name: Create and publish official releases
         shell: bash
         run: |
           set -euo pipefail
-          REGULAR_TAG='v1.0.1+292'
-          PLUS_TAG='sham-tv-plus-v1.0.1+465'
+          REGULAR_TAG='v1.0.1+293'
+          PLUS_TAG='sham-tv-plus-v1.0.1+468'
           verify_existing() {
             local tag="$1" file="$2" expected="$3"
             if gh release view "$tag" >/dev/null 2>&1; then
@@ -57,13 +57,13 @@ jobs:
               printf '%s  %s\n' "$expected" "$dir/$file" | sha256sum --check
             fi
           }
-          verify_existing "$REGULAR_TAG" SHAM-TV.apk 3c55faec33fee9a90209bde49c2086291592f302e5d2bebcbcb39390ae641030
-          verify_existing "$PLUS_TAG" SHAM-TV-Plus.apk 8e2e5fe2dc02ad2263a630e8721ce6607530d89b3fca0fbae1634c4e10f6c513
+          verify_existing "$REGULAR_TAG" SHAM-TV.apk 52898f0b11abe29f14643ba058762319cb2c784dd29cc590262b46a7a928d328
+          verify_existing "$PLUS_TAG" SHAM-TV-Plus.apk 77738fee94df712d53b71744f0be1c89362bed612dd1b714868b12950007ed81
           if ! gh release view "$REGULAR_TAG" >/dev/null 2>&1; then
-            gh release create "$REGULAR_TAG" SHAM-TV.apk --target "$GITHUB_SHA" --draft --title 'SHAM TV 1.0.1 (Build 292)' --notes 'New launcher and splash art; embedded YouTube playback and playlist import; optional network protection and VPN exceptions; server ordering and compact editor.'
+            gh release create "$REGULAR_TAG" SHAM-TV.apk --target "$GITHUB_SHA" --draft --title 'SHAM TV 1.0.1 (Build 293)' --notes 'Faster series package pagination with merged seasons and stable latest-episode order; movie and series content remains visible during refresh.'
           fi
           if ! gh release view "$PLUS_TAG" >/dev/null 2>&1; then
-            gh release create "$PLUS_TAG" SHAM-TV-Plus.apk --target "$PLUS_PROMOTION_SHA" --draft --title 'SHAM TV Plus 1.0.1 (Build 465)' --notes 'New launcher and splash art; embedded YouTube playback and playlist import; optional network protection and VPN exceptions; server ordering and compact editor.'
+            gh release create "$PLUS_TAG" SHAM-TV-Plus.apk --target "$PLUS_PROMOTION_SHA" --draft --title 'SHAM TV Plus 1.0.1 (Build 468)' --notes 'Faster series package pagination with merged seasons and stable latest-episode order; movie and series content remains visible during refresh.'
           fi
           gh release edit "$REGULAR_TAG" --draft=false --latest
           gh release edit "$PLUS_TAG" --draft=false --latest=false
