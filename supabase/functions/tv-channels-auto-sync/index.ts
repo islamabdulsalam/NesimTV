@@ -13,6 +13,11 @@ type PlaylistSource = {
 // playlist can be enabled or paused independently from the admin panel.
 const MAX_CUSTOM_SOURCES = 20;
 
+// Owner-approved language playlists go into one named package.
+const dedicatedBuiltinPackages = new Map<string, string>([
+  ["builtin:hacks-tools:tur", "قنوات تركية"],
+]);
+
 const MAX_PLAYLIST_BYTES = 24 * 1024 * 1024;
 const MAX_CHANNELS_PER_RUN = 6000;
 const MAX_ENTRIES_PER_SOURCE = 2000;
@@ -69,6 +74,7 @@ function qualityLabel(name: string, url: string): string {
   const value = name + " " + url;
   if (/\b8k\b|7680\s*[xX]\s*4320|4320\s*[pPiI]/i.test(value)) return "8K";
   if (/\b4k\b|2160\s*[pPiI]|3840\s*[xX]\s*2160/i.test(value)) return "4K";
+  if (/\bqhd\b|1440\s*[pPiI]|2560\s*[xX]\s*1440/i.test(value)) return "QHD";
   if (/\b(?:uhd|fhd)\b|1080\s*[pPiI]|1920\s*[xX]\s*1080/i.test(value)) return "FHD";
   if (/\bhd\b|720\s*[pPiI]|1280\s*[xX]\s*720/i.test(value)) return "HD";
   if (/\bsd\b|480\s*[pPiI]|576\s*[pPiI]/i.test(value)) return "SD";
@@ -1410,7 +1416,7 @@ async function syncChannels(db: any, runId?: string) {
       source: x.source,
       // Apply the same catalogue policy to every source: Arabic, Turkish,
       // and sports channels from any country; exclude unrelated foreign channels.
-      entries: x.entries.filter(isWantedChannel),
+      entries: x.entries.filter(entry => (x.source.isBuiltin && dedicatedBuiltinPackages.has(x.source.id)) || isWantedChannel(entry)),
     }));
   const websitePlaybackHeaders = new Map<string, { user_agent?: string; referer: string; origin: string }>();
   for (const source of sources) {
@@ -1437,7 +1443,7 @@ async function syncChannels(db: any, runId?: string) {
   for (const result of settledSources) {
     if (!result.source.dbId) continue;
     const effectiveEntries = result.status === "fulfilled"
-      ? result.entries.filter(isWantedChannel)
+      ? result.entries.filter(entry => (result.source.isBuiltin && dedicatedBuiltinPackages.has(result.source.id)) || isWantedChannel(entry))
       : [];
     const entryCount = result.status === "fulfilled" ? effectiveEntries.length : null;
     const previousHash = String((allSourceRows || []).find((row: any) => String(row.id) === result.source.dbId)?.last_content_hash || "");
@@ -1472,7 +1478,7 @@ async function syncChannels(db: any, runId?: string) {
   for (const { entries } of sourceResults) {
     for (const entry of entries) {
       const group = grouped.get(entry.key) || [];
-      if (!group.some(x => x.url === entry.url)) group.push(entry);
+      if (!group.some(x => x.sourceId === entry.sourceId && x.url === entry.url)) group.push(entry);
       grouped.set(entry.key, group);
     }
   }
@@ -1606,7 +1612,7 @@ async function syncChannels(db: any, runId?: string) {
   const sourceServers: any[] = [];
   for (let offset = 0; ; offset += 1000) {
     const { data, error } = await db.from("playback_servers")
-      .select("id,channel_id,source_id,source_seen_at,source_position")
+      .select("id,channel_id,source_id,source_seen_at,source_position,server_name")
       .not("source_id","is",null)
       .order("source_seen_at",{ascending:false,nullsFirst:false})
       .order("source_position",{ascending:false,nullsFirst:false})
@@ -1621,7 +1627,7 @@ async function syncChannels(db: any, runId?: string) {
   for (const server of sourceServers || []) {
     // Never prune a source whose playlist failed to fetch or parse in this run.
     if (!successfullySyncedSourceIds.has(server.source_id)) continue;
-    const groupKey = server.channel_id + "|" + server.source_id + "|" + (String(server.server_name || "").match(/(?:SD|FHD|UHD|4K|8K|HD|غير محددة)/)?.[0] || "غير محددة");
+    const groupKey = server.channel_id + "|" + server.source_id + "|" + (String(server.server_name || "").split(" • ")[1]?.trim() || "غير محددة");
     const group = groupedServers.get(groupKey) || [];
     group.push(server);
     groupedServers.set(groupKey,group);
@@ -1635,10 +1641,17 @@ async function syncChannels(db: any, runId?: string) {
     if (error) throw error;
   }
 
+  const dedicatedSourceIds = new Map(sourceResults
+    .filter(result => result.source.isBuiltin && dedicatedBuiltinPackages.has(result.source.id))
+    .map(result => [result.source.id, dedicatedBuiltinPackages.get(result.source.id)!]));
+  const dedicatedMemberships = new Map<string,Set<string>>();
   const packageDefinitions = new Map<string,number>();
   const memberships = new Map<string,Set<string>>();
   for (const [key, entries] of grouped) {
-    const uniqueStreams = [...new Map(entries.map(e => [e.sourceId + "|" + e.url,e])).values()];
+    const explicitLabels = new Set(entries.map(entry => dedicatedSourceIds.get(entry.sourceId)).filter((label): label is string => Boolean(label)));
+    if (explicitLabels.size) dedicatedMemberships.set(key,explicitLabels);
+    const remaining = entries.filter(entry => !dedicatedSourceIds.has(entry.sourceId));
+    const uniqueStreams = [...new Map(remaining.map(e => [e.sourceId + "|" + e.url,e])).values()];
     // Website-imported channels receive only the package selected by the owner
     // in the per-channel review dialog; do not auto-assign country/category packages.
     if (uniqueStreams.every(e => e.sourceId.startsWith("website:") && !e.sourceId.startsWith("website:gist:"))) {
@@ -1672,6 +1685,33 @@ async function syncChannels(db: any, runId?: string) {
   if (packagesError) throw new Error("package lookup: " + JSON.stringify(packagesError));
   const packageIds = new Map((packages || []).map((x:any)=>[x.name,x.id]));
   const itemRows: Record<string,unknown>[] = [];
+  const dedicatedLabels = [...new Set([...dedicatedMemberships.values()].flatMap(labels => [...labels]))];
+  const dedicatedIds = new Map<string,string>();
+  for (const name of dedicatedLabels) {
+    const {data: existingPackage,error: lookupError} = await db.from("content_packages")
+      .select("id").eq("content_type","channel").eq("name",name).maybeSingle();
+    if (lookupError) throw lookupError;
+    if (existingPackage?.id) {
+      dedicatedIds.set(name,String(existingPackage.id));
+      continue;
+    }
+    const {data: lastPackage,error: orderError} = await db.from("content_packages")
+      .select("sort_order").eq("content_type","channel").order("sort_order",{ascending:false}).limit(1);
+    if (orderError) throw orderError;
+    const sort_order = Number(lastPackage?.[0]?.sort_order || 0) + 1;
+    const {data: created,error: insertError} = await db.from("content_packages")
+      .insert({name,content_type:"channel",sort_order}).select("id").single();
+    if (insertError) throw insertError;
+    dedicatedIds.set(name,String(created.id));
+  }
+  for (const [key,labels] of dedicatedMemberships) {
+    const channelId = channelIds.get(key);
+    if (!channelId) continue;
+    for (const label of labels) {
+      const packageId = dedicatedIds.get(label);
+      if (packageId) itemRows.push({package_id:packageId,content_type:"channel",content_id:channelId});
+    }
+  }
   const requestedTargetPackageIds = [...new Set(
     [...targetPackagesByChannelKey.values()].flatMap(ids => [...ids]),
   )];
@@ -1723,7 +1763,7 @@ async function syncChannels(db: any, runId?: string) {
   return {
     channels: channelRows.length,
     servers: serverRows.length,
-    packages: packageRows.length,
+    packages: packageRows.length + dedicatedIds.size,
     sources: [
       ...sourceResults.map(x => ({ id:x.source.id, entries:x.entries.length, status:"synced" })),
       ...sourceErrors.map(x => ({ id:x.source.id, status:"failed", error:String(x.reason instanceof Error ? x.reason.message : x.reason || "fetch failed") })),
