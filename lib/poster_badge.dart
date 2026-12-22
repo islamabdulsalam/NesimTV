@@ -28,7 +28,7 @@ String? posterBadgeLabel(PosterBadgeMode mode, Map<String, dynamic> item) {
   }
   final rating = double.tryParse(item['rating']?.toString().trim() ?? '');
   if (rating == null || !rating.isFinite || rating <= 0 || rating > 10) return null;
-  return '★ ${rating.toStringAsFixed(1)}';
+  return '${rating.toStringAsFixed(1)} ★';
 }
 
 /// Placed directly in a poster Stack; the label can never exceed its width.
