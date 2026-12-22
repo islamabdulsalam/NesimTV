@@ -13,6 +13,11 @@ type PlaylistSource = {
 // playlist can be enabled or paused independently from the admin panel.
 const MAX_CUSTOM_SOURCES = 20;
 const ARABIC_LANGUAGE_SOURCE = "builtin:hacks-tools:ara";
+function numberedLanguagePrefix(sourceId: string): string | null {
+  if (sourceId === ARABIC_LANGUAGE_SOURCE) return "AR";
+  if (sourceId === "builtin:hacks-tools:tur") return "TR";
+  return null;
+}
 
 // Owner-approved language playlists go into one named package.
 const dedicatedBuiltinPackages = new Map<string, string>([
@@ -1578,6 +1583,7 @@ async function syncChannels(db: any, runId?: string) {
         stream_url: stream.url,
         source_key: stream.sourceId + ":" + await hash(key + "|" + stream.url),
         source_id: stream.sourceId,
+        source_quality: numberedLanguagePrefix(stream.sourceId) ? qualityLabel(stream.name, stream.url) : null,
         source_seen_at: new Date().toISOString(),
         source_position: stream.position,
         source_failures: 0,
@@ -1619,10 +1625,18 @@ async function syncChannels(db: any, runId?: string) {
     for(const row of data||[]) if(row.source_key) ignoredSourceKeys.add(String(row.source_key));
     if(!data||data.length<500) break;
   }
+  const provisionalLanguageCounters = new Map<string,number>();
   const serverRows = streamRows.map((row:any) => {
     const channelId = channelIds.get(row.channel_key);
     const { channel_key, ...server } = row;
     const ignored = ignoredSourceKeys.has(String(server.source_key));
+    const prefix = numberedLanguagePrefix(String(server.source_id));
+    if (prefix && channelId) {
+      const counterKey = String(channelId) + "|" + prefix;
+      const number = (provisionalLanguageCounters.get(counterKey) || 0) + 1;
+      provisionalLanguageCounters.set(counterKey,number);
+      server.server_name = prefix + " " + number;
+    }
     return { ...server, channel_id: channelId,
       ...(ignored ? {is_active:false,source_failures:999} : {}) };
   }).filter((row:any)=>row.channel_id);
@@ -1639,7 +1653,7 @@ async function syncChannels(db: any, runId?: string) {
   const sourceServers: any[] = [];
   for (let offset = 0; ; offset += 1000) {
     const { data, error } = await db.from("playback_servers")
-      .select("id,channel_id,source_id,source_seen_at,source_position,server_name")
+      .select("id,channel_id,source_id,source_seen_at,source_position,server_name,source_quality,sort_order,is_active")
       .not("source_id","is",null)
       .order("source_seen_at",{ascending:false,nullsFirst:false})
       .order("source_position",{ascending:false,nullsFirst:false})
@@ -1654,7 +1668,7 @@ async function syncChannels(db: any, runId?: string) {
   for (const server of sourceServers || []) {
     // Never prune a source whose playlist failed to fetch or parse in this run.
     if (!successfullySyncedSourceIds.has(server.source_id)) continue;
-    const groupKey = server.channel_id + "|" + server.source_id + "|" + (String(server.server_name || "").split(" • ")[1]?.trim() || "غير محددة");
+    const groupKey = server.channel_id + "|" + server.source_id + "|" + (String(server.source_quality || String(server.server_name || "").split(" • ")[1]?.trim() || "غير محددة"));
     const group = groupedServers.get(groupKey) || [];
     group.push(server);
     groupedServers.set(groupKey,group);
@@ -1666,6 +1680,39 @@ async function syncChannels(db: any, runId?: string) {
   for (let i=0; i<deleteIds.length; i+=500) {
     const { error } = await db.from("playback_servers").delete().in("id",deleteIds.slice(i,i+500));
     if (error) throw error;
+  }
+
+  // Renumber retained language servers independently for each channel and source.
+  // Active servers appear first; quality remains separate for retention.
+  const removedServerIds = new Set(deleteIds);
+  const numberedGroups = new Map<string,any[]>();
+  for (const row of sourceServers) {
+    if (!row.channel_id || !numberedLanguagePrefix(row.source_id) ||
+        !successfullySyncedSourceIds.has(row.source_id) || removedServerIds.has(row.id)) continue;
+    const key = row.channel_id + "|" + row.source_id;
+    const group = numberedGroups.get(key) || [];
+    group.push(row);
+    numberedGroups.set(key,group);
+  }
+  const renameGroups = new Map<string,string[]>();
+  for (const rows of numberedGroups.values()) {
+    rows.sort((a,b) => Number(b.is_active === true) - Number(a.is_active === true) ||
+      (a.sort_order ?? Number.MAX_SAFE_INTEGER) - (b.sort_order ?? Number.MAX_SAFE_INTEGER) ||
+      String(a.id).localeCompare(String(b.id)));
+    for (let index=0;index<rows.length;index++) {
+      const row=rows[index];
+      const label=numberedLanguagePrefix(row.source_id) + " " + (index+1);
+      if (row.server_name === label) continue;
+      const ids=renameGroups.get(label) || [];
+      ids.push(row.id);
+      renameGroups.set(label,ids);
+    }
+  }
+  for (const [server_name,ids] of renameGroups) {
+    for (let i=0;i<ids.length;i+=200) {
+      const {error}=await db.from("playback_servers").update({server_name}).in("id",ids.slice(i,i+200));
+      if (error) throw new Error("language server numbering: " + JSON.stringify(error));
+    }
   }
 
   const dedicatedSourceIds = new Map(sourceResults
