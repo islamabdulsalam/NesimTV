@@ -31,6 +31,7 @@ function validateUrl(raw: string): URL {
   if (!["http:", "https:"].includes(url.protocol) || url.username || url.password ||
       (url.port && !["80", "443"].includes(url.port))) throw new Error("رابط المصدر غير صالح");
   const host = url.hostname.toLowerCase();
+  if (host === "http" || host === "https") throw new Error("رابط مشوّه");
   if (host === "localhost" || host.endsWith(".localhost") || host === "0.0.0.0" || host === "::1" ||
       /^127\./.test(host) || /^10\./.test(host) || /^192\.168\./.test(host) || /^172\.(1[6-9]|2\d|3[01])\./.test(host)) {
     throw new Error("تم رفض عنوان شبكة محلية");
