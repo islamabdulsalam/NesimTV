@@ -269,6 +269,8 @@ type PlaybackServerRow = {
   cookie?: string | null;
   drm_key?: string | null;
   license_url?: string | null;
+  source_id?: string | null;
+  source_key?: string | null;
   sort_order?: number | null;
 };
 
@@ -373,7 +375,7 @@ Deno.serve(async (req: Request) => {
   if (body.mode === "refresh_candidates") {
     try {
       const { data: allContentServers, error: allServersReadError } = await db.from("playback_servers")
-        .select("id,server_name,stream_url,sort_order,user_agent,referer,origin,cookie,source_page_url,drm_key,license_url,is_active")
+        .select("id,server_name,stream_url,sort_order,user_agent,referer,origin,cookie,source_page_url,drm_key,license_url,source_id,source_key,is_active")
         .eq(foreignKey, contentId);
       if (allServersReadError) throw allServersReadError;
 
@@ -459,7 +461,7 @@ Deno.serve(async (req: Request) => {
               stream_url: candidate.url,
               user_agent: "Mozilla/5.0 (Linux; Android 10) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36",
               referer: candidate.referer || sourcePageUrl,
-              sort_order: -Date.now() + index,
+              sort_order: index + 1,
               is_active: true,
             })
             .select("id,server_name,stream_url,sort_order,user_agent,referer,origin,cookie,source_page_url")
@@ -468,8 +470,9 @@ Deno.serve(async (req: Request) => {
           if (!inserted?.id) throw new Error("لم يتم التحقق من حفظ السيرفر البديل");
           saved = inserted;
           addedServers++;
-        } else if (rotateOnly) {
-          const nextSortOrder = -Date.now() + index;
+        } else if (rotateOnly && String(known.source_page_url || '').trim() === sourcePageUrl &&
+            !String(known.source_id || '').trim() && !String(known.source_key || '').trim()) {
+          const nextSortOrder = index + 1;
           const { error: rotateError } = await db.from("playback_servers").update({
             is_active: true,
             source_page_url: sourcePageUrl,
@@ -498,10 +501,10 @@ Deno.serve(async (req: Request) => {
       if (verifyError) throw verifyError;
       const verifiedIds = new Set((verified || []).map((row: any) => row.id));
       const finalRows = savedRows.filter(row => verifiedIds.has(row.id));
-      if (!finalRows.length) throw new Error("لم يتم التحقق من بقاء أي سيرفر بديل");
+      if (!finalRows.length || finalRows.length !== savedRows.length) throw new Error("لم يتم التحقق من حفظ جميع السيرفرات البديلة");
 
       let removedOldServers = 0;
-      if (!rotateOnly) {
+      {
         // Delete the entire stale set owned by this exact source only after
         // every replacement has been saved and read back successfully.
         // Manual links and DRM/license-protected rows are preserved.
@@ -515,17 +518,18 @@ Deno.serve(async (req: Request) => {
             // stale links owned by the exact source page being refreshed.
             return !savedIdSet.has(row.id) &&
               !protectedByDrm &&
+              !String(row.source_id || '').trim() && !String(row.source_key || '').trim() &&
               rowSource === sourcePageUrl;
           })
           .map((row: any) => row.id);
         if (staleManagedIds.length) {
-          const { data: deleted, error: deleteError } = await db.from("playback_servers")
-            .delete().in("id", staleManagedIds).eq(foreignKey, contentId).select("id");
-          if (deleteError) throw deleteError;
-          if ((deleted || []).length !== staleManagedIds.length) {
-            throw new Error("تعذر التحقق من استبدال روابط المصدر القديمة");
+          for (let offset = 0; offset < staleManagedIds.length; offset += 100) {
+            const ids = staleManagedIds.slice(offset, offset + 100);
+            const { data: deleted, error: deleteError } = await db.from("playback_servers")
+              .delete().in("id", ids).eq(foreignKey, contentId).eq("source_page_url", sourcePageUrl).select("id");
+            if (deleteError) throw deleteError;
+            removedOldServers += (deleted || []).length;
           }
-          removedOldServers = deleted.length;
         }
       }
 
@@ -557,7 +561,7 @@ Deno.serve(async (req: Request) => {
   if (body.mode === "health_check") {
     try {
       const { data: activeServers, error: activeReadError } = await db.from("playback_servers")
-        .select("id,server_name,stream_url,source_page_url,user_agent,referer,origin,cookie,drm_key,license_url,sort_order")
+        .select("id,server_name,stream_url,source_page_url,user_agent,referer,origin,cookie,drm_key,license_url,source_id,source_key,sort_order")
         .eq(foreignKey, contentId).eq("is_active", true)
         .order("sort_order", { ascending: true }).limit(1000);
       if (activeReadError) throw activeReadError;
@@ -574,15 +578,15 @@ Deno.serve(async (req: Request) => {
         checked.push(...batch);
       }
 
-      // A failed row is eligible when it belongs to this content's managed source
-      // or is a manual link (empty source_page_url). Other source-managed rows,
-      // and all DRM/license-protected rows, are deliberately left untouched.
+      // Only failed rows owned by the exact managed source are eligible.
+      // Preserve manual, Xtream, other source and protected DRM/license rows.
       const failedEligible = checked
         .filter(item => {
           const rowSource = String(item.row.source_page_url || "").trim();
           return !item.healthy &&
             !item.row.drm_key?.trim() && !item.row.license_url?.trim() &&
-            (!rowSource || rowSource === sourcePageUrl);
+            !item.row.source_id?.trim() && !item.row.source_key?.trim() &&
+            !!rowSource && rowSource === sourcePageUrl;
         })
         .map(item => item.row);
       const healthyReplacements = checked
@@ -619,11 +623,9 @@ Deno.serve(async (req: Request) => {
           throw new Error("لم يتم التحقق من وجود سيرفر بديل محفوظ");
         }
 
-        // IDs came from the active rows for this exact content, so scope the
-        // deletion by the movie/episode foreign key rather than source_page_url.
-        // This allows stale manual rows (NULL/empty source_page_url) to be removed too.
+        // Restrict deletion to the exact content and managed source.
         const { data: deleted, error: deleteError } = await db.from("playback_servers")
-          .delete().in("id", staleIds).eq(foreignKey, contentId).select("id");
+          .delete().in("id", staleIds).eq(foreignKey, contentId).eq("source_page_url", sourcePageUrl).select("id");
         if (deleteError) throw deleteError;
         if ((deleted || []).length !== staleIds.length) {
           throw new Error("لم يكتمل حذف السيرفرات المعطّلة");
@@ -659,7 +661,7 @@ Deno.serve(async (req: Request) => {
     }
 
     const { data: oldManaged, error: oldError } = await db.from("playback_servers")
-      .select("id,stream_url").eq(foreignKey, contentId).eq("source_page_url", sourcePageUrl);
+      .select("id,stream_url,source_id,source_key,drm_key,license_url").eq(foreignKey, contentId).eq("source_page_url", sourcePageUrl);
     if (oldError) throw oldError;
 
     const oldUrls = new Set((oldManaged || []).map((row: any) => String(row.stream_url || "")));
@@ -683,6 +685,8 @@ Deno.serve(async (req: Request) => {
     // Reactivate/update only old managed links that still exist in the source.
     // Rows for manual servers are excluded by the exact source_page_url filter above.
     for (const old of oldManaged || []) {
+      if (String(old.source_id || '').trim() || String(old.source_key || '').trim() ||
+          String(old.drm_key || '').trim() || String(old.license_url || '').trim()) continue;
       const index = sources.findIndex(source => source.url === old.stream_url);
       if (index < 0) continue;
       const { error } = await db.from("playback_servers").update({
@@ -712,7 +716,9 @@ Deno.serve(async (req: Request) => {
     // Delete only stale rows owned by this exact source page, and only after
     // the replacement links and the content's primary URL were saved/read back.
     const staleIds = (oldManaged || [])
-      .filter((row: any) => !sourceUrls.has(String(row.stream_url || "")))
+      .filter((row: any) => !sourceUrls.has(String(row.stream_url || "")) &&
+        !String(row.source_id || '').trim() && !String(row.source_key || '').trim() &&
+        !String(row.drm_key || '').trim() && !String(row.license_url || '').trim())
       .map((row: any) => row.id);
     if (staleIds.length) {
       const { data: deletedRows, error: deleteError } = await db.from("playback_servers")
