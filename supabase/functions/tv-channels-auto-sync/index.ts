@@ -194,10 +194,10 @@ function isArabicOrTurkishChannel(entry: {name:string; tvgLanguage:string; tvgCo
   const arabicCountries = new Set(["dz","alg","algeria","bh","bhr","bahrain","km","comoros","dj","djibouti","eg","egy","egypt","iq","irq","iraq","jo","jor","jordan","kw","kwt","kuwait","lb","lbn","lebanon","ly","lby","libya","mr","mauritania","ma","mar","morocco","om","omn","oman","ps","pse","palestine","qa","qat","qatar","sa","sau","saudiarabia","so","somalia","sd","sdn","sudan","sy","syr","syria","tn","tun","tunisia","ye","yem","yemen","ae","are","uae","unitedarabemirates"]);
   const turkishCountries = new Set(["tr","tur","turkey","turkiye","تركيا"]);
   if (/(^|[^a-z])(?:ar|ara|arabic)([^a-z]|$)/i.test(entry.tvgLanguage) ||
-      /عربي|العربية|arabic/.test(entry.tvgLanguage + " " + entry.groupTitle) ||
+      /عربي|العربية|arabic/i.test(entry.tvgLanguage + " " + entry.groupTitle + " " + entry.name) ||
       /[\u0600-\u06FF]/.test(entry.name) || arabicCountries.has(country)) return true;
   if (/(^|[^a-z])(?:tr|tur|turkish)([^a-z]|$)/i.test(entry.tvgLanguage) ||
-      /turkce|turkish|turkiye|تركي|تركية/.test(language + " " + group) ||
+      /turkce|turkish|turkiye|تركي|تركية/.test(language + " " + group + " " + name) ||
       turkishCountries.has(country)) return true;
   if (/\b(?:trt ?[1-9]|trt ?haber|atv|kanal ?d|show ?tv|star ?tv|tv8|now ?tv|beyaz ?tv|a ?haber|a ?spor|teve ?2|kanal ?7|fox ?turkey)\b/i.test(entry.name) ||
       /[ğüşöçıİ]/.test(entry.name)) return true;
@@ -286,15 +286,17 @@ function parseM3u(text: string, sourceId: string, sourceName: string) {
         url,
         position: position++,
         tvgLanguage: pending["tvg-language"] || pending["tvg-language-code"] || "",
-        tvgCountry: pending["tvg-country"] || pending["country"] || (sourceId.startsWith("iptv-org-country-") ? sourceId.slice("iptv-org-country-".length) : ""),
+        tvgCountry: pending["tvg-country"] || pending["country"] || tvgId.match(/\.([a-z]{2})(?:@[^ ]+)?$/i)?.[1] || (sourceId.startsWith("iptv-org-country-") ? sourceId.slice("iptv-org-country-".length) : ""),
         groupTitle: pending["group-title"] || "",
       });
     }
     pending = null;
     displayName = "";
-    if (result.length >= MAX_ENTRIES_PER_SOURCE) break;
+    if (result.length >= MAX_ENTRIES_PER_SOURCE && !sourceId.startsWith("builtin:")) break;
   }
-  return result;
+  return sourceId === "builtin:free-tv"
+    ? result.filter(isWantedChannel).slice(0,MAX_ENTRIES_PER_SOURCE)
+    : result.slice(0,MAX_ENTRIES_PER_SOURCE);
 }
 function isPublicIpAddress(address: string): boolean {
   const value = address.toLowerCase().split("%")[0];
@@ -639,7 +641,7 @@ async function fetchIptvOrgJson(source: PlaylistSource) {
     if (!channel) continue;
     const country = clean(channel.country || "");
     const name = clean(stream.title || channel.name || "");
-    if (!arabicCountryCodes.has(country.toUpperCase()) && !/[\u0600-\u06FF]/.test(name)) continue;
+    if (!arabicCountryCodes.has(country.toUpperCase()) && !/[\u0600-\u06FF]/.test(name) && !/sport|football|soccer/i.test((Array.isArray(channel.categories)?channel.categories:[]).join(" ") + " " + name)) continue;
     const entry = makeJsonEntry(source, {
       name,
       url: stream.url,
@@ -660,7 +662,44 @@ async function fetchIptvOrgJson(source: PlaylistSource) {
   return entries;
 }
 
-async function fetchPlaylist(source: PlaylistSource, db: any) {
+async function fetchFamelackJson(source: PlaylistSource) {
+  const raw = await fetchJsonDocument(source.url,source.id);
+  if (!Array.isArray(raw)) throw new Error("Famelack public dataset is not an array");
+  const entries: ReturnType<typeof parseM3u> = [];
+  for (const channel of raw) {
+    if (!channel || !Array.isArray(channel.sources?.streams)) continue;
+    for (const url of channel.sources.streams) {
+      if (typeof url !== "string") continue;
+      const entry = makeJsonEntry(source, {
+        name:channel.name, url, id:channel.nanoid, country:channel.country,
+        language:Array.isArray(channel.languages)?channel.languages.join(" "):channel.language,
+        group:Array.isArray(channel.categories)?channel.categories.join(" "):channel.category,
+        logo:channel.logo,
+      },entries.length);
+      if (entry && isWantedChannel(entry)) entries.push(entry);
+      if (entries.length >= MAX_ENTRIES_PER_SOURCE) return entries;
+    }
+  }
+  if (!entries.length) throw new Error("Famelack has no matching direct streams");
+  return entries;
+}
+
+async function fetchPlaylist(source: PlaylistSource, db: any, bundleMember = false): Promise<ReturnType<typeof parseM3u>> {
+  if (!bundleMember && source.id === "builtin:famelack") return fetchFamelackJson(source);
+  if (!bundleMember && source.id === "builtin:iptv-org") return fetchIptvOrgJson(source);
+  if (!bundleMember && source.id === "builtin:freecasthub") {
+    const files = ["news.m3u","sports.m3u","weather.m3u","education.m3u"];
+    const parts = await Promise.all(files.map(file=>fetchPlaylist({...source,url:new URL(file,source.url).toString()},db,true)));
+    return parts.flat().filter(isWantedChannel).map((entry,position)=>({...entry,position})).slice(0,MAX_ENTRIES_PER_SOURCE);
+  }
+  if (!bundleMember && source.id === "builtin:tvatlas-upstream") {
+    // TVAtlas explicitly uses these two upstream projects; not a separate feed.
+    const parts = await Promise.all([
+      fetchFamelackJson({...source,url:"https://raw.githubusercontent.com/famelack/famelack-data/main/tv/categories/all.json"}),
+      fetchIptvOrgJson({...source,url:"https://iptv-org.github.io/api/streams.json"}),
+    ]);
+    return [...new Map(parts.flat().map(entry=>[entry.key+"|"+entry.url,entry])).values()].slice(0,MAX_ENTRIES_PER_SOURCE);
+  }
   if (/\/UMStream\/\d+\/index\.m3u8?$/i.test(new URL(source.url).pathname)) {
     return await fetchNumberedHlsChannels(source);
   }
@@ -1510,21 +1549,24 @@ async function syncChannels(db: any, runId?: string) {
   const byCanonicalName = new Map<string, any>();
   for (const row of canonicalChannels) {
     byExternalKey.set(row.external_source_key, row);
-    const canonical = canonicalKey("", String(row.name_en || row.name || ""), "");
-    if (!byCanonicalName.has(canonical)) byCanonicalName.set(canonical, row);
+    for (const name of [row.name_en,row.name,...(Array.isArray(row.aliases)?row.aliases:[])]) {
+      if (!name) continue;
+      const canonical = canonicalKey("",String(name),"");
+      if (!byCanonicalName.has(canonical)) byCanonicalName.set(canonical,row);
+    }
   }
 
-  // Arabic imports attach to existing owner-created channels without changing
-  // channel metadata, package membership, or ownership.
-  const arabicKeys = new Set([...grouped].filter(([,entries]) => entries.some(e => e.sourceId === ARABIC_LANGUAGE_SOURCE)).map(([key]) => key));
+  // All built-in feeds attach to existing owner-created channels without changing metadata or ownership.
+  const builtinIds = new Set(sources.filter(source=>source.isBuiltin).map(source=>source.id));
+  const arabicKeys = new Set([...grouped].filter(([,entries]) => entries.some(e => builtinIds.has(e.sourceId))).map(([key]) => key));
   const manualByName = new Map<string, any>();
   if (arabicKeys.size) {
     for (let offset = 0; ; offset += 1000) {
-      const {data,error} = await db.from("channels").select("id,name,name_en,is_published")
+      const {data,error} = await db.from("channels").select("id,name,name_en,aliases,is_published")
         .is("external_source_key",null).order("is_published",{ascending:false}).order("id").range(offset,offset+999);
       if (error) throw new Error("manual channel lookup: " + JSON.stringify(error));
       for (const row of data || []) {
-        for (const name of [row.name,row.name_en]) {
+        for (const name of [row.name,row.name_en,...(Array.isArray(row.aliases)?row.aliases:[])]) {
           if (!name) continue;
           const key = canonicalKey("",String(name),"");
           if (!manualByName.has(key)) manualByName.set(key,row);
@@ -1650,7 +1692,7 @@ async function syncChannels(db: any, runId?: string) {
     if (error) throw new Error("playback server upsert: " + JSON.stringify(error));
   }
 
-  // Keep only the two most recently observed URLs for each channel + source pair.
+  // Keep all distinct built-in URLs; limit only legacy custom-source history.
   // This bounds history without allowing one source to delete another source's servers.
   const sourceServers: any[] = [];
   for (let offset = 0; ; offset += 1000) {
@@ -1669,7 +1711,7 @@ async function syncChannels(db: any, runId?: string) {
   const successfullySyncedSourceIds = new Set(sourceResults.map(x => x.source.id));
   for (const server of sourceServers || []) {
     // Never prune a source whose playlist failed to fetch or parse in this run.
-    if (!successfullySyncedSourceIds.has(server.source_id)) continue;
+    if (!successfullySyncedSourceIds.has(server.source_id) || builtinIds.has(server.source_id)) continue;
     const groupKey = server.channel_id + "|" + server.source_id + "|" + (String(server.source_quality || String(server.server_name || "").split(" • ")[1]?.trim() || "غير محددة"));
     const group = groupedServers.get(groupKey) || [];
     group.push(server);
@@ -1733,6 +1775,10 @@ async function syncChannels(db: any, runId?: string) {
   const packageDefinitions = new Map<string,number>();
   const memberships = new Map<string,Set<string>>();
   for (const [key, entries] of grouped) {
+    if (preservedArabicChannels.has(key) && entries.every(e=>builtinIds.has(e.sourceId))) {
+      memberships.set(key,new Set<string>());
+      continue;
+    }
     const explicitLabels = new Set(entries.map(entry => dedicatedSourceIds.get(entry.sourceId)).filter((label): label is string => Boolean(label)));
     if (explicitLabels.size) dedicatedMemberships.set(key,explicitLabels);
     // Assign only genuinely new Arabic channels; matched channels retain the owner's packages.
@@ -1903,7 +1949,7 @@ async function syncChannels(db: any, runId?: string) {
       ...sourceErrors.map(x => ({ id:x.source.id, status:"failed", error:String(x.reason instanceof Error ? x.reason.message : x.reason || "fetch failed") })),
     ],
     retainedServerLimit: 2,
-    retentionScope: "two latest URLs per channel, source, and quality",
+    retentionScope: "all distinct built-in URLs; two latest per channel, custom source, and quality",
     languageFilter: { allSources: ["Arabic", "Turkish", "Sports worldwide"] },
     filteredEntries: sourceResults.reduce((n,x)=>n+x.entries.length,0),
     customSources: customRows.length,
