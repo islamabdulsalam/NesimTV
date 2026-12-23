@@ -1123,9 +1123,15 @@ async function getBuiltinImportEnabled(db: any): Promise<boolean> {
   return data?.built_in_import_enabled !== false;
 }
 
+async function cleanupPausedBuiltinSources(db: any) {
+  const {data,error} = await db.rpc("sham_cleanup_paused_builtin_tv_sources");
+  if (error) throw new Error("Paused built-in source cleanup: " + JSON.stringify(error));
+  return data || {deleted_servers:0,deleted_channels:0,deleted_packages:0};
+}
+
 async function deleteEmptyAutomaticChannelPackages(db: any) {
   const { data: packages, error: packageError } = await db.from("content_packages")
-    .select("id").eq("content_type", "channel").like("name", "قنوات تلقائية — %");
+    .select("id").eq("content_type", "channel").eq("tv_source_managed", true);
   if (packageError) throw new Error("automatic package cleanup lookup: " + JSON.stringify(packageError));
 
   const packageIds = (packages || []).map((row: any) => String(row.id));
@@ -1238,13 +1244,17 @@ async function disableInactiveSourceServers(db: any, activeSourceIds: Set<string
   for (let offset = 0; ; offset += 1000) {
     const { data, error } = await db.from("playback_servers")
       .select("id,source_id")
+      .not("channel_id", "is", null)
       .not("source_id", "is", null)
       .eq("is_active", true)
       .order("id")
       .range(offset, offset + 999);
     if (error) throw new Error("active imported server lookup: " + JSON.stringify(error));
     for (const row of data || []) {
-      if (!activeSourceIds.has(String(row.source_id))) staleServerIds.push(String(row.id));
+      const sourceId=String(row.source_id);
+      // Only custom TV playlist IDs are owned by this sync. Xtream catalogue
+      // servers (shamx:), movies and episodes must never be disabled here.
+      if (/^(custom:|website:|xtream:)/.test(sourceId) && !activeSourceIds.has(sourceId)) staleServerIds.push(String(row.id));
     }
     if (!data || data.length < 1000) break;
   }
@@ -1265,7 +1275,7 @@ async function deleteInactiveImportedChannels(db: any, knownActiveChannelIds?: S
       const { data, error } = await db.from("playback_servers")
         .select("channel_id")
         .not("channel_id", "is", null)
-        .eq("is_active", true)
+        .or("is_active.eq.true,source_id.is.null")
         .order("channel_id").range(offset, offset + 999);
       if (error) throw new Error("active channel lookup: " + JSON.stringify(error));
       for (const row of data || []) if (row.channel_id) activeChannelIds.add(String(row.channel_id));
@@ -1305,17 +1315,8 @@ async function setBuiltinImportEnabled(db: any, enabled: boolean) {
   if (settingError) throw new Error("Built-in TV setting update: " + JSON.stringify(settingError));
 
   if (!enabled) {
-    const { data: builtins, error } = await db.from("tv_channel_sources")
-      .select("source_key").eq("is_builtin", true);
-    if (error) throw new Error("Built-in source lookup: " + JSON.stringify(error));
-    const sourceIds = (builtins || []).map((row: any) => String(row.source_key || "")).filter(Boolean);
-    if (sourceIds.length) {
-      const { error: pauseError } = await db.from("playback_servers")
-        .update({ is_active: false }).in("source_id", sourceIds);
-      if (pauseError) throw new Error("Built-in stream pause: " + JSON.stringify(pauseError));
-    }
-    await deleteInactiveImportedChannels(db);
-    return { enabled: false, hiddenImmediately: true };
+    const cleanup = await cleanupPausedBuiltinSources(db);
+    return { enabled: false, hiddenImmediately: true, cleanup };
   }
 
   const sync = await syncChannels(db);
@@ -1397,14 +1398,15 @@ async function syncChannels(db: any, runId?: string) {
     const {error:runningError} = await db.from("tv_channel_sources").update(runningUpdate).in("id",activeDbIds);
     if (runningError) throw new Error("TV source start status update: " + JSON.stringify(runningError));
   }
-  if (pausedSourceIds.length) {
+  const builtinCleanup = await cleanupPausedBuiltinSources(db);
+  const pausedCustomSourceIds = (allSourceRows || []).filter((row:any)=>!row.is_builtin && row.is_active !== true).map((row:any)=>sourceIdForRow(row));
+  if (pausedCustomSourceIds.length) {
     const { error } = await db.from("playback_servers")
-      .update({ is_active: false })
-      .in("source_id", pausedSourceIds);
-    if (error) throw new Error("paused source stream update: " + JSON.stringify(error));
+      .update({ is_active: false }).not("channel_id","is",null)
+      .in("source_id", pausedCustomSourceIds);
+    if (error) throw new Error("paused custom source stream update: " + JSON.stringify(error));
   }
-  // Also disable legacy/orphan stream rows whose source was deleted or no longer
-  // exists in tv_channel_sources. Only currently enabled sources remain active.
+  // Legacy custom TV playlists may be disabled; unrelated catalogue sources are untouched.
   const activeSourceIds = new Set(sources.map(source => source.id));
   const disabledStaleServers = await disableInactiveSourceServers(db, activeSourceIds);
 
@@ -1766,11 +1768,11 @@ async function syncChannels(db: any, runId?: string) {
     }
   }
   const packageRows = [...packageDefinitions.entries()].map(([label,sort_order]) => ({
-    name: "قنوات تلقائية — " + label, content_type: "channel", sort_order,
+    name: "قنوات تلقائية — " + label, content_type: "channel", sort_order, tv_source_managed: true,
   }));
   if (packageRows.length) {
     const { error: packageError } = await db.from("content_packages")
-      .upsert(packageRows, { onConflict:"content_type,name" });
+      .upsert(packageRows, { onConflict:"content_type,name", ignoreDuplicates:true });
     if (packageError) throw new Error("package upsert: " + JSON.stringify(packageError));
   }
   const { data: packages, error: packagesError } = await db.from("content_packages")
@@ -1793,7 +1795,7 @@ async function syncChannels(db: any, runId?: string) {
     if (orderError) throw orderError;
     const sort_order = Number(lastPackage?.[0]?.sort_order || 0) + 1;
     const {data: created,error: insertError} = await db.from("content_packages")
-      .insert({name,content_type:"channel",sort_order}).select("id").single();
+      .insert({name,content_type:"channel",sort_order,tv_source_managed:true}).select("id").single();
     if (insertError) throw insertError;
     dedicatedIds.set(name,String(created.id));
   }
@@ -1834,7 +1836,7 @@ async function syncChannels(db: any, runId?: string) {
         if (existing) packageId = String(existing.id);
         else {
           const {data: created,error} = await db.from("content_packages")
-            .insert({name:"قنوات تلقائية — " + label,content_type:"channel",sort_order:++lastOrder}).select("id").single();
+            .insert({name:"قنوات تلقائية — " + label,content_type:"channel",sort_order:++lastOrder,tv_source_managed:true}).select("id").single();
           if (error) throw error;
           packageId = String(created.id);
         }
@@ -1877,12 +1879,13 @@ async function syncChannels(db: any, runId?: string) {
   // Permanently remove imported channel rows that no longer have any active
   // playback link. A channel with another active source (or a manual active link)
   // remains untouched. Package memberships are removed before the channel row.
+  const finalBuiltinCleanup = await cleanupPausedBuiltinSources(db);
   const activeSourceChannelIds = new Set<string>();
   for (let offset = 0; ; offset += 1000) {
     const { data, error } = await db.from("playback_servers")
       .select("channel_id")
       .not("channel_id", "is", null)
-      .eq("is_active", true)
+      .or("is_active.eq.true,source_id.is.null")
       .order("channel_id")
       .range(offset, offset + 999);
     if (error) throw new Error("active source channel lookup: " + JSON.stringify(error));
@@ -1905,6 +1908,8 @@ async function syncChannels(db: any, runId?: string) {
     filteredEntries: sourceResults.reduce((n,x)=>n+x.entries.length,0),
     customSources: customRows.length,
     disabledStaleServers,
+    builtinCleanup,
+    finalBuiltinCleanup,
     mergedDuplicateChannels: dedupeResult.mergedChannels,
     deletedInactiveChannels: inactiveChannelCleanup.deleted,
     preservedChannelsWithActiveLinks: inactiveChannelCleanup.preserved,
