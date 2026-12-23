@@ -1155,6 +1155,140 @@ async function verifySecret(db: any, token: string) {
 }
 
 
+// Resolve all source labels against the owner's packages before creating automatic packages.
+const builtinPackageAliases: Record<string,string[]> = {
+  "beIN SPORTS": [
+    "BEIN SPORTS"
+  ],
+  "MBC": [
+    "MBC"
+  ],
+  "رياضية": [
+    "ARABIC SPORTS",
+    "رياضة عربية"
+  ],
+  "قنوات رياضية عالمية": [
+    "WORLDWIDE SPORTS",
+    "GLOBAL SPORTS"
+  ],
+  "إخبارية": [
+    "NEWS",
+    "الاخبارية",
+    "إخبارية"
+  ],
+  "أطفال": [
+    "اطفال",
+    "أطفال",
+    "KIDS"
+  ],
+  "وثائقية": [
+    "DOCUMENTARY",
+    "وثائقية"
+  ],
+  "دينية": [
+    "ISLAMIC",
+    "اسلامية",
+    "دينية"
+  ],
+  "سوريا": [
+    "SYRIA"
+  ],
+  "لبنان": [
+    "LEBANON"
+  ],
+  "مصر": [
+    "EGYPT"
+  ],
+  "الأردن": [
+    "JORDAN"
+  ],
+  "فلسطين": [
+    "PALESTINE"
+  ],
+  "الكويت": [
+    "AL KUWAIT",
+    "KUWAIT"
+  ],
+  "البحرين": [
+    "AL BAHRAIN",
+    "BAHRAIN"
+  ],
+  "قطر": [
+    "QATAR"
+  ],
+  "السعودية": [
+    "SAUDI ARABIA"
+  ],
+  "الإمارات": [
+    "AL EMIRATES",
+    "UAE",
+    "UNITED ARAB EMIRATES"
+  ],
+  "عُمان": [
+    "OMAN"
+  ],
+  "العراق": [
+    "IRAQ"
+  ],
+  "المغرب": [
+    "MOROCCO"
+  ],
+  "الجزائر": [
+    "ALGERIA"
+  ],
+  "تونس": [
+    "TUNISIA"
+  ],
+  "ليبيا": [
+    "LIBYA"
+  ],
+  "اليمن": [
+    "YEMEN"
+  ],
+  "السودان": [
+    "SUDAN"
+  ],
+  "الصومال": [
+    "SOMALIA"
+  ],
+  "موريتانيا": [
+    "MAURITANIA"
+  ],
+  "قنوات عربية متنوعة": [
+    "ARABIC CHANNELS"
+  ],
+  "قنوات تركية": [
+    "تركيا",
+    "TURKEY",
+    "TURKISH CHANNELS"
+  ],
+  "أفلام": [
+    "MOVIES",
+    "أفلام"
+  ],
+  "موسيقى": [
+    "MUSIC"
+  ],
+  "ترفيهية": [
+    "ENTERTAINMENT"
+  ],
+  "عامة": [
+    "GENERAL"
+  ]
+};
+function packageLabelName(label: string): string {
+  if (label === "تركيا") return "قنوات تركية";
+  return label;
+}
+function resolveExistingChannelPackage(label: string, packages: any[]): any | undefined {
+  label = packageLabelName(label);
+  const direct = new Set([label,...(builtinPackageAliases[label] || [])].map(normalizeName));
+  const automatic = new Set([label,...(builtinPackageAliases[label] || [])].map(n=>normalizeName("قنوات تلقائية — " + n)));
+  return packages.find(p=>!p.tv_source_managed && direct.has(normalizeName(p.name))) ||
+    packages.find(p=>direct.has(normalizeName(p.name))) ||
+    packages.find(p=>p.tv_source_managed && automatic.has(normalizeName(p.name)));
+}
+
 function countriesOrder(label: string): number {
   const order = ["السعودية","الإمارات","مصر","قطر","الكويت","البحرين","عُمان","اليمن","العراق","سوريا","لبنان","الأردن","فلسطين","المغرب","الجزائر","تونس","ليبيا","السودان","موريتانيا","الصومال","جيبوتي","جزر القمر","تركيا","قنوات عربية متنوعة"];
   const index = order.indexOf(label);
@@ -1822,95 +1956,61 @@ async function syncChannels(db: any, runId?: string) {
     const category = categoryByKey.get(key) || "عامة";
     const labels = new Set<string>();
     const country = uniqueStreams.map(countryPackageLabel).find(label => label !== "قنوات عربية متنوعة") || "قنوات عربية متنوعة";
-    labels.add(country);
+    // A worldwide sports stream with no Arab/Turkish metadata is not an Arabic channel.
+    const generalFallback = country === "قنوات عربية متنوعة";
+    const regional = uniqueStreams.some(isArabicOrTurkishChannel);
+    if (!generalFallback || regional) labels.add(packageLabelName(country));
     if (uniqueStreams.some(e => /\bmbc\b|ام بي سي|إم بي سي/i.test(e.name + " " + e.groupTitle))) labels.add("MBC");
     if (uniqueStreams.some(e => /\bbein(?:\s*[- ]?\s*sports?)?\b|بي ?إن ?سبورت/i.test(e.name + " " + e.groupTitle))) labels.add("beIN SPORTS");
-    if (category === "رياضية" || category === "beIN SPORTS") labels.add("رياضية");
-    if (category !== "رياضية" && category !== "beIN SPORTS" && category !== "MBC") labels.add(category);
+    if (category === "رياضية" || category === "beIN SPORTS") labels.add("قنوات رياضية عالمية");
+    if (category !== "رياضية" && category !== "beIN SPORTS" && category !== "MBC" && category !== "عامة") labels.add(category);
     memberships.set(key, labels);
     for (const label of labels) {
       const priority = label === "beIN SPORTS" ? 10 : label === "رياضية" ? 20 : label === "MBC" ? 30 : countriesOrder(label);
       packageDefinitions.set(label, priority);
     }
   }
-  const packageRows = [...packageDefinitions.entries()].map(([label,sort_order]) => ({
-    name: "قنوات تلقائية — " + label, content_type: "channel", sort_order, tv_source_managed: true,
-  }));
-  if (packageRows.length) {
-    const { error: packageError } = await db.from("content_packages")
-      .upsert(packageRows, { onConflict:"content_type,name", ignoreDuplicates:true });
-    if (packageError) throw new Error("package upsert: " + JSON.stringify(packageError));
-  }
-  const { data: packages, error: packagesError } = await db.from("content_packages")
-    .select("id,name").like("name","قنوات تلقائية — %").eq("content_type","channel");
-  if (packagesError) throw new Error("package lookup: " + JSON.stringify(packagesError));
-  const packageIds = new Map((packages || []).map((x:any)=>[x.name,x.id]));
-  const itemRows: Record<string,unknown>[] = [];
-  const dedicatedLabels = [...new Set([...dedicatedMemberships.values()].flatMap(labels => [...labels]))];
-  const dedicatedIds = new Map<string,string>();
-  for (const name of dedicatedLabels) {
-    const {data: existingPackage,error: lookupError} = await db.from("content_packages")
-      .select("id").eq("content_type","channel").eq("name",name).maybeSingle();
-    if (lookupError) throw lookupError;
-    if (existingPackage?.id) {
-      dedicatedIds.set(name,String(existingPackage.id));
-      continue;
+  const {data: allPackages,error: allPackagesError} = await db.from("content_packages")
+    .select("id,name,sort_order,tv_source_managed").eq("content_type","channel").order("sort_order",{ascending:true});
+  if (allPackagesError) throw allPackagesError;
+  const catalogPackages = allPackages || [];
+  let lastOrder = Math.max(0,...catalogPackages.map((p:any)=>Number(p.sort_order)||0));
+  const resolved = new Map<string,string>();
+  let packagesCreated = 0;
+  async function resolvePackage(label: string): Promise<string> {
+    label = packageLabelName(label);
+    const cached = resolved.get(label);
+    if (cached) return cached;
+    let selected = resolveExistingChannelPackage(label,catalogPackages);
+    if (!selected) {
+      const name = ["قنوات تركية","قنوات رياضية عالمية"].includes(label) ? label : "قنوات تلقائية — " + label;
+      const {data: created,error} = await db.from("content_packages")
+        .insert({name,content_type:"channel",sort_order:++lastOrder,tv_source_managed:true})
+        .select("id,name,sort_order,tv_source_managed").single();
+      if (error) throw error;
+      selected = created;
+      catalogPackages.push(selected);
+      packagesCreated++;
     }
-    const {data: lastPackage,error: orderError} = await db.from("content_packages")
-      .select("sort_order").eq("content_type","channel").order("sort_order",{ascending:false}).limit(1);
-    if (orderError) throw orderError;
-    const sort_order = Number(lastPackage?.[0]?.sort_order || 0) + 1;
-    const {data: created,error: insertError} = await db.from("content_packages")
-      .insert({name,content_type:"channel",sort_order,tv_source_managed:true}).select("id").single();
-    if (insertError) throw insertError;
-    dedicatedIds.set(name,String(created.id));
+    const id = String(selected.id);
+    resolved.set(label,id);
+    return id;
+  }
+  const itemRows: Record<string,unknown>[] = [];
+  const planned = new Set<string>();
+  async function addMembership(key: string,label: string) {
+    const channelId = channelIds.get(key);
+    if (!channelId) return;
+    const packageId = await resolvePackage(label);
+    const membership = packageId + "|" + channelId;
+    if (planned.has(membership)) return;
+    planned.add(membership);
+    itemRows.push({package_id:packageId,content_type:"channel",content_id:channelId});
   }
   for (const [key,labels] of dedicatedMemberships) {
-    const channelId = channelIds.get(key);
-    if (!channelId) continue;
-    for (const label of labels) {
-      const packageId = dedicatedIds.get(label);
-      if (packageId) itemRows.push({package_id:packageId,content_type:"channel",content_id:channelId});
-    }
+    for (const label of labels) await addMembership(key,label);
   }
-  // Reuse the owner's existing country/category packages by explicit aliases.
-  // New automatic packages are appended without modifying existing sort orders.
-  if (arabicMemberships.size) {
-    const {data: allPackages,error: allPackagesError} = await db.from("content_packages")
-      .select("id,name,sort_order").eq("content_type","channel").order("sort_order",{ascending:true});
-    if (allPackagesError) throw allPackagesError;
-    const arabicPackageAliases: Record<string,string[]> = {
-      "beIN SPORTS":["BEIN SPORTS"], "MBC":["MBC"], "رياضية":["ARABIC SPORTS","رياضية"],
-      "إخبارية":["الاخبارية","إخبارية"], "أطفال":["اطفال","أطفال"],
-      "وثائقية":["DOCUMENTARY","وثائقية"], "دينية":["اسلامية","دينية"],
-      "سوريا":["SYRIA"], "لبنان":["LEBANON"], "مصر":["EGYPT"], "الأردن":["JORDAN"],
-      "فلسطين":["PALESTINE"], "الكويت":["AL KUWAIT","KUWAIT"], "البحرين":["AL BAHRAIN","BAHRAIN"],
-      "قطر":["QATAR"], "السعودية":["SAUDI ARABIA"], "الإمارات":["UAE","UNITED ARAB EMIRATES"],
-      "عُمان":["OMAN"], "العراق":["IRAQ"], "المغرب":["MOROCCO"], "الجزائر":["ALGERIA"],
-      "تونس":["TUNISIA"], "ليبيا":["LIBYA"], "اليمن":["YEMEN"], "السودان":["SUDAN"],
-      "قنوات عربية متنوعة":["ARABIC CHANNELS"],
-    };
-    let lastOrder = Math.max(0,...(allPackages || []).map((p:any)=>Number(p.sort_order)||0));
-    const resolved = new Map<string,string>();
-    for (const [key,label] of arabicMemberships) {
-      const id = channelIds.get(key);
-      if (!id) continue;
-      let packageId = resolved.get(label);
-      if (!packageId) {
-        const names = new Set([label,...(arabicPackageAliases[label] || []),"قنوات تلقائية — " + label].map(normalizeName));
-        const existing = (allPackages || []).find((p:any)=>names.has(normalizeName(p.name)));
-        if (existing) packageId = String(existing.id);
-        else {
-          const {data: created,error} = await db.from("content_packages")
-            .insert({name:"قنوات تلقائية — " + label,content_type:"channel",sort_order:++lastOrder,tv_source_managed:true}).select("id").single();
-          if (error) throw error;
-          packageId = String(created.id);
-        }
-        resolved.set(label,packageId);
-      }
-      itemRows.push({package_id:packageId,content_type:"channel",content_id:id});
-    }
-  }
+  for (const [key,label] of arabicMemberships) await addMembership(key,label);
   const requestedTargetPackageIds = [...new Set(
     [...targetPackagesByChannelKey.values()].flatMap(ids => [...ids]),
   )];
@@ -1925,10 +2025,7 @@ async function syncChannels(db: any, runId?: string) {
   for (const [key,labels] of memberships) {
     const channelId = channelIds.get(key);
     if (!channelId) continue;
-    for (const label of labels) {
-      const packageId = packageIds.get("قنوات تلقائية — " + label);
-      if (packageId) itemRows.push({ package_id:packageId, content_type:"channel", content_id:channelId });
-    }
+    for (const label of labels) await addMembership(key,label);
     for (const targetPackageId of targetPackagesByChannelKey.get(key) || []) {
       if (validTargetPackageIds.has(targetPackageId)) {
         itemRows.push({ package_id:targetPackageId, content_type:"channel", content_id:channelId });
@@ -1963,7 +2060,7 @@ async function syncChannels(db: any, runId?: string) {
   return {
     channels: channelRows.length,
     servers: serverRows.length,
-    packages: packageRows.length + dedicatedIds.size,
+    packages: packagesCreated,
     sources: [
       ...sourceResults.map(x => ({ id:x.source.id, entries:x.entries.length, status:"synced" })),
       ...sourceErrors.map(x => ({ id:x.source.id, status:"failed", error:String(x.reason instanceof Error ? x.reason.message : x.reason || "fetch failed") })),
