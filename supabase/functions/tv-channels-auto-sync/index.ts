@@ -16,12 +16,14 @@ const ARABIC_LANGUAGE_SOURCE = "builtin:hacks-tools:ara";
 function numberedLanguagePrefix(sourceId: string): string | null {
   if (sourceId === ARABIC_LANGUAGE_SOURCE) return "AR";
   if (sourceId === "builtin:hacks-tools:tur") return "TR";
+  if (sourceId === "builtin:hacks-tools:sports") return "SP";
   return null;
 }
 
 // Owner-approved language playlists go into one named package.
 const dedicatedBuiltinPackages = new Map<string, string>([
   ["builtin:hacks-tools:tur", "قنوات تركية"],
+  ["builtin:hacks-tools:sports", "قنوات رياضية عالمية"],
 ]);
 
 const MAX_PLAYLIST_BYTES = 24 * 1024 * 1024;
@@ -294,6 +296,8 @@ function parseM3u(text: string, sourceId: string, sourceName: string) {
     displayName = "";
     if (result.length >= MAX_ENTRIES_PER_SOURCE && !sourceId.startsWith("builtin:")) break;
   }
+  // The dedicated worldwide sports list must not silently truncate its channels.
+  if (sourceId === "builtin:hacks-tools:sports") return result;
   return sourceId === "builtin:free-tv"
     ? result.filter(isWantedChannel).slice(0,MAX_ENTRIES_PER_SOURCE)
     : result.slice(0,MAX_ENTRIES_PER_SOURCE);
