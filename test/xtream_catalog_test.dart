@@ -13,6 +13,24 @@ void main(){
     expect(catalogue.match({'name':'BEIN SPORTS HD2 1080'}).primaryId,isNull);
   });
 
+  test('clean decorated names while keeping identity, region and numbers',(){
+    expect(xtreamChannelDisplayName('★★ ALWAN SPORT 1080 - FULL HD ■'),'ALWAN SPORT');
+    expect(xtreamChannelDisplayName('  ألوان سبورت ١٠٨٠  '),'ألوان سبورت');
+    expect(xtreamChannelDisplayName('⚽ beIN Newsᴴᴰ'),'BEIN NEWS');
+    expect(xtreamChannelDisplayName('|BeiN| beIN Sports ENG 1'),'BEIN SPORTS ENG 1');
+    expect(xtreamChannelDisplayName('|FR| BEIN SPORTS 1 HD'),'FR BEIN SPORTS 1');
+    expect(xtreamChannelDisplayName('ON SPORT HD2 1080'),'ON SPORT 2');
+    expect(xtreamChannelDisplayName('ALWAN SPORT FHD1080'),'ALWAN SPORT');
+    expect(xtreamChannelDisplayName('ALWAN SPORT 1080FULLHD'),'ALWAN SPORT');
+    expect(xtreamChannelDisplayName('ALWAN SPORT 4 K'),'ALWAN SPORT');
+    expect(xtreamChannelDisplayName('Canal+ HD'),'CANAL+');
+    expect(xtreamChannelDisplayName('1080 FHD'),'');
+    expect(xtreamChannelKey('ALWAN SPORT 720p'),xtreamChannelKey('★★ ALWAN SPORT 1080 - FULL HD ■'));
+    expect(xtreamChannelKey('BEIN SPORTS 1'),isNot(xtreamChannelKey('BEIN SPORTS 2')));
+    expect(xtreamChannelKey('Canal+ HD'),isNot(xtreamChannelKey('Canal HD')));
+    expect(xtreamChannelKey('BEIN SPORTS 1'),isNot(xtreamChannelKey('|FR| BEIN SPORTS 1 HD')));
+  });
+
   test('categories are unique and keep original names',(){
     final result=xtreamCategories([
       {'category_id':'1','category_name':'مسلسلات عربية'},
