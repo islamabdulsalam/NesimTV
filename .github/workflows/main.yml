@@ -61,8 +61,8 @@ jobs:
       - name: Analyze Dart code
         run: flutter analyze --no-fatal-warnings --no-fatal-infos
 
-      - name: Test Xtream playback headers
-        run: flutter test test/xtream_playback_headers_test.dart
+      - name: Test Xtream catalogue and playback headers
+        run: flutter test test/xtream_catalog_test.dart test/xtream_playback_headers_test.dart
 
       - name: Configure Android release signing
         if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
@@ -100,6 +100,7 @@ jobs:
           fi
           LATEST_TAG_BUILD="$(git ls-remote --tags origin "refs/tags/v${VERSION_NAME}+*" | awk -F+ '{print $NF}' | grep -E '^[0-9]+$' | sort -n | tail -1 || true)"
           MAX_BUILD="$BASE_BUILD"
+          if [ "$MAX_BUILD" -lt 305 ]; then MAX_BUILD=305; fi
           if [ -n "$LATEST_TAG_BUILD" ] && [ "$LATEST_TAG_BUILD" -gt "$MAX_BUILD" ]; then
             MAX_BUILD="$LATEST_TAG_BUILD"
           fi
