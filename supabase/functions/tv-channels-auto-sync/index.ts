@@ -17,10 +17,20 @@ function isArabicLanguageSource(sourceId:string):boolean {
   return sourceId===ARABIC_LANGUAGE_SOURCE || sourceId==="builtin:dearbulut:ara";
 }
 function numberedLanguagePrefix(sourceId: string): string | null {
-  if (sourceId === ARABIC_LANGUAGE_SOURCE) return "AR";
-  if (sourceId === "builtin:hacks-tools:tur") return "TR";
-  if (sourceId === "builtin:hacks-tools:sports") return "SP";
-  return null;
+  switch (sourceId) {
+    case "builtin:hacks-tools:ara": return "AR";
+    case "builtin:hacks-tools:tur": return "TR";
+    case "builtin:hacks-tools:sports": return "SP";
+    case "builtin:dearbulut:ara": return "N";
+    case "builtin:dearbulut:tur": return "N";
+    case "builtin:dearbulut:sports": return "N";
+    case "builtin:free-tv": return "F";
+    case "builtin:famelack": return "FA";
+    case "builtin:freecasthub": return "FC";
+    case "builtin:iptv-org": return "I";
+    case "builtin:tvatlas-upstream": return "T";
+    default: return null;
+  }
 }
 
 // Owner-approved language playlists go into one named package.
@@ -1688,7 +1698,7 @@ async function syncChannels(db: any, runId?: string) {
       const counterKey = String(channelId) + "|" + prefix;
       const number = (provisionalLanguageCounters.get(counterKey) || 0) + 1;
       provisionalLanguageCounters.set(counterKey,number);
-      server.server_name = prefix + " " + number;
+      server.server_name = prefix + number;
     }
     return { ...server, channel_id: channelId,
       ...(ignored ? {is_active:false,source_failures:999} : {}) };
@@ -1735,14 +1745,15 @@ async function syncChannels(db: any, runId?: string) {
     if (error) throw error;
   }
 
-  // Renumber retained language servers independently for each channel and source.
+  // Renumber retained built-in servers independently for each channel and source prefix.
   // Active servers appear first; quality remains separate for retention.
   const removedServerIds = new Set(deleteIds);
   const numberedGroups = new Map<string,any[]>();
+  const syncedPrefixes = new Set([...successfullySyncedSourceIds].map(numberedLanguagePrefix).filter(Boolean));
   for (const row of sourceServers) {
-    if (!row.channel_id || !numberedLanguagePrefix(row.source_id) ||
-        !successfullySyncedSourceIds.has(row.source_id) || removedServerIds.has(row.id)) continue;
-    const key = row.channel_id + "|" + row.source_id;
+    const prefix = numberedLanguagePrefix(row.source_id);
+    if (!row.channel_id || !prefix || !syncedPrefixes.has(prefix) || removedServerIds.has(row.id)) continue;
+    const key = row.channel_id + "|" + prefix;
     const group = numberedGroups.get(key) || [];
     group.push(row);
     numberedGroups.set(key,group);
@@ -1754,7 +1765,7 @@ async function syncChannels(db: any, runId?: string) {
       String(a.id).localeCompare(String(b.id)));
     for (let index=0;index<rows.length;index++) {
       const row=rows[index];
-      const label=numberedLanguagePrefix(row.source_id) + " " + (index+1);
+      const label=numberedLanguagePrefix(row.source_id) + (index+1);
       if (row.server_name === label) continue;
       const ids=renameGroups.get(label) || [];
       ids.push(row.id);
@@ -1764,7 +1775,7 @@ async function syncChannels(db: any, runId?: string) {
   for (const [server_name,ids] of renameGroups) {
     for (let i=0;i<ids.length;i+=200) {
       const {error}=await db.from("playback_servers").update({server_name}).in("id",ids.slice(i,i+200));
-      if (error) throw new Error("language server numbering: " + JSON.stringify(error));
+      if (error) throw new Error("built-in server numbering: " + JSON.stringify(error));
     }
   }
 
