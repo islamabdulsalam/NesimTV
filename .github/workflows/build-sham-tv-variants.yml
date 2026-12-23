@@ -8,10 +8,9 @@ on:
     paths:
       - 'lib/**'
       - 'pubspec.yaml'
-      - '.github/workflows/build-sham-tv-variants.yml'
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: sham-tv-variant-build-${{ github.ref }}
@@ -69,23 +68,14 @@ jobs:
             printf 'storeFile=app/upload-keystore.jks\n'
           } > android/key.properties
 
-      - name: Calculate unique Android build number
+      - name: Read app version
         id: version
         run: |
-          set -euo pipefail
           VERSION="$(sed -n 's/^version: *//p' pubspec.yaml | tr -d '[:space:]')"
           VERSION_NAME="${VERSION%%+*}"
-          BASE_BUILD="${VERSION##*+}"
           test -n "$VERSION_NAME"
-          [[ "$BASE_BUILD" =~ ^[0-9]+$ ]]
-          LATEST_TAG_BUILD="$(git ls-remote --tags origin "refs/tags/sham-tv-plus-v${VERSION_NAME}+*" | awk -F+ '{print $NF}' | grep -E '^[0-9]+$' | sort -n | tail -1 || true)"
-          MAX_BUILD="$BASE_BUILD"
-          if [ "$MAX_BUILD" -lt 472 ]; then MAX_BUILD=472; fi
-          if [ -n "$LATEST_TAG_BUILD" ] && [ "$LATEST_TAG_BUILD" -gt "$MAX_BUILD" ]; then MAX_BUILD="$LATEST_TAG_BUILD"; fi
-          if [ "$GITHUB_RUN_NUMBER" -gt "$MAX_BUILD" ]; then MAX_BUILD="$GITHUB_RUN_NUMBER"; fi
-          BUILD_NUMBER=$((MAX_BUILD + 1))
           echo "name=$VERSION_NAME" >> "$GITHUB_OUTPUT"
-          echo "number=$BUILD_NUMBER" >> "$GITHUB_OUTPUT"
+          echo "number=$GITHUB_RUN_NUMBER" >> "$GITHUB_OUTPUT"
 
       - name: Build release APK
         env:
@@ -107,30 +97,9 @@ jobs:
           "$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -n 1)/apksigner" verify --verbose --print-certs "$APK"
 
       - name: Upload APK artifact
-        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: ${{ github.ref_name == 'variant/sham-tv-landscape' && 'SHAM-TV-Plus' || 'SHAM-TV' }}-${{ steps.version.outputs.name }}-${{ steps.version.outputs.number }}
           path: build/app/outputs/flutter-apk/app-release.apk
           if-no-files-found: error
           retention-days: 14
-
-      - name: Publish official SHAM TV Plus GitHub Release
-        if: github.ref == 'refs/heads/variant/sham-tv-landscape'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          VERSION_NAME: ${{ steps.version.outputs.name }}
-          BUILD_NUMBER: ${{ steps.version.outputs.number }}
-        run: |
-          set -euo pipefail
-          TAG="sham-tv-plus-v${VERSION_NAME}+${BUILD_NUMBER}"
-          APK="build/app/outputs/flutter-apk/app-release.apk"
-          test -s "$APK"
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            echo "Release $TAG already exists. Automatic version calculation failed."
-            exit 1
-          fi
-          cp "$APK" SHAM-TV-Plus.apk
-          gh release create "$TAG" SHAM-TV-Plus.apk --target "$GITHUB_SHA" --latest=false \
-            --title "SHAM TV Plus ${VERSION_NAME} (Build ${BUILD_NUMBER})" \
-            --notes "Xtream channel name cleanup, matching and quality preservation."
