@@ -13,6 +13,9 @@ type PlaylistSource = {
 // playlist can be enabled or paused independently from the admin panel.
 const MAX_CUSTOM_SOURCES = 20;
 const ARABIC_LANGUAGE_SOURCE = "builtin:hacks-tools:ara";
+function isArabicLanguageSource(sourceId:string):boolean {
+  return sourceId===ARABIC_LANGUAGE_SOURCE || sourceId==="builtin:dearbulut:ara";
+}
 function numberedLanguagePrefix(sourceId: string): string | null {
   if (sourceId === ARABIC_LANGUAGE_SOURCE) return "AR";
   if (sourceId === "builtin:hacks-tools:tur") return "TR";
@@ -24,6 +27,8 @@ function numberedLanguagePrefix(sourceId: string): string | null {
 const dedicatedBuiltinPackages = new Map<string, string>([
   ["builtin:hacks-tools:tur", "قنوات تركية"],
   ["builtin:hacks-tools:sports", "قنوات رياضية عالمية"],
+  ["builtin:dearbulut:tur", "قنوات تركية"],
+  ["builtin:dearbulut:sports", "قنوات رياضية عالمية"],
 ]);
 
 const MAX_PLAYLIST_BYTES = 24 * 1024 * 1024;
@@ -297,7 +302,7 @@ function parseM3u(text: string, sourceId: string, sourceName: string) {
     if (result.length >= MAX_ENTRIES_PER_SOURCE && !sourceId.startsWith("builtin:")) break;
   }
   // The dedicated worldwide sports list must not silently truncate its channels.
-  if (sourceId === "builtin:hacks-tools:sports") return result;
+  if (sourceId === "builtin:hacks-tools:sports" || sourceId.startsWith("builtin:dearbulut:")) return result;
   return sourceId === "builtin:free-tv"
     ? result.filter(isWantedChannel).slice(0,MAX_ENTRIES_PER_SOURCE)
     : result.slice(0,MAX_ENTRIES_PER_SOURCE);
@@ -1467,7 +1472,7 @@ async function syncChannels(db: any, runId?: string) {
       source: x.source,
       // Apply the same catalogue policy to every source: Arabic, Turkish,
       // and sports channels from any country; exclude unrelated foreign channels.
-      entries: x.entries.filter(entry => (x.source.isBuiltin && (dedicatedBuiltinPackages.has(x.source.id) || x.source.id === ARABIC_LANGUAGE_SOURCE)) || isWantedChannel(entry)),
+      entries: x.entries.filter(entry => (x.source.isBuiltin && (dedicatedBuiltinPackages.has(x.source.id) || isArabicLanguageSource(x.source.id))) || isWantedChannel(entry)),
     }));
   const websitePlaybackHeaders = new Map<string, { user_agent?: string; referer: string; origin: string }>();
   for (const source of sources) {
@@ -1494,7 +1499,7 @@ async function syncChannels(db: any, runId?: string) {
   for (const result of settledSources) {
     if (!result.source.dbId) continue;
     const effectiveEntries = result.status === "fulfilled"
-      ? result.entries.filter(entry => (result.source.isBuiltin && (dedicatedBuiltinPackages.has(result.source.id) || result.source.id === ARABIC_LANGUAGE_SOURCE)) || isWantedChannel(entry))
+      ? result.entries.filter(entry => (result.source.isBuiltin && (dedicatedBuiltinPackages.has(result.source.id) || isArabicLanguageSource(result.source.id))) || isWantedChannel(entry))
       : [];
     const entryCount = result.status === "fulfilled" ? effectiveEntries.length : null;
     const previousHash = String((allSourceRows || []).find((row: any) => String(row.id) === result.source.dbId)?.last_content_hash || "");
@@ -1786,7 +1791,7 @@ async function syncChannels(db: any, runId?: string) {
     const explicitLabels = new Set(entries.map(entry => dedicatedSourceIds.get(entry.sourceId)).filter((label): label is string => Boolean(label)));
     if (explicitLabels.size) dedicatedMemberships.set(key,explicitLabels);
     // Assign only genuinely new Arabic channels; matched channels retain the owner's packages.
-    const arabicEntries = entries.filter(entry => entry.sourceId === ARABIC_LANGUAGE_SOURCE);
+    const arabicEntries = entries.filter(entry => isArabicLanguageSource(entry.sourceId));
     if (arabicEntries.length && !manualArabicKeys.has(key) && !existingArabicMembershipIds.has(String(preservedArabicChannels.get(key)))) {
       const category = categoryByKey.get(key) || "عامة";
       const specific = ["beIN SPORTS","MBC","رياضية","إخبارية","أطفال","وثائقية","دينية"];
@@ -1795,7 +1800,7 @@ async function syncChannels(db: any, runId?: string) {
       })).find(label => label !== "قنوات عربية متنوعة");
       arabicMemberships.set(key,specific.includes(category) ? category : country || "قنوات عربية متنوعة");
     }
-    const remaining = entries.filter(entry => !dedicatedSourceIds.has(entry.sourceId) && entry.sourceId !== ARABIC_LANGUAGE_SOURCE);
+    const remaining = entries.filter(entry => !dedicatedSourceIds.has(entry.sourceId) && !isArabicLanguageSource(entry.sourceId));
     const uniqueStreams = [...new Map(remaining.map(e => [e.sourceId + "|" + e.url,e])).values()];
     // Website-imported channels receive only the package selected by the owner
     // in the per-channel review dialog; do not auto-assign country/category packages.
