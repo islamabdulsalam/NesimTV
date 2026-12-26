@@ -37,6 +37,12 @@ class LiveLaunchChoice {
   const LiveLaunchChoice(this.packageId, this.channels, this.channel);
 }
 
+class LiveChannelNeighbors {
+  final Map<String, dynamic>? previous, next;
+  const LiveChannelNeighbors({this.previous, this.next});
+  bool get hasNeighbor => previous != null || next != null;
+}
+
 /// A virtual favorites package: never an ID written to content_package_items.
 /// All real package order and membership are preserved.
 class LiveCatalogue {
@@ -93,6 +99,17 @@ class LiveCatalogue {
           {...byId[id]!, '_live_source_package_id': byId[id]!['_live_package_id'],
             '_live_package_id': liveFavoritesPackageId},
     ];
+  }
+
+  /// Navigate only within the playing package, using its visible ordered rows.
+  LiveChannelNeighbors neighborsFor(String packageId, String channelId) {
+    final rows = channelsFor(packageId);
+    final index = rows.indexWhere((row) => liveId(row) == channelId);
+    if (index < 0) return const LiveChannelNeighbors();
+    return LiveChannelNeighbors(
+      previous: index > 0 ? rows[index - 1] : null,
+      next: index + 1 < rows.length ? rows[index + 1] : null,
+    );
   }
 
   List<Map<String, dynamic>> search(String query) {
