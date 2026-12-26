@@ -17,36 +17,36 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
-      PLUS_PROMOTION_SHA: '78e1e56adef3ebdb1b869ea67586fa151a80bacf'
+      PLUS_PROMOTION_SHA: 'd9508aa58c7c3fb16693245741c2df59c92971b5'
     steps:
       - name: Download already tested regular build
         uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: '50999403334'
-          name: SHAM-TV-1.0.1-294-test
+          run-id: '52011053887'
+          name: SHAM-TV-1.0.1-313-test
           path: staged/regular
       - name: Download already tested Plus build
         uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: '50999416863'
-          name: SHAM-TV-Plus-1.0.1-469-test
+          run-id: '52011249078'
+          name: SHAM-TV-Plus-1.0.1-483-test
           path: staged/plus
       - name: Verify original APK hashes and code revision
         shell: bash
         run: |
           set -euo pipefail
-          cp staged/regular/SHAM-TV-1.0.1-294.apk SHAM-TV.apk
-          cp staged/plus/SHAM-TV-Plus-1.0.1-469.apk SHAM-TV-Plus.apk
-          printf '%s\n' '126e2ad234c54587514b2676c8c69078617e334b8878e6f82d42510999d406b8  SHAM-TV.apk' '0f1a7f9a2cb3d450f1aef96abff2400cfa877d572f684d147c0bebcffe770176  SHAM-TV-Plus.apk' | sha256sum --check
+          cp staged/regular/SHAM-TV-1.0.1-313.apk SHAM-TV.apk
+          cp staged/plus/SHAM-TV-Plus-1.0.1-483.apk SHAM-TV-Plus.apk
+          printf '%s\n' '1d2644ee600a675de152a2bc98927e38574353f6d259627bb274cd0f138f1b89  SHAM-TV.apk' '11e886a5dc3f252a88e73b840c792da3be19892d54b4b33ce3bdd8244fbd3dec  SHAM-TV-Plus.apk' | sha256sum --check
           test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/variant/sham-tv-landscape" --jq '.object.sha')" = "$PLUS_PROMOTION_SHA"
       - name: Create and publish official releases
         shell: bash
         run: |
           set -euo pipefail
-          REGULAR_TAG='v1.0.1+294'
-          PLUS_TAG='sham-tv-plus-v1.0.1+469'
+          REGULAR_TAG='v1.0.1+313'
+          PLUS_TAG='sham-tv-plus-v1.0.1+483'
           verify_existing() {
             local tag="$1" file="$2" expected="$3"
             if gh release view "$tag" >/dev/null 2>&1; then
@@ -57,13 +57,13 @@ jobs:
               printf '%s  %s\n' "$expected" "$dir/$file" | sha256sum --check
             fi
           }
-          verify_existing "$REGULAR_TAG" SHAM-TV.apk 126e2ad234c54587514b2676c8c69078617e334b8878e6f82d42510999d406b8
-          verify_existing "$PLUS_TAG" SHAM-TV-Plus.apk 0f1a7f9a2cb3d450f1aef96abff2400cfa877d572f684d147c0bebcffe770176
+          verify_existing "$REGULAR_TAG" SHAM-TV.apk 1d2644ee600a675de152a2bc98927e38574353f6d259627bb274cd0f138f1b89
+          verify_existing "$PLUS_TAG" SHAM-TV-Plus.apk 11e886a5dc3f252a88e73b840c792da3be19892d54b4b33ce3bdd8244fbd3dec
           if ! gh release view "$REGULAR_TAG" >/dev/null 2>&1; then
-            gh release create "$REGULAR_TAG" SHAM-TV.apk --target "$GITHUB_SHA" --draft --title 'SHAM TV 1.0.1 (Build 294)' --notes 'Season dropdown, horizontal episode cards with optional images, faster latest catalogue loading, and updated regular home carousel.'
+            gh release create "$REGULAR_TAG" SHAM-TV.apk --target "$GITHUB_SHA" --draft --title 'SHAM TV 1.0.1 (Build 313)' --notes 'Bulk missing series metadata repair, package totals, direct title administration, player volume and landscape fixes, small-batch monitoring, compact Xtream labels, and TV navigation improvements.'
           fi
           if ! gh release view "$PLUS_TAG" >/dev/null 2>&1; then
-            gh release create "$PLUS_TAG" SHAM-TV-Plus.apk --target "$PLUS_PROMOTION_SHA" --draft --title 'SHAM TV Plus 1.0.1 (Build 469)' --notes 'Season dropdown, horizontal episode cards with optional images, faster latest catalogue loading, and updated regular home carousel.'
+            gh release create "$PLUS_TAG" SHAM-TV-Plus.apk --target "$PLUS_PROMOTION_SHA" --draft --title 'SHAM TV Plus 1.0.1 (Build 483)' --notes 'Bulk missing series metadata repair, package totals, direct title administration, player volume and landscape fixes, small-batch monitoring, compact Xtream labels, and TV navigation improvements.'
           fi
           gh release edit "$REGULAR_TAG" --draft=false --latest
           gh release edit "$PLUS_TAG" --draft=false --latest=false
