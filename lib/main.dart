@@ -41,6 +41,7 @@ import 'stream_source_detector.dart';
 import 'tv_channel_overlay.dart';
 import 'live_failover.dart';
 import 'live_catalogue.dart';
+import 'live_quick_navigation.dart';
 import 'live_name_format.dart';
 import 'episode_identity.dart';
 
@@ -3859,6 +3860,10 @@ class _AppSettingsPageState extends State<AppSettingsPage> {
               onChanged: _setWifiOnly,
             ),
           ),
+          _tile(Icons.ondemand_video_outlined, appText('إعدادات المشغل', 'Player Settings', 'Oynatıcı Ayarları'),
+            appText('التحكم بالصوت وشريط المعلومات والتنقل بين القنوات', 'Volume, channel information and channel navigation', 'Ses, kanal bilgisi ve kanal gezinme'), () {
+              Navigator.push(context, MaterialPageRoute(builder: (_) => const ShamTVPlayerSettingsPage()));
+            }),
           _tile(Icons.cleaning_services_outlined, appText('مسح التخزين المؤقت', 'Clear Cache', 'Önbelleği Temizle'), appText('مسح الملفات المؤقتة وذاكرة الصور فقط', 'Clear temporary files and image cache only', 'Yalnızca geçici dosyaları ve görsel önbelleğini temizle'), _clearStorage),
           _tile(Icons.history, appText('مسح السجل بالكامل', 'Clear Watch History', 'İzleme Geçmişini Temizle'), appText('حذف سجل المشاهدة من الجهاز والحساب', 'Delete watch history from this device and account', 'İzleme geçmişini cihazdan ve hesaptan sil'), _clearHistory),
           _tile(Icons.refresh, appText('تحديث قائمة القنوات', 'Refresh Channel List', 'Kanal Listesini Yenile'), appText('جلب أحدث القنوات المنشورة', 'Fetch the latest published channels', 'En yeni yayınlanan kanalları getir'), _refreshChannels),
@@ -5203,6 +5208,7 @@ class _ShamTVPlayerSettingsPageState extends State<ShamTVPlayerSettingsPage> {
   bool loading = true;
   bool volumeGesture = true;
   bool liveInfo = true;
+  bool liveQuickNav = true;
   int liveInfoSeconds = 3;
 
   Color get bg => AppTheme.sectionColor('settings', 'background');
@@ -5235,6 +5241,7 @@ class _ShamTVPlayerSettingsPageState extends State<ShamTVPlayerSettingsPage> {
       selectedPlayer = prefs.getString(_playerPreferenceKey) ?? 'internal';
       volumeGesture = prefs.getBool('shamtv_player_volume_gesture') ?? true;
       liveInfo = prefs.getBool('shamtv_player_live_info') ?? true;
+      liveQuickNav = prefs.getBool('shamtv_player_live_quick_nav') ?? true;
       liveInfoSeconds = (prefs.getInt('shamtv_player_live_info_seconds') ?? 3).clamp(1, 10).toInt();
       loading = false;
     });
@@ -5276,6 +5283,14 @@ class _ShamTVPlayerSettingsPageState extends State<ShamTVPlayerSettingsPage> {
                       final prefs = await SharedPreferences.getInstance();
                       await prefs.setBool('shamtv_player_live_info', value);
                       if (mounted) setState(() => liveInfo = value);
+                    }),
+                  SwitchListTile(
+                    title: Text(appText('إظهار أزرار التنقل بين القنوات', 'Show channel navigation buttons', 'Kanal gezinme düğmelerini göster'), style: TextStyle(color: settingsText)),
+                    value: liveQuickNav, activeColor: gold,
+                    onChanged: (value) async {
+                      final prefs = await SharedPreferences.getInstance();
+                      await prefs.setBool('shamtv_player_live_quick_nav', value);
+                      if (mounted) setState(() => liveQuickNav = value);
                     }),
                   if (liveInfo) ListTile(title: Text('مدة ظهور الشريط: $liveInfoSeconds ثانية'),
                     subtitle: Slider(value: liveInfoSeconds.toDouble(), min: 1, max: 10, divisions: 9,
@@ -6324,6 +6339,9 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
   bool _replacingEpisode = false;
   Timer? _volumeIndicatorTimer;
   Timer? _liveInfoTimer;
+  Timer? _liveQuickNavTimer;
+  bool _liveQuickNavEnabled = true;
+  bool _liveQuickNavExpanded = false;
   bool _volumeGestureEnabled = true;
   bool _liveInfoEnabled = true;
   int _liveInfoSeconds = 3;
@@ -6423,7 +6441,10 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
       final ok=cancel==null?await future:await cancel.race(future);
       if(!mounted||generation!=_youtubeGeneration)return false;
       if(ok){
-        if(widget.contentType=='channel') await _rememberLiveChannel();
+        if(widget.contentType=='channel') {
+          await _rememberLiveChannel();
+          _showLiveInfo();
+        }
         return true;
       }
     }catch(_){}
@@ -6499,7 +6520,14 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
           final showPanel=live&&_channelListVisible&&c.maxWidth>=440&&c.maxHeight>=200;
           final width=showPanel?_livePanelWidths.fit(c.maxWidth-220,hasPackages:widget.liveTvCinemaMode).width.clamp(100.0,c.maxWidth-220).toDouble():0.0;
           return Row(textDirection:TextDirection.ltr,children:[
-            SizedBox(width:width,child:showPanel?_liveChannelPanel():null),Expanded(child:video),
+            SizedBox(width:width,child:showPanel?_liveChannelPanel():null),
+            Expanded(child:Stack(fit: StackFit.expand, children: [
+              video,
+              if(live && _liveQuickNavEnabled && c.maxHeight >= 160 && c.maxWidth-width >= 58)
+                Positioned(right: 7, top: 4, bottom: 64, child: Center(child: _liveQuickNavigation())),
+              if(live && _liveInfoVisible && !opening && c.maxWidth-width >= 220)
+                Positioned(left: 12, right: 12, bottom: 12, child: _liveInfoBanner()),
+            ])),
           ]);
         })),
       ]),
@@ -6745,7 +6773,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
     _channelSearchOpen = false;
   }
 
-  Future<void> _selectLiveChannelFromList(Map<String, dynamic> channel) async {
+  Future<void> _selectLiveChannelFromList(Map<String, dynamic> channel, {bool preservePanel = false}) async {
     final packageId = channel['_live_package_id']?.toString() ?? _selectedLivePackageId;
     setState(() {
       if (packageId != _selectedLivePackageId) {
@@ -6757,7 +6785,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
       _compactShowingPackages = false;
     });
     final index = _liveChannelQueue.indexWhere((item) => liveId(item) == liveId(channel));
-    if (index >= 0) await _selectChannelInPlayer(index);
+    if (index >= 0) await _selectChannelInPlayer(index, preservePanel: preservePanel);
   }
 
   Future<void> _showLiveChannelActionsFromList(Map<String, dynamic> channel) async {
@@ -8342,7 +8370,11 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
     _liveCancellation?.cancel();
     _liveCancellation = null;
     _liveWatchdog.reset();
-    if (mounted && _selectedLivePackageId == liveFavoritesPackageId) setState(_syncFavoritesQueue);
+    if (mounted && _selectedLivePackageId == liveFavoritesPackageId) {
+      setState(_syncFavoritesQueue);
+    } else if (mounted && _liveQuickNavExpanded) {
+      setState(() {}); // Re-enable the quick arrows when playback settles.
+    }
     final pending = _pendingLiveChannel;
     _pendingLiveChannel = null;
     if (mounted && pending != null) unawaited(_startLivePlayback(channel: pending));
@@ -8385,7 +8417,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
     }
   }
 
-  Future<void> _selectChannelInPlayer(int index) async {
+  Future<void> _selectChannelInPlayer(int index, {bool preservePanel = false}) async {
     if (!mounted || index < 0 || index >= _liveChannelQueue.length) return;
     final channel = <String,dynamic>{..._liveChannelQueue[index],
       '_live_package_id':_selectedLivePackageId};
@@ -8394,7 +8426,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
       _pendingLiveChannel = channel;
       _liveCancellation?.cancel();
       setState(() {
-        _channelListVisible = widget.liveTvCinemaMode;
+        _channelListVisible = preservePanel ? _channelListVisible : widget.liveTvCinemaMode;
         controlsVisible = true;
         loadingMessage = 'جاري تشغيل البث';
       });
@@ -8403,11 +8435,13 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
     if (_currentChannelId == id && !opening && error == null) {
       setState(() {
         _currentChannelIndex = index;
-        _channelListVisible = widget.liveTvCinemaMode;
+        _channelListVisible = preservePanel ? _channelListVisible : widget.liveTvCinemaMode;
       });
+      _showLiveInfo();
+      _showControls();
       return;
     }
-    setState(() => _channelListVisible = widget.liveTvCinemaMode);
+    setState(() => _channelListVisible = preservePanel ? _channelListVisible : widget.liveTvCinemaMode);
     await _startLivePlayback(channel: channel);
   }
 
@@ -8773,13 +8807,19 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
     if (player.state.playing && !opening && error == null && !controlsLocked && !(widget.contentType == 'channel' && _channelListVisible)) {
       controlsTimer = Timer(const Duration(seconds: 4), () {
         if (mounted && player.state.playing && !seeking && !(widget.contentType == 'channel' && _channelListVisible)) {
-          setState(() => controlsVisible = false);
+          _liveQuickNavTimer?.cancel();
+          setState(() { controlsVisible = false; _liveQuickNavExpanded = false; });
         }
       });
     }
   }
 
   void _toggleControls() {
+    if (_liveQuickNavExpanded) {
+      _collapseLiveQuickNav();
+      _showControls();
+      return;
+    }
     if (widget.liveTvCinemaMode) {
       _toggleLivePanel();
       return;
@@ -8790,7 +8830,8 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
     }
     if (controlsVisible) {
       controlsTimer?.cancel();
-      setState(() => controlsVisible = false);
+      _liveQuickNavTimer?.cancel();
+      setState(() { controlsVisible = false; _liveQuickNavExpanded = false; });
     } else {
       _showControls();
     }
@@ -9190,7 +9231,9 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
       (_liveChannelQueue.isNotEmpty || _livePackages.isNotEmpty || widget.liveTvCinemaMode);
 
   void _hideLivePanel() {
+    _liveQuickNavTimer?.cancel();
     setState(() {
+      _liveQuickNavExpanded = false;
       _channelListVisible = false;
       _closeLiveSearch();
     });
@@ -9471,6 +9514,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
     setState(() {
       _volumeGestureEnabled = prefs.getBool('shamtv_player_volume_gesture') ?? true;
       _liveInfoEnabled = prefs.getBool('shamtv_player_live_info') ?? true;
+      _liveQuickNavEnabled = prefs.getBool('shamtv_player_live_quick_nav') ?? true;
       _liveInfoSeconds = (prefs.getInt('shamtv_player_live_info_seconds') ?? 3).clamp(1, 10).toInt();
     });
   }
@@ -9526,6 +9570,50 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
     ),
   );
 
+  LiveChannelNeighbors get _liveQuickNeighbors =>
+      _liveCatalogue.neighborsFor(_playingLivePackageId, _currentChannelId);
+
+  void _collapseLiveQuickNav() {
+    _liveQuickNavTimer?.cancel();
+    if (mounted && _liveQuickNavExpanded) setState(() => _liveQuickNavExpanded = false);
+  }
+
+  void _keepLiveQuickNavOpen() {
+    _liveQuickNavTimer?.cancel();
+    if (!mounted) return;
+    if (!_liveQuickNavExpanded) setState(() => _liveQuickNavExpanded = true);
+    _liveQuickNavTimer = Timer(const Duration(seconds: 5), _collapseLiveQuickNav);
+    _showControls();
+  }
+
+  Future<void> _quickTuneLiveChannel(int direction) async {
+    if (!mounted || !_liveQuickNavEnabled || opening || _failoverInProgress || controlsLocked) return;
+    final neighbors = _liveQuickNeighbors;
+    final target = direction < 0 ? neighbors.previous : neighbors.next;
+    if (target == null) return;
+    _keepLiveQuickNavOpen();
+    // Use the existing channel selection path; only the ordinary playback
+    // request for the new channel is made, and the left panel stays as it was.
+    await _selectLiveChannelFromList(target, preservePanel: true);
+  }
+
+  Widget _liveQuickNavigation() {
+    final neighbors = _liveQuickNeighbors;
+    if (!_liveQuickNavEnabled || !neighbors.hasNeighbor) return const SizedBox.shrink();
+    return LiveQuickNavigation(
+      expanded: _liveQuickNavExpanded,
+      canPrevious: neighbors.previous != null, canNext: neighbors.next != null,
+      busy: opening || _failoverInProgress,
+      color: AppTheme.color('player_button'),
+      toggleLabel: appText('التنقل بين القنوات', 'Channel navigation', 'Kanal gezinme'),
+      previousLabel: appText('القناة السابقة', 'Previous channel', 'Önceki kanal'),
+      nextLabel: appText('القناة التالية', 'Next channel', 'Sonraki kanal'),
+      onToggle: _keepLiveQuickNavOpen,
+      onPrevious: () => unawaited(_quickTuneLiveChannel(-1)),
+      onNext: () => unawaited(_quickTuneLiveChannel(1)),
+    );
+  }
+
   Widget _liveInfoBanner() {
     final package = _livePackages.where((p) => valueOf(p['id']) == _playingLivePackageId);
     final server = currentServerIndex >= 0 && currentServerIndex < _runtimeServers.length
@@ -9562,6 +9650,7 @@ void _toggleControlsLock() {
     controlsTimer?.cancel();
     setState(() {
       controlsLocked = !controlsLocked;
+      _liveQuickNavExpanded = false;
       controlsVisible = true;
     });
     if (!controlsLocked) _showControls();
@@ -9634,6 +9723,7 @@ void _toggleControlsLock() {
     _savePlayerSetting('fit', videoFitMode);
     _volumeIndicatorTimer?.cancel();
     _liveInfoTimer?.cancel();
+    _liveQuickNavTimer?.cancel();
     if (!_replacingEpisode) {
       SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
       unawaited(applyAppOrientationPolicy());
@@ -10097,6 +10187,16 @@ void _toggleControlsLock() {
                           ignoring: !panelVisible,
                           child: _liveChannelPanel(),
                         )),
+                      ),
+                    if (live && showPlayerControls && !controlsLocked && !_welcomeVisible &&
+                        !_volumeIndicatorVisible && _liveQuickNavEnabled &&
+                        media.size.height - headerBottom - media.padding.bottom >= 158 &&
+                        (!panelVisible || media.size.width - panelWidth - media.padding.horizontal >= 58))
+                      Positioned(
+                        right: media.padding.right + 7,
+                        top: headerBottom + 4,
+                        bottom: media.padding.bottom + 64,
+                        child: Center(child: _liveQuickNavigation()),
                       ),
                     if (_liveInfoVisible && !opening && !_welcomeVisible && (!panelVisible || media.size.width-panelWidth>220))
                        Positioned(left: panelVisible ? panelWidth+media.padding.left+8 : 12, right: 12, bottom: media.padding.bottom + 12, child: _liveInfoBanner()),
