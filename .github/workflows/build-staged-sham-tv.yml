@@ -3,8 +3,8 @@ name: Build staged SHAM TV APK (no release)
 on:
   push:
     branches:
-      - work/shamtv-home-regular-20261222
-      - work/shamtv-home-plus-20261222
+      - work/shamtv-dec26-stage1
+      - work/shamtv-plus-dec27-stage2
     paths:
       - '.github/workflows/build-staged-sham-tv.yml'
       - 'lib/xtream_import.dart'
@@ -59,6 +59,9 @@ jobs:
       - name: Analyze Dart code
         run: flutter analyze --no-fatal-warnings --no-fatal-infos
 
+      - name: Run metadata and channel-normalization tests
+        run: flutter test test/dec27_metadata_and_channel_names_test.dart
+
       - name: Configure Android release signing
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -87,10 +90,10 @@ jobs:
           VERSION="$(sed -n 's/^version: *//p' pubspec.yaml | tr -d '[:space:]')"
           VERSION_NAME="${VERSION%%+*}"
           case "${GITHUB_REF_NAME}" in
-            work/shamtv-home-regular-20261222)
-              APP=SHAM-TV; PACKAGE_ID=com.shamtv.app; BUILD_NUMBER=294 ;;
-            work/shamtv-home-plus-20261222)
-              APP=SHAM-TV-Plus; PACKAGE_ID=com.shamtv.landscape; BUILD_NUMBER=469 ;;
+            work/shamtv-dec26-stage1)
+              APP=SHAM-TV; PACKAGE_ID=com.shamtv.app; BUILD_NUMBER=313 ;;
+            work/shamtv-plus-dec27-stage2)
+              APP=SHAM-TV-Plus; PACKAGE_ID=com.shamtv.landscape; BUILD_NUMBER=483 ;;
             *) echo "Refusing to build an unexpected branch"; exit 1 ;;
           esac
           test -n "$VERSION_NAME"
