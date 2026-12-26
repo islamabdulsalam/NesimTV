@@ -56,6 +56,8 @@ class _ShamDepthSurfaceState extends State<ShamDepthSurface> {
         : FocusableActionDetector(
             onShowFocusHighlight: (value) {
               if (_focused != value) setState(() => _focused = value);
+              if (value) Scrollable.ensureVisible(context, duration: const Duration(milliseconds: 160),
+                  alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtEnd);
             },
             actions: <Type, Action<Intent>>{
               ActivateIntent: CallbackAction<ActivateIntent>(
@@ -72,7 +74,12 @@ class _ShamDepthSurfaceState extends State<ShamDepthSurface> {
       valueListenable: ShamDepthSettings.enabled,
       child: interactive,
       builder: (context, enabled, child) {
-        if (!enabled) return child!;
+        if (!enabled) return DecoratedBox(
+          position: DecorationPosition.foreground,
+          decoration: BoxDecoration(borderRadius: BorderRadius.circular(widget.radius),
+            border: _focused ? Border.all(color: const Color(0xFFD8AD58), width: 3) : null),
+          child: child!,
+        );
         final active = _focused || _hovered || widget.selected;
         final duration = MediaQuery.disableAnimationsOf(context)
             ? Duration.zero : const Duration(milliseconds: 130);
@@ -106,7 +113,7 @@ class _ShamDepthSurfaceState extends State<ShamDepthSurface> {
                   borderRadius: radius,
                   border: Border.all(
                     color: active ? const Color(0xFFD8AD58) : Colors.white12,
-                    width: active ? 1.35 : 0.65,
+                    width: _focused ? 3 : active ? 1.35 : 0.65,
                   ),
                 ),
                 child: child,

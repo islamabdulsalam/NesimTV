@@ -13,6 +13,29 @@ function chunks<T>(items: T[], size: number): T[][] {
   for (let i = 0; i < items.length; i += size) result.push(items.slice(i, i + size));
   return result;
 }
+// Exact URL reconciliation in small windows; never inspect already-known detail pages.
+async function knownSectionItems(db:any,table:"movies"|"series",kind:"movie"|"series",urls:string[],packages:string[]):Promise<Set<string>> {
+  const known=new Set<string>();
+  for(let start=0;start<urls.length;start+=10){
+    const {data:rows,error}=await db.from(table).select("id,source_page_url").in("source_page_url",urls.slice(start,start+10));
+    if(error)throw error;
+    const existing=(rows||[]) as Array<{id:string,source_page_url:string}>;
+    for(const row of existing)known.add(row.source_page_url);
+    if(!existing.length||!packages.length)continue;
+    const ids=[...new Set(existing.map(row=>row.id))];
+    const {data:members,error:memberError}=await db.from("content_package_items").select("content_id,package_id")
+      .eq("content_type",kind).in("content_id",ids).in("package_id",packages);
+    if(memberError)throw memberError;
+    const already=new Set((members||[]).map((row:any)=>row.content_id+"|"+row.package_id));
+    const missing=ids.flatMap(id=>packages.filter(pkg=>!already.has(id+"|"+pkg)).map(pkg=>({package_id:pkg,content_type:kind,content_id:id})));
+    if(missing.length){
+      const {error:writeError}=await db.from("content_package_items").upsert(missing,{onConflict:"package_id,content_type,content_id",ignoreDuplicates:true});
+      if(writeError)throw writeError;
+    }
+  }
+  return known;
+}
+const discoveryPause=(ms:number)=>new Promise<void>(resolve=>setTimeout(resolve,ms));
 function json(data: unknown, status = 200) {
   return new Response(JSON.stringify(data), { status, headers: { ...corsHeaders, "Content-Type": "application/json" } });
 }
@@ -349,9 +372,10 @@ Deno.serve(async (req: Request) => {
     ? body.run_id : null;
   // Resolve enabled series IDs first, then query monitors by their FK directly.
   const {data:enabledSeries,error:enabledSeriesError} = await db.from("series")
-    .select("id").eq("source_monitor_enabled",true);
+    .select("id,poster_url,description,category,release_year").eq("source_monitor_enabled",true);
   if (enabledSeriesError) return json({error:enabledSeriesError.message,stage:"enabled_series"},500);
   const enabledSeriesIds = (enabledSeries || []).map((row:any)=>row.id);
+  const metadataById = new Map((enabledSeries||[]).map((row:any)=>[row.id,row]));
   const monitors: any[] = [];
   for (const ids of chunks(enabledSeriesIds, 100)) {
     let query = db.from("series_source_monitors")
@@ -408,11 +432,11 @@ Deno.serve(async (req: Request) => {
       const defaultSeason = Number(monitor.season_number)||parseSeason(listingTitle,1);
       const seriesMeta = seriesMetadata(listingHtml,source,listingTitle,"","");
       const seriesUpdates: Record<string,unknown> = {source_page_checked_at:new Date().toISOString(),source_page_last_error:null};
-      if (seriesMeta.title) seriesUpdates.title = seriesMeta.title;
-      if (seriesMeta.poster_url) seriesUpdates.poster_url = seriesMeta.poster_url;
-      if (seriesMeta.description) seriesUpdates.description = seriesMeta.description;
-      if (seriesMeta.category) seriesUpdates.category = seriesMeta.category;
-      if (seriesMeta.release_year) seriesUpdates.release_year = seriesMeta.release_year;
+      const currentMeta=metadataById.get(monitor.series_id) as Record<string,unknown>|undefined;
+      if (currentMeta && !currentMeta.poster_url && seriesMeta.poster_url) seriesUpdates.poster_url = seriesMeta.poster_url;
+      if (currentMeta && !currentMeta.description && seriesMeta.description) seriesUpdates.description = seriesMeta.description;
+      if (currentMeta && !currentMeta.category && seriesMeta.category) seriesUpdates.category = seriesMeta.category;
+      if (currentMeta && !currentMeta.release_year && seriesMeta.release_year) seriesUpdates.release_year = seriesMeta.release_year;
       const {error:seriesUpdateError} = await db.from("series").update(seriesUpdates).eq("id",monitor.series_id);
       if (seriesUpdateError) throw seriesUpdateError;
       // A slow provider must not make every invocation restart at episode one.
@@ -432,7 +456,12 @@ Deno.serve(async (req: Request) => {
       }
       links.sort((a,b)=>Number(existing.has(a.number))-Number(existing.has(b.number))||a.number-b.number);
       const deadline=Date.now()+60000;
+      let processedLinks=0;
       for (const link of links) {
+        if (!force && existing.has(link.number) && parseSeason(link.title,defaultSeason)===defaultSeason) continue;
+        if (processedLinks>0 && processedLinks%5===0) await discoveryPause(1000);
+        if (!force && processedLinks>=10) { errorMessage="ستُستكمل الحلقات الجديدة في الجولة التالية"; break; }
+        processedLinks++;
         if(Date.now()>deadline){
           if(!existing.has(link.number))errorMessage="لم ينته فحص الحلقات الناقصة، ستُفحص أولاً في الجولة التالية";
           break;
@@ -455,6 +484,7 @@ Deno.serve(async (req: Request) => {
             .eq("season_id",seasonId).eq("episode_number",episode.number).maybeSingle();
           if (duplicateError) throw duplicateError;
           if (oldEpisode) {
+            if (!force) { summary.skipped++; continue; }
             const primaryUrl = await replaceEpisodePageServers(db,oldEpisode.id,episode.sourcePageUrl,episode.sources);
             const episodeUpdates:Record<string,unknown>={
               title:"الحلقة "+episode.number,source_page_url:episode.sourcePageUrl,
@@ -550,44 +580,50 @@ Deno.serve(async (req: Request) => {
         next=findSeriesNext(listing.html,listing.url);
       }
       if(!cards.size)throw new Error("لم يتم العثور على روابط مسلسلات عامة واضحة في صفحة القسم");
+      const known=await knownSectionItems(db,"series","series",[...cards.values()].map(card=>card.url),monitor.package_ids);
+      let newAttempts=0;
+      const deadline=Date.now()+45000;
       for(const card of cards.values()){
+        if(known.has(card.url)){summary.skipped++;continue;}
+        if(newAttempts>=5 || Date.now()>deadline)break;
+        if(newAttempts>0)await discoveryPause(1000);
+        newAttempts++;
         try{
-          const exists=await db.from("series").select("id").eq("source_page_url",card.url).maybeSingle();
-          if(exists.error)throw exists.error;
-          const page=await fetchHtml(card.url,source.hostname),meta=seriesMetadata(page.html,page.url,card.title,card.poster,monitor.category||"");
+          const page=await fetchHtml(card.url,source.hostname);
+          const meta=seriesMetadata(page.html,page.url,card.title,card.poster,monitor.category||"");
           if(!meta.title||meta.title.length<2){summary.skipped++;continue;}
-          let seriesId:string;
-          if(exists.data?.id)seriesId=exists.data.id;
-          else{
-            let q=db.from("series").select("id").ilike("title",meta.title);
-            q=meta.release_year==null?q.is("release_year",null):q.eq("release_year",meta.release_year);
-            const {data:old,error:dupError}=await q.limit(1).maybeSingle();if(dupError)throw dupError;
-            if(old?.id){seriesId=old.id;const {error:u}=await db.from("series").update({source_page_url:card.url}).eq("id",seriesId).is("source_page_url",null);if(u)throw u;}
-            else{
-              const {data:saved,error:ins}=await db.from("series").insert({
-                title:meta.title,poster_url:meta.poster_url,description:meta.description,category:meta.category,
-                release_year:meta.release_year,is_published:true,source_page_url:card.url,
-                source_monitor_enabled:true,source_monitor_interval_minutes:monitor.check_interval_minutes,
-              }).select("id").single();
-              if(ins)throw ins;seriesId=saved.id;
-            }
+          // Only retry missing descriptive fields on newly discovered entries.
+          for(let attempt=1;attempt<3 && (!meta.poster_url || !meta.description) && Date.now()<deadline;attempt++){
+            await discoveryPause(1000*attempt);
+            try{
+              const next=await fetchHtml(card.url,source.hostname);
+              const extra=seriesMetadata(next.html,next.url,card.title,card.poster,monitor.category||"");
+              if(!meta.poster_url&&extra.poster_url)meta.poster_url=extra.poster_url;
+              if(!meta.description&&extra.description)meta.description=extra.description;
+            }catch(_){/* Leave missing information for manual metadata repair. */}
           }
-          const metadataUpdates:Record<string,unknown>={
-            source_monitor_enabled:true,source_monitor_interval_minutes:monitor.check_interval_minutes,
-            source_page_checked_at:new Date().toISOString(),source_page_last_error:null,
-          };
-          if(meta.title)metadataUpdates.title=meta.title;
-          if(meta.poster_url)metadataUpdates.poster_url=meta.poster_url;
-          if(meta.description)metadataUpdates.description=meta.description;
-          if(meta.category)metadataUpdates.category=meta.category;
-          if(meta.release_year)metadataUpdates.release_year=meta.release_year;
-          const {error:metadataUpdateError}=await db.from("series").update(metadataUpdates).eq("id",seriesId);
-          if(metadataUpdateError)throw metadataUpdateError;
-          await db.from("series").update({source_page_url:card.url})
-            .eq("id",seriesId).is("source_page_url",null);
+          let seriesId:string;
+          let q=db.from("series").select("id,source_page_url").ilike("title",meta.title);
+          q=meta.release_year==null?q.is("release_year",null):q.eq("release_year",meta.release_year);
+          const {data:old,error:dupError}=await q.limit(1).maybeSingle();if(dupError)throw dupError;
+          if(old?.id){
+            seriesId=old.id;
+            if(!old.source_page_url){const {error:u}=await db.from("series").update({source_page_url:card.url}).eq("id",seriesId).is("source_page_url",null);if(u)throw u;}
+          }else{
+            const {data:saved,error:ins}=await db.from("series").insert({
+              title:meta.title,poster_url:meta.poster_url,description:meta.description,category:meta.category,
+              release_year:meta.release_year,is_published:true,source_page_url:card.url,
+              source_monitor_enabled:true,source_monitor_interval_minutes:monitor.check_interval_minutes,
+            }).select("id").single();if(ins)throw ins;seriesId=saved.id;
+          }
+          const seasonNumber=parseSeason(meta.title,1);
+          if(old?.id){
+            const {error:u}=await db.from("series").update({source_monitor_enabled:true}).eq("id",seriesId);
+            if(u)throw u;
+          }
           const {error:sourceMonitorError}=await db.from("series_source_monitors").upsert({
             series_id:seriesId,source_url:card.url,source_host:source.hostname,
-            season_number:1,check_interval_minutes:monitor.check_interval_minutes,is_active:true,
+            season_number:seasonNumber,check_interval_minutes:monitor.check_interval_minutes,is_active:true,
           },{onConflict:"series_id,source_url"});
           if(sourceMonitorError)throw sourceMonitorError;
           const packageLinks=monitor.package_ids.map((packageId:string)=>({
@@ -599,7 +635,8 @@ Deno.serve(async (req: Request) => {
             if(pkg)throw pkg;
           }
           const links=await collectEpisodeLinks(page.html,page.url,source.hostname);
-           for(const link of links){
+           for(const link of links.slice(0,5)){
+            if (Date.now()>deadline) break;
             try{
               const episode=await inspectEpisode(link,source.hostname,parseSeason(meta.title+" "+page.html,1));
               // Keep all discovered episodes even if their stream URL is not exposed yet.
@@ -607,17 +644,7 @@ Deno.serve(async (req: Request) => {
               let seasonId=oldSeason?.id;
               if(!seasonId){const {data:s,error:si}=await db.from("seasons").insert({series_id:seriesId,season_number:episode.seasonNumber,name:"الموسم "+episode.seasonNumber}).select("id").single();if(si)throw si;seasonId=s.id;}
               const {data:oldEpisode,error:de}=await db.from("episodes").select("id").eq("season_id",seasonId).eq("episode_number",episode.number).maybeSingle();if(de)throw de;
-              if(oldEpisode){
-                const primaryUrl=await replaceEpisodePageServers(db,oldEpisode.id,episode.sourcePageUrl,episode.sources);
-                const episodeUpdates:Record<string,unknown>={
-                   title:"الحلقة "+episode.number,source_page_url:episode.sourcePageUrl,
-                   source_monitor_enabled:true,source_monitor_interval_minutes:monitor.check_interval_minutes,
-                   source_page_checked_at:new Date().toISOString(),source_page_last_error:null,
-                 };
-                 if(primaryUrl || episode.streamUrl) episodeUpdates.stream_url=primaryUrl||episode.streamUrl;
-                 const {error:updateEpisode}=await db.from("episodes").update(episodeUpdates).eq("id",oldEpisode.id);if(updateEpisode)throw updateEpisode;
-                summary.skipped++;continue;
-              }
+              if(oldEpisode){summary.skipped++;continue;}
               const {data:savedEpisode,error:ei}=await db.from("episodes").insert({
                 season_id:seasonId,episode_number:episode.number,title:"الحلقة "+episode.number,
                  stream_url:episode.streamUrl||null,is_published:true,source_page_url:episode.sourcePageUrl,

@@ -1,3 +1,4 @@
+import 'series_metadata_repair.dart';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
@@ -78,6 +79,12 @@ class _XtreamState extends State<XtreamImport>{
     const fields={'name':'اسم المصدر','base_url':'الخادم http:// أو https:// مع المنفذ','login':'اسم المستخدم','passcode':'كلمة المرور'};
     final ok=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(
       title:const Text('حساب Xtream'),content:SingleChildScrollView(child:Column(mainAxisSize:MainAxisSize.min,children:[
+        TextFormField(initialValue:a['server_prefix']?.toString()??'',
+          autocorrect:false,enableSuggestions:false,maxLength:5,
+          textCapitalization:TextCapitalization.characters,
+          decoration:const InputDecoration(labelText:'رمز السيرفر (اختياري)',hintText:'EO أو EO2'),
+          onChanged:(value){final v=value.trim().toUpperCase();values['server_prefix']=v.isEmpty?null:v;}),
+
         for(final f in fields.entries)TextFormField(initialValue:f.key=='passcode'?'':a[f.key],obscureText:f.key=='passcode',
           autocorrect:false,enableSuggestions:false,decoration:InputDecoration(labelText:f.value,hintText:f.key=='passcode'&&source!=null?'اتركها فارغة للاحتفاظ بها':null),
           onChanged:(s){if(f.key!='passcode'||s.isNotEmpty)values[f.key]=f.key=='passcode'?s:s.trim();else values.remove(f.key);}),
@@ -96,6 +103,7 @@ class _XtreamState extends State<XtreamImport>{
     if(ok!=true)return;
     final record={...a,...values};
     if(fields.keys.any((k)=>(record[k]??'').toString().isEmpty))return report('أكمل جميع الحقول');
+    if(record['server_prefix']!=null&&(!RegExp(r'^[A-Z][A-Z0-9]{0,4}$').hasMatch(record['server_prefix'].toString())||const ['S','EX','SD','HD','FHD','UHD'].contains(record['server_prefix'])))return report('الرمز: من حرف إلى 5 أحرف أو أرقام، يبدأ بحرف إنجليزي وغير محجوز');
     if(source!=null && values['base_url']!=null && values['base_url']!=a['base_url']&&!values.containsKey('passcode'))return report('أدخل كلمة المرور مجدداً عند تغيير الخادم');
     if(Uri.tryParse(record['base_url'])?.scheme=='http'){
       if(!mounted)return;
@@ -317,7 +325,7 @@ class _XtreamState extends State<XtreamImport>{
     if(selected==null||selected.isEmpty||stop||!mounted)return;
     report('جارٍ تجهيز فهرس المحتوى الموجود');
     final table=kind=='movie'?'movies':kind=='channel'?'channels':'series';
-    final fields=kind=='channel'?'id,name':'id,title,release_year';
+    final fields=kind=='channel'?'id,name':kind=='series'?'id,title,release_year,poster_url,description,director,cast,category,rating,backdrop_url':'id,title,release_year';
     final records=await readAll((start,end)async=>await db.from(table).select(fields).order('id').range(start,end));
     final refs=await readAll((start,end)async=>await db.from('sham_xtream_catalog_refs')
       .select('local_id,source_owned').eq('kind',kind).order('account').order('remote_key').range(start,end));
@@ -394,6 +402,8 @@ class _XtreamState extends State<XtreamImport>{
         var done=0;
         for(final item in items){
           if(stop||!mounted)break;
+          if(done>0&&done%5==0)await Future<void>.delayed(const Duration(seconds:2));
+          if(stop||!mounted)break;
           final title=(item['name']??'بدون اسم').toString();
           try{
             final remote=(kind=='series'?item['series_id']:item['stream_id']??item['id']).toString();
@@ -413,6 +423,28 @@ class _XtreamState extends State<XtreamImport>{
             if(kind=='series'){
               if(match.records.isEmpty)match=XtreamMatch([local]);
               final data=await api(a,'get_series_info',{'series_id':item['series_id'].toString()});
+              // get_series_info is already needed for the episodes. Reuse its
+              // descriptive fields without making another provider request.
+              if (SeriesMetadataRepair.incomplete(local) && data is Map && data['info'] is Map) {
+                try {
+                  final info=Map<String,dynamic>.from(data['info'] as Map);
+                  String? safeImage(dynamic raw) {
+                    final image=raw?.toString().trim()??'';
+                    final uri=Uri.tryParse(image);
+                    return uri!=null&&uri.scheme=='https'&&uri.host.isNotEmpty&&uri.userInfo.isEmpty&&!uri.hasQuery&&
+                      !image.contains(a['passcode'].toString())&&!image.contains(a['login'].toString())?image:null;
+                  }
+                  if (saved['created']==true) local['poster_url']=safeImage(item['cover']??item['stream_icon']);
+                  final candidate=<String,dynamic>{
+                    'poster_url':safeImage(info['cover']??info['movie_image']),
+                    'description':info['plot']??info['description'],
+                    'director':info['director'],'cast':info['cast'],'category':info['genre'],
+                    'rating':info['rating'],
+                  };
+                  final changed=await SeriesMetadataRepair.applyKnown(local,candidate);
+                  if(changed>0)local.addAll(SeriesMetadataRepair.additions(local,candidate));
+                }catch(_){/* Metadata must not delay or cancel episode saving. */}
+              }
               final groups=data['episodes'] as Map;
               for(final entry in groups.entries){
                 if(stop||!mounted)break;
@@ -422,10 +454,11 @@ class _XtreamState extends State<XtreamImport>{
                 if(possible.length>1){needsReview('$title • الموسم $season','أكثر من موسم مطابق');continue;}
                 final seasonId=possible.isEmpty?null:possible.single['id'].toString();
                 final rows=entry.value as List;
-                for(var offset=0;offset<rows.length;offset+=100){
+                for(var offset=0;offset<rows.length;offset+=25){
                   if(stop||!mounted)break;
+                  if(offset>0)await Future<void>.delayed(const Duration(milliseconds:750));
                   final batch=<RowData>[];
-                  for(final raw in rows.skip(offset).take(100)){
+                  for(final raw in rows.skip(offset).take(25)){
                     try{
                       final ep=Map<String,dynamic>.from(raw as Map);
                       batch.add({'remote':(ep['stream_id']??ep['id']).toString(),

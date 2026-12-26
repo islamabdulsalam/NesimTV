@@ -14,7 +14,10 @@ import 'series_monitor_page.dart';
 
 class AutomaticMonitoringPage extends StatefulWidget {
   final Future<void> Function({required bool forSeries})? onRefreshAllPlaybackServers;
-  const AutomaticMonitoringPage({super.key, this.onRefreshAllPlaybackServers});
+  final Map<String,dynamic>? focusedContent;
+  final bool focusedSeries;
+  const AutomaticMonitoringPage({super.key, this.onRefreshAllPlaybackServers,
+    this.focusedContent, this.focusedSeries = false});
 
   @override
   State<AutomaticMonitoringPage> createState() => _AutomaticMonitoringPageState();
@@ -39,10 +42,14 @@ class _AutomaticMonitoringPageState extends State<AutomaticMonitoringPage> {
   @override
   void initState() {
     super.initState();
+    if (widget.focusedContent != null) {
+      _loading = false;
+      return;
+    }
     _loadLatest();
     _loadRefreshLog();
-    _pollTimer = Timer.periodic(const Duration(seconds: 5), (_) {
-      _loadLatest(silent: true);
+    _pollTimer = Timer.periodic(const Duration(seconds: 15), (_) {
+      if (_latestRun?['status'] == 'running') _loadLatest(silent: true);
     });
   }
 
@@ -281,8 +288,10 @@ class _AutomaticMonitoringPageState extends State<AutomaticMonitoringPage> {
       }
     }
 
-    for (var start = 0; start < items.length; start += 3) {
-      var pending = items.skip(start).take(3).toList();
+    for (var start = 0; start < items.length; start += 2) {
+      if (!mounted) return;
+      if (start > 0) await Future<void>.delayed(const Duration(milliseconds: 900));
+      var pending = items.skip(start).take(2).toList();
       while (pending.isNotEmpty && mounted) {
         await _waitForNetwork();
         if (!mounted) return;
@@ -335,9 +344,9 @@ class _AutomaticMonitoringPageState extends State<AutomaticMonitoringPage> {
     _message('انتهى $label: فُحص $_refreshProcessed • نجح $_refreshSucceeded • فشل $_refreshFailed • بلا مصدر $_refreshSkipped');
   }
 
-  Future<void> _refreshSingleContent({required bool forSeries}) async {
+  Future<void> _refreshSingleContent({required bool forSeries, Map<String,dynamic>? selectedContent}) async {
     if (_starting) return;
-    final selected = await _chooseContent(forSeries: forSeries);
+    final selected = selectedContent ?? await _chooseContent(forSeries: forSeries);
     if (selected == null || !mounted) return;
     setState(() => _starting = true);
     try {
@@ -346,9 +355,12 @@ class _AutomaticMonitoringPageState extends State<AutomaticMonitoringPage> {
         final seasons = await AuthService.client.from('seasons')
           .select('id').eq('series_id', selected['id'].toString());
         for (final season in seasons) {
-          final episodes = await AuthService.client.from('episodes')
-            .select('id').eq('season_id', season['id'].toString());
-          items.addAll(episodes.map((e) => {'id': e['id'].toString(), 'contentType': 'episode'}));
+          for (var offset=0;;offset+=200) {
+            final episodes = await AuthService.client.from('episodes')
+              .select('id').eq('season_id', season['id'].toString()).order('id').range(offset,offset+199);
+            items.addAll(episodes.map((e) => {'id': e['id'].toString(), 'contentType': 'episode'}));
+            if (episodes.length < 200) break;
+          }
         }
       } else {
         items.add({'id': selected['id'].toString(), 'contentType': 'movie'});
@@ -503,6 +515,24 @@ class _AutomaticMonitoringPageState extends State<AutomaticMonitoringPage> {
       );
     }
 
+    if (widget.focusedContent != null) {
+      final item = widget.focusedContent!;
+      return Scaffold(
+        backgroundColor: AppTheme.background,
+        appBar: AppBar(title: Text('تحديث سيرفرات ${item['title'] ?? 'المحتوى'}')),
+        body: ListView(padding: const EdgeInsets.all(16), children: [
+          FilledButton.icon(onPressed: _starting ? null : () => _refreshSingleContent(
+            forSeries: widget.focusedSeries, selectedContent:item),
+            icon: const Icon(Icons.refresh), label: Text(_starting ? 'جارٍ التحديث...' : 'تحديث السيرفرات الآن')),
+          if (_starting) LinearProgressIndicator(value: _refreshTotal == 0 ? null : _refreshProcessed / _refreshTotal),
+          if (_refreshTotal > 0)
+            Text('تم فحص $_refreshProcessed من $_refreshTotal • نجح $_refreshSucceeded • فشل $_refreshFailed • بلا مصدر $_refreshSkipped'),
+          if (_refreshPaused) const Text('بانتظار عودة الاتصال'),
+          if (!_starting && _failedRefreshItems.isNotEmpty)
+            TextButton(onPressed: _retryFailedRefreshItems, child: const Text('إعادة محاولة العناصر الفاشلة')),
+        ]),
+      );
+    }
     final run = _latestRun;
     final runStatus = run?['status']?.toString();
     return Directionality(

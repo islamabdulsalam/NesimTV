@@ -91,6 +91,7 @@ class ContentPageImportService {
   static Future<Map<String, dynamic>> inspect(
     String rawUrl, {
     Future<List<Map<String, dynamic>>> Function(String url)? dynamicServerResolver,
+    bool metadataOnly = false,
   }) async {
     if (isRejectedContentPage(rawUrl)) {
       throw const ContentPageNotImportableException(
@@ -148,6 +149,16 @@ class ContentPageImportService {
         throw const ContentPageNotImportableException(
           'الصفحة التي أعادها الموقع هي تسجيل دخول أو صفحة رئيسية وليست صفحة فيلم أو مسلسل.',
         );
+      }
+      if (metadataOnly) {
+        metadata['poster_url'] = _resolveImage(uri, metadata['poster_url']?.toString() ?? '');
+        metadata['backdrop_url'] = _resolveImage(uri, metadata['backdrop_url']?.toString() ?? '');
+        metadata['page_url'] = uri.toString();
+        metadata['source_host'] = uri.host;
+        if ((metadata['title']?.toString() ?? '').trim().isEmpty) {
+          throw Exception('لم نجد عنواناً واضحاً للعمل');
+        }
+        return metadata;
       }
       final sources = <Map<String, dynamic>>[
         ..._extractStreamSources(html, uri),
@@ -225,8 +236,8 @@ class ContentPageImportService {
 
           final nestedPages = _extractPublicServerPageLinks(playerHtml, playerUri);
           final nestedBatch = nestedPages.take(8).toList();
-          for (var start = 0; start < nestedBatch.length; start += 4) {
-            final group = nestedBatch.skip(start).take(4);
+          for (var start = 0; start < nestedBatch.length; start += 2) {
+            final group = nestedBatch.skip(start).take(2);
             await Future.wait(group.map((nested) async {
               final nestedUrl = nested['url']?.toString() ?? '';
               if (nestedUrl.isEmpty || !visitedPlayerPages.add(nestedUrl)) return;
@@ -276,9 +287,9 @@ class ContentPageImportService {
       }
 
       final serverBatch = serverPages.take(12).toList();
-      for (var start = 0; start < serverBatch.length; start += 4) {
+      for (var start = 0; start < serverBatch.length; start += 2) {
         await Future.wait(
-          serverBatch.skip(start).take(4).map(inspectServerPage),
+          serverBatch.skip(start).take(2).map(inspectServerPage),
         );
       }
 
@@ -490,6 +501,8 @@ class ContentPageImportService {
     String rawUrl, {
     void Function(int)? onIncomplete,
     void Function(int, Object)? onEpisodeInspectionFailed,
+    Set<int> existingEpisodeNumbers = const {},
+    Set<String> existingEpisodeUrls = const {},
     Future<List<Map<String, dynamic>>> Function(String url)? dynamicServerResolver,
   }) async {
     final seriesUri = _validatedUri(rawUrl).removeFragment();
@@ -503,7 +516,11 @@ class ContentPageImportService {
     }
 
     final episodes = <Map<String, dynamic>>[];
-    final ordered = episodeLinks.entries.toList()
+    final ordered = episodeLinks.entries.where((entry) {
+      final ordinal = routeEpisodeNumber(Uri.parse(entry.key));
+      return !existingEpisodeUrls.contains(entry.key) &&
+          (ordinal == null || !existingEpisodeNumbers.contains(ordinal));
+    }).toList()
       ..sort((a, b) => int.parse(a.value['number']!).compareTo(int.parse(b.value['number']!)));
     Future<Map<String, dynamic>> inspectEpisode(
       MapEntry<String, Map<String, String>> entry,
@@ -561,8 +578,9 @@ class ContentPageImportService {
     // Process small batches independently; one failed episode cannot cancel its siblings.
     final failedEpisodeNumbers = <int>[];
     final inspectionErrors = <int, Object>{};
-    for (var start = 0; start < ordered.length; start += 4) {
-      final batch = ordered.skip(start).take(4);
+    for (var start = 0; start < ordered.length; start += 2) {
+      if (start > 0) await Future<void>.delayed(const Duration(milliseconds: 700));
+      final batch = ordered.skip(start).take(2);
       final inspected = await Future.wait(batch.map((entry) async {
         try {
           for(var attempt=0;;attempt++){
