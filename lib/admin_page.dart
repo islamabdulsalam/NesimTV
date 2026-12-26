@@ -1,3 +1,4 @@
+import 'series_metadata_repair.dart';
 import 'network_protection.dart';
 import 'poster_badge.dart';
 import 'youtube_playlist_import_page.dart';
@@ -44,11 +45,17 @@ class AdminPage extends StatefulWidget {
     ValueChanged<List<Map<String, dynamic>>> onSourcesDetected,
   )? openImportPage;
   final Future<void> Function(Map<String, dynamic> channel)? onPreviewChannel;
+  final Map<String, dynamic>? focusedContent;
+  final bool focusedSeries;
+  final ValueChanged<Map<String, dynamic>>? onFocusedContentSaved;
 
   const AdminPage({
     super.key,
     this.openImportPage,
     this.onPreviewChannel,
+    this.focusedContent,
+    this.focusedSeries = false,
+    this.onFocusedContentSaved,
   });
 
   @override
@@ -319,6 +326,7 @@ class _AdminPageState extends State<AdminPage> {
   void initState() {
     super.initState();
     AppTheme.revision.addListener(_onThemeChanged);
+    if (widget.focusedContent != null) return;
     loadCategoryBadgeSetting();
     loadCatalogGridColumnsSetting();
     loadAppLinksAndUpdateSettings();
@@ -2147,7 +2155,7 @@ class _AdminPageState extends State<AdminPage> {
     }
 
     final savedId = id ?? _returnedRowId(response.body);
-    await loadMovies();
+    if (widget.focusedContent == null) await loadMovies();
     return savedId;
   }
 
@@ -2383,7 +2391,7 @@ class _AdminPageState extends State<AdminPage> {
         }, onConflict: 'series_id,source_url');
       }
     }
-    await loadCatalog(section);
+    if (widget.focusedContent == null) await loadCatalog(section);
     return savedId;
   }
 
@@ -2958,8 +2966,10 @@ final result = await showDialog<Map<String, dynamic>>(
         showMessage('تم إنشاء القناة وإضافتها للباقة');
         return;
       }
+      if (isSeries && existing == null) await SeriesMetadataRepair.enrichNew(result);
       final savedId = await saveCatalogItem(section, result, id: existing?['id']?.toString());
       if (savedId != null) {
+        if (widget.focusedContent != null) widget.onFocusedContentSaved?.call({...result, 'id':savedId});
         if (isSeries && importedAkwamEpisodes.isNotEmpty) {
           episodeImportSummary = await _saveImportedAkwamEpisodes(savedId, importedAkwamEpisodes);
         }
@@ -5973,6 +5983,7 @@ final result = await showDialog<Map<String, dynamic>>(
 
       final savedId = await saveMovie(result, id: id);
       if (savedId != null) {
+        if (widget.focusedContent != null) widget.onFocusedContentSaved?.call({...result, 'id':savedId});
         await _saveServerDrafts('movie', savedId, serverDrafts);
         await _saveContentPackageAssignments(packageType, savedId, selectedPackageIds);
       }
@@ -6519,6 +6530,8 @@ final result = await showDialog<Map<String, dynamic>>(
               onTap:()=>Navigator.push(context,MaterialPageRoute(builder:(_)=>const YoutubePlaylistImportPage()))),
             _homeCard(title:'مصادر Xtream',subtitle:'إدارة الحسابات وجلب الأفلام والمسلسلات والقنوات إلى الباقات',icon:Icons.dns_outlined,
               onTap:()=>Navigator.push(context,MaterialPageRoute(builder:(_)=>const XtreamImport()))),
+            _homeCard(title: 'استيراد معلومات وصور المسلسلات الناقصة', subtitle: 'إصلاح وصفي فقط دون تغيير الحلقات والمواسم والسيرفرات', icon: Icons.image_search,
+              onTap: () => Navigator.push(context,MaterialPageRoute(builder:(_)=>const _SeriesMetadataRepairScreen()))),
             _homeCard(title:'استكمال حلقات أكوام',subtitle:'فحص المواسم وإضافة الحلقات الناقصة فقط',icon:Icons.playlist_add_check,
               onTap:()=>Navigator.push(context,MaterialPageRoute(builder:(_)=>const _RepairScreen()))),
             _homeCard(title: 'استيراد المحتوى من المواقع', subtitle: 'اكتشاف الأفلام والمسلسلات من رابط قسم وإضافتها إلى الباقة تلقائياً', icon: Icons.travel_explore,
@@ -6684,6 +6697,61 @@ final result = await showDialog<Map<String, dynamic>>(
   }
 
   // =========================
+  bool _focusedBusy = false;
+
+  Future<void> _focusedAction(Future<void> Function(Map<String,dynamic>) action) async {
+    if (_focusedBusy || !AuthService.isAdmin || widget.focusedContent == null) return;
+    setState(() => _focusedBusy = true);
+    try {
+      final id = widget.focusedContent!['id'].toString();
+      final row = await AuthService.client.from(widget.focusedSeries ? 'series' : 'movies')
+          .select().eq('id', id).single();
+      if (!mounted) return;
+      await action(Map<String,dynamic>.from(row));
+    } catch (error) {
+      showMessage('تعذر تنفيذ العملية: $error', isError: true);
+    } finally {
+      if (mounted) setState(() => _focusedBusy = false);
+    }
+  }
+
+  Widget _focusedContentPage() {
+    final item = widget.focusedContent!;
+    return Directionality(
+      textDirection: TextDirection.rtl,
+      child: Scaffold(
+        backgroundColor: adminBg,
+        appBar: AppBar(title: Text(item['title']?.toString() ?? 'إدارة المحتوى')),
+        body: ListView(padding: const EdgeInsets.all(16), children: [
+          if (_focusedBusy) const LinearProgressIndicator(),
+          ListTile(leading: const Icon(Icons.edit_outlined), title: const Text('تعديل معلومات المحتوى'),
+            enabled: !_focusedBusy, onTap: () => _focusedAction((row) async {
+              if (widget.focusedSeries) { await openCatalogForm('series', existing: row); }
+              else { await openMovieForm(existing: row); }
+            })),
+          ListTile(leading: const Icon(Icons.dns_outlined), title: Text(widget.focusedSeries ? 'المواسم والحلقات وسيرفراتها' : 'إدارة سيرفرات الفيلم'),
+            enabled: !_focusedBusy, onTap: () => _focusedAction((row) async {
+              if (widget.focusedSeries) { await _openSeriesSeasons(row); }
+              else { await _managePlaybackServers(type:'movie',contentId:row['id'].toString(),legacyUrl:row['stream_url']?.toString()); }
+            })),
+          ListTile(leading: const Icon(Icons.refresh), title: Text(widget.focusedSeries ? 'تحديث سيرفرات هذا المسلسل' : 'تحديث سيرفرات هذا الفيلم'),
+            enabled: !_focusedBusy, onTap: () => Navigator.push(context, MaterialPageRoute(
+              builder: (_) => AutomaticMonitoringPage(focusedContent: item, focusedSeries: widget.focusedSeries)))),
+          if (widget.focusedSeries)
+            ListTile(leading: const Icon(Icons.image_search), title: const Text('استيراد المعلومات والصورة الناقصة'),
+              enabled: !_focusedBusy, onTap: () => _focusedAction((row) async {
+                final changed = await SeriesMetadataRepair.repairOne(row);
+                showMessage(changed > 0 ? 'تم استيراد المعلومات الناقصة' : 'لم نجد معلومات إضافية من المصدر');
+                if (changed > 0) {
+                  final data = await AuthService.client.from('series').select(SeriesMetadataRepair.columns).eq('id',row['id'].toString()).single();
+                  widget.onFocusedContentSaved?.call(Map<String,dynamic>.from(data));
+                }
+              })),
+        ]),
+      ),
+    );
+  }
+
   // الواجهة الرئيسية
   // =========================
 
@@ -6706,6 +6774,7 @@ final result = await showDialog<Map<String, dynamic>>(
       );
     }
 
+    if (widget.focusedContent != null) return _focusedContentPage();
     final isMovies = currentSection == 'movies';
     final isSeries = currentSection == 'series';
     final isChannels = currentSection == 'channels';
@@ -7015,11 +7084,12 @@ class _RepairScreen extends StatefulWidget {
 class _RepairState extends State<_RepairScreen>{
   String status='يتم فحص روابط المسلسلات والمواسم المسجلة من أكوام دون تغيير الحلقات الموجودة. اترك الصفحة مفتوحة أثناء الفحص.';
   bool busy=false,stop=false;
+  int maxEpisodes = 3;
   void report(String s){if(mounted)setState(()=>status=s);}
-  Future<void> run({bool singles=false})async{
+  Future<void> run({int? limit})async{
     setState((){busy=true;stop=false;status='جارٍ تجهيز قائمة المسلسلات';});
     try{
-      await ShamTVBackgroundImportService.repairSeries(report,()=>!mounted||stop,singles:singles);
+      await ShamTVBackgroundImportService.repairSeries(report,()=>!mounted||stop,maxEpisodes:limit);
     }catch(_){report('تعذر استكمال الفحص. تحقق من الاتصال وصلاحية الإدارة.');}
     finally{if(mounted)setState(()=>busy=false);}
   }
@@ -7028,10 +7098,51 @@ class _RepairState extends State<_RepairScreen>{
     appBar:AppBar(title:const Text('استكمال الحلقات الناقصة')),
     body:ListView(padding:const EdgeInsets.all(22),children:[
       if(busy)const LinearProgressIndicator(),
-      if(!busy)FilledButton(onPressed:()=>run(singles:true),child:const Text('فحص المسلسلات المحفوظة بحلقة واحدة فقط')),
+      if (!busy) ...[
+        DropdownButtonFormField<int>(value:maxEpisodes,
+          decoration: const InputDecoration(labelText:'أقصى عدد حلقات محفوظة للمسلسل'),
+          items: List.generate(10,(index)=>DropdownMenuItem(value:index+1,child:Text('${index+1}'))),
+          onChanged:(value){if(value!=null)setState(()=>maxEpisodes=value);}),
+        FilledButton(onPressed:()=>run(limit:maxEpisodes),child:Text('فحص المسلسلات المحفوظة بـ $maxEpisodes حلقات أو أقل')),
+      ],
       FilledButton(onPressed:busy?(stop?null:(){setState(()=>stop=true);}):()=>run(),
         child:Text(busy?(stop?'جارٍ إيقاف الفحص بعد المصدر الحالي':'إيقاف'):'فحص كل المسلسلات')),
       const SizedBox(height:20),
       SelectableText(status),
     ]));
+}
+
+class _SeriesMetadataRepairScreen extends StatefulWidget {
+  const _SeriesMetadataRepairScreen();
+  @override
+  State<_SeriesMetadataRepairScreen> createState() => _SeriesMetadataRepairScreenState();
+}
+class _SeriesMetadataRepairScreenState extends State<_SeriesMetadataRepairScreen> {
+  bool busy = false, stop = false;
+  String status = 'استيراد المعلومات والصور الناقصة فقط من المصادر المسجلة، على دفعات صغيرة.';
+  Future<void> run() async {
+    if (busy || !AuthService.isAdmin) return;
+    setState(() { busy = true; stop = false; });
+    try {
+      await SeriesMetadataRepair.repairAll((message) {
+        if (mounted) setState(() => status = message);
+      }, () => !mounted || stop);
+    } catch (error) {
+      if (mounted) setState(() => status = 'تعذر إكمال الاستيراد: $error');
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: const Text('استيراد المعلومات الناقصة')),
+    body: ListView(padding: const EdgeInsets.all(20), children: [
+      if (busy) const LinearProgressIndicator(),
+      FilledButton.icon(onPressed: busy ? (stop ? null : () => setState(() => stop = true)) : run,
+        icon: Icon(busy ? Icons.stop : Icons.cloud_download),
+        label: Text(busy ? (stop ? 'جارٍ الإيقاف' : 'إيقاف') : 'استيراد المعلومات والصور للجميع')),
+      const SizedBox(height: 16),
+      SelectableText(status),
+    ]),
+  );
 }

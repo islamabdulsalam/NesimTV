@@ -10,7 +10,7 @@ class ContentCategoryImportService {
   static const int maxPages = 5000;
   static const int maxItems = 20000;
   static const int detailBatchSize = 50;
-  static const int detailConcurrency = 4;
+  static const int detailConcurrency = 2;
   static const int maxHtmlBytes = 2 * 1024 * 1024;
 
   static Future<List<Map<String, dynamic>>> scan(
@@ -149,7 +149,7 @@ class ContentCategoryImportService {
       }
       // Small pause between groups of detail pages; the UI remains responsive.
       if (batchStart + detailBatchSize < ordered.length) {
-        await Future.delayed(const Duration(milliseconds: 250));
+        await Future.delayed(const Duration(milliseconds: 750));
       }
     }
     if (scanIncomplete) {

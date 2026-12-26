@@ -1,3 +1,4 @@
+import 'series_metadata_repair.dart';
 import 'season_numbers.dart';
 import 'series_repair_report.dart';
 import 'dart:convert';
@@ -521,6 +522,9 @@ class ShamTVBackgroundImportService {
     job['phase'] = 'import';
     final resumeAt = ((job['processed'] as num?) ?? 0).toInt().clamp(0, items.length);
     for (var itemIndex = resumeAt; itemIndex < items.length; itemIndex++) {
+      if (itemIndex > resumeAt && (itemIndex - resumeAt) % 5 == 0) {
+        await Future<void>.delayed(const Duration(seconds: 2));
+      }
       final item = items[itemIndex];
       final latest = await ShamTVBackgroundImportService.job(expectedJobId);
       if (latest == null || latest['id']?.toString() != expectedJobId || latest['status'] == 'cancelled') return;
@@ -673,6 +677,7 @@ class ShamTVBackgroundImportService {
             data['source_monitor_enabled'] = job['monitor_movies'] == true;
             data['source_monitor_interval_minutes'] = job['movie_monitor_interval'] ?? 60;
           }
+          if (type == 'series') await SeriesMetadataRepair.enrichNew(data);
           final saved = await AuthService.client.from(table).insert(data).select('id').single();
           final id = saved['id'].toString();
           for (final packageId in packages) {
@@ -818,6 +823,7 @@ class ShamTVBackgroundImportService {
     if (action == 'separate') {
       if (duplicate['reason'] == 'source_url') throw Exception('رابط المصدر نفسه موجود مسبقاً؛ لا يمكن إنشاء نسخة ثانية من الرابط ذاته.');
       final data = <String, dynamic>{'title': item['title']?.toString().trim(), 'poster_url': _nullIfEmpty(item['poster_url']), 'backdrop_url': _nullIfEmpty(item['backdrop_url']), 'description': _nullIfEmpty(item['description']), 'category': (job['categories'] as List? ?? []).isEmpty ? _nullIfEmpty(item['category']) : (job['categories'] as List).join('، '), 'release_year': int.tryParse(item['release_year']?.toString() ?? ''), 'rating': double.tryParse(item['rating']?.toString() ?? ''), 'director': _nullIfEmpty(item['director']), 'cast': _nullIfEmpty(item['cast']), 'is_published': job['publish'] == true, 'source_page_url': _nullIfEmpty(item['page_url'])};
+      if (type == 'series') await SeriesMetadataRepair.enrichNew(data);
       final saved = await AuthService.client.from(type == 'series' ? 'series' : 'movies').insert(data).select('id').single();
       final newId = saved['id'].toString();
       for (final packageId in packages) { await AuthService.client.from('content_package_items').insert({'package_id': packageId, 'content_type': type, 'content_id': newId}); }
@@ -879,9 +885,11 @@ class ShamTVBackgroundImportService {
     }
   }
 
-  static Future<void> repairSeries(void Function(String) progress, bool Function() cancelled, {bool singles=false}) async {
+  static Future<void> repairSeries(void Function(String) progress, bool Function() cancelled, {bool singles=false, int? maxEpisodes}) async {
+    final threshold = maxEpisodes ?? (singles ? 1 : null);
     final jobs = <String,Map<String,dynamic>>{};
     final titles = <String, String>{};
+    final publication = <String, bool>{};
     for (final table in ['series','series_source_monitors']) {
       for(var offset=0;;) {
         final rows=await AuthService.client.from(table).select(table=='series'
@@ -889,7 +897,10 @@ class ShamTVBackgroundImportService {
         if(rows.isEmpty) break;
         offset+=rows.length;
         for(final row in rows){
-          if (table == 'series') titles[row['id'].toString()] = row['title']?.toString() ?? '';
+          if (table == 'series') {
+            titles[row['id'].toString()] = row['title']?.toString() ?? '';
+            publication[row['id'].toString()] = row['is_published'] == true;
+          }
           final url=(row['source_page_url']??row['source_url']??'').toString();
           final host=Uri.tryParse(url)?.host??'';
           if(host!='akwam.ss'&&!host.endsWith('.akwam.ss'))continue;
@@ -899,7 +910,7 @@ class ShamTVBackgroundImportService {
         }
       }
     }
-    if(singles){
+    if(threshold != null){
       final candidates=<String,int>{};
       for(var start=0;;){
         final page=await AuthService.client.from('seasons').select('id,series_id,season_number,episodes(count)').order('id').range(start,start+299);
@@ -907,19 +918,24 @@ class ShamTVBackgroundImportService {
         start+=page.length;
         for(final row in page){
           final id=row['series_id'].toString();
-          final count=((row['episodes'] as List).first['count'] as num).toInt();
+          final nested = row['episodes'] as List? ?? const [];
+          final count = nested.isEmpty ? 0 : (nested.first['count'] as num? ?? 0).toInt();
           candidates[id]=(candidates[id]??0)+count;
-          if(count==1){
+          if(count > 0 && count <= threshold){
             for(final job in jobs.values.where((j)=>j['sid']==id)){
               job['season_number']??=_extractSeasonNumber("${job['title']} ${job['url']}")??row['season_number'];
             }
           }
         }
       }
-      jobs.removeWhere((_,job)=>candidates[job['sid']]!=1);
+      jobs.removeWhere((_,job)=>(candidates[job['sid']] ?? 0) > threshold);
     }
+    jobs.removeWhere((_,job)=>!publication.containsKey(job['sid']));
     final report = SeriesRepairReport(jobs.values.map((job) => job['sid'].toString()));
+    var completedSources = 0;
     for (final entry in jobs.entries) {
+      if (cancelled()) break;
+      if (completedSources > 0 && completedSources % 5 == 0) await Future<void>.delayed(const Duration(seconds: 2));
       if (cancelled()) break;
       final job = entry.value;
       final id = job['sid'].toString();
@@ -931,14 +947,13 @@ class ShamTVBackgroundImportService {
       refresh();
       Object? sourceError;
       try {
-        final parent = await AuthService.client.from('series')
-            .select('is_published').eq('id', id).single();
-        await _saveAkwamEpisodes(id,job['url'].toString(),parent['is_published']==true,
+        await _saveAkwamEpisodes(id,job['url'].toString(),publication[id] == true,
           seasonNumber:season,missingOnly:true,repair:report,
           repairLabel:label,onRepairProgress:refresh);
       } catch (error) {
         sourceError = error;
       }
+      completedSources++;
       report.finishSource(id, entry.key, label, error: sourceError);
       progress(report.format('انتهى فحص $label'));
     }
@@ -1051,13 +1066,53 @@ class ShamTVBackgroundImportService {
         !uri.host.toLowerCase().endsWith('.akwam.ss'))) return;
     String episodeKey(int number) => '$seriesId|$seasonNumber|$number';
     String episodeLabel(int number) => '$repairLabel • الحلقة $number';
+    String? storedSeasonId;
+    final existingNumbers = <int>{};
+    final existingUrls = <String>{};
+    if (missingOnly) {
+      final row = await AuthService.client.from('seasons').select('id')
+        .eq('series_id',seriesId).eq('season_number',seasonNumber).maybeSingle();
+      storedSeasonId = row?['id']?.toString();
+      if (storedSeasonId != null) {
+        for (var offset = 0;;offset += 50) {
+          final saved = await AuthService.client.from('episodes').select('id,episode_number,source_page_url')
+            .eq('season_id',storedSeasonId).order('id').range(offset,offset+49);
+          if (saved.isEmpty) break;
+          final ids = saved.map((row)=>row['id'].toString()).toList();
+          final linked = <String>{};
+          for(var serverOffset = 0;;serverOffset += 200) {
+            final servers = await AuthService.client.from('playback_servers').select('id,episode_id,stream_url')
+              .inFilter('episode_id',ids).order('id').range(serverOffset,serverOffset+199);
+            for (final server in servers) {
+              final uri = Uri.tryParse(server['stream_url']?.toString() ?? '');
+              if (uri != null && uri.host.isNotEmpty && ['http','https'].contains(uri.scheme)) {
+                linked.add(server['episode_id'].toString());
+              }
+            }
+            if (servers.length < 200) break;
+          }
+          for (final episode in saved) {
+            if (!linked.contains(episode['id'].toString())) continue;
+            final number = int.tryParse(episode['episode_number'].toString());
+            if (number != null) existingNumbers.add(number);
+            final url = Uri.tryParse(episode['source_page_url']?.toString() ?? '');
+            if (url != null && url.host.isNotEmpty) existingUrls.add(url.removeFragment().toString());
+          }
+          if (saved.length < 50) break;
+        }
+      }
+    }
     final episodes = await ContentPageImportService.inspectAkwamSeries(pageUrl,
+      existingEpisodeNumbers: existingNumbers, existingEpisodeUrls: existingUrls,
       onEpisodeInspectionFailed: repair == null ? null : (number, error) {
         repair.failEpisode(episodeKey(number), episodeLabel(number), error);
         onRepairProgress?.call();
       });
-    final seasonId = await _ensureSeriesSeason(seriesId, seasonNumber);
+    if (episodes.isEmpty) return;
+    final seasonId = storedSeasonId ?? await _ensureSeriesSeason(seriesId, seasonNumber);
+    var episodeIndex = 0;
     for (final episode in episodes) {
+      if (episodeIndex++ > 0 && episodeIndex % 5 == 0) await Future<void>.delayed(const Duration(seconds: 1));
       final number = int.tryParse(episode['episode_number']?.toString() ?? '');
       if (number == null || number < 1) continue;
       final servers = (episode['servers'] as List? ?? []).whereType<Map>()

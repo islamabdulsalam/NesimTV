@@ -1,3 +1,4 @@
+import 'series_metadata_repair.dart';
 import 'season_numbers.dart';
 import 'dart:async';
 import 'package:flutter/material.dart';
@@ -891,6 +892,7 @@ class _ContentImportPageState extends State<ContentImportPage> {
       } else if (action == 'separate') {
         final data = <String, dynamic>{'title': title, 'poster_url': emptyNull(item['poster_url']), 'backdrop_url': emptyNull(item['backdrop_url']), 'description': emptyNull(item['description']), 'category': _categoriesForItem(item), 'release_year': int.tryParse(item['release_year']?.toString() ?? ''), 'rating': double.tryParse(item['rating']?.toString() ?? ''), 'director': emptyNull(item['director']), 'cast': emptyNull(item['cast']), 'is_published': publish, 'source_page_url': emptyNull(item['page_url'])};
         final table = type == 'series' ? 'series' : 'movies';
+        if (type == 'series') await SeriesMetadataRepair.enrichNew(data);
         final saved = await AuthService.client.from(table).insert(data).select('id').single();
         final id = saved['id'].toString(); await _ensureContentInPackages(type, id);
         if (type == 'series' && _isAkwamPage(item['page_url'])) await _saveAkwamSeriesEpisodes(id, item['page_url'].toString(), seasonNumber: titledSeason(title)??1);
@@ -932,10 +934,10 @@ class _ContentImportPageState extends State<ContentImportPage> {
       var episodesWithoutServers = 0;
       for (var itemIndex = 0; itemIndex < chosen.length; itemIndex++) {
         if (!mounted) break;
-        // Process large imports in groups of 50 with a brief yield between groups.
-        if (itemIndex > 0 && itemIndex % 50 == 0) {
+        // Process large imports in groups of 5 with a brief delay between groups.
+        if (itemIndex > 0 && itemIndex % 5 == 0) {
           if (mounted) setState(() {});
-          await Future.delayed(const Duration(milliseconds: 250));
+          await Future.delayed(const Duration(seconds: 2));
         }
         final item = chosen[itemIndex];
         final title = (item['title']?.toString() ?? '').trim();
@@ -1039,6 +1041,7 @@ class _ContentImportPageState extends State<ContentImportPage> {
               : monitorSeries;
           data['source_monitor_interval_minutes'] =
               type == 'movie' ? movieMonitorInterval : monitorInterval;
+          if (type == 'series') await SeriesMetadataRepair.enrichNew(data);
           final saved = await AuthService.client.from(table).insert(data).select('id').single();
           final id = saved['id'].toString();
           existingRecords.add({'id': id, 'title': title, 'release_year': year, 'source_page_url': emptyNull(item['page_url'])});
