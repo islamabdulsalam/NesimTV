@@ -4138,6 +4138,31 @@ class _DetailsPageState extends State<DetailsPage> {
   final Set<String> _loadingEpisodeSeasons = {};
   final Map<String, String> _episodeSeasonErrors = {};
 
+  Future<void> _openFocusedAdmin() async {
+    if (!AuthService.isAdmin || widget.isChannel) return;
+    final members = (widget.item['_similarGroupMembers'] as List? ?? const [])
+        .whereType<Map>().map((m) => Map<String,dynamic>.from(m)).toList();
+    Map<String,dynamic>? selected = Map<String,dynamic>.from(widget.item);
+    if (members.length > 1) {
+      selected = await showDialog<Map<String,dynamic>>(context: context, builder: (dialogContext) =>
+        SimpleDialog(title: const Text('اختيار الجزء أو المسلسل لإدارته'),
+          children: members.map((member) => SimpleDialogOption(
+            onPressed: () => Navigator.pop(dialogContext,member),
+            child: Text(valueOf(member['title'], 'محتوى')),
+          )).toList()));
+    }
+    if (!mounted || selected == null || valueOf(selected['id']).isEmpty) return;
+    final target = selected;
+    await Navigator.of(context).push(MaterialPageRoute(builder: (_) => AdminPage(
+      focusedContent: target, focusedSeries: widget.isSeries,
+      onFocusedContentSaved: (updated) {
+        if (mounted && updated['id'].toString() == widget.item['id'].toString()) {
+          setState(() => widget.item.addAll(updated));
+        }
+      },
+    )));
+  }
+
   @override
   void initState() {
     super.initState();
@@ -4934,6 +4959,9 @@ class _DetailsPageState extends State<DetailsPage> {
       child: Scaffold(
         backgroundColor: bg,
         appBar: AppBar(backgroundColor: bg, title: Text(title), actions: [
+          if (!isChannel && AuthService.isAdmin)
+            IconButton(tooltip: 'إدارة المحتوى', icon: Icon(Icons.settings_outlined, color: gold),
+              onPressed: _openFocusedAdmin),
           IconButton(
             tooltip: appText('الرئيسية', 'Home', 'Ana Sayfa'),
             onPressed: () => Navigator.of(context).popUntil((route) => route.isFirst),
