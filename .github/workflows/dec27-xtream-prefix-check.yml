@@ -1,0 +1,34 @@
+name: Check Xtream labels (disposable database)
+on:
+  push:
+    branches: [work/shamtv-dec26-stage1]
+    paths:
+      - 'supabase/pending/xtream_dec27_source_prefix.sql'
+      - 'supabase/tests/dec27_xtream_source_prefix_test.sql'
+      - '.github/workflows/dec27-xtream-prefix-check.yml'
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      PGHOST: localhost
+      PGUSER: postgres
+      PGPASSWORD: test
+    steps:
+      - uses: actions/checkout@v5
+      - run: psql -v ON_ERROR_STOP=1 -f supabase/tests/xtream_fixture.sql
+      - run: psql -v ON_ERROR_STOP=1 -f supabase/pending/xtream_catalog_v2.sql
+      - run: psql -v ON_ERROR_STOP=1 -f supabase/migrations/20261220083157_xtream_mapping_delete_permission.sql
+      - run: psql -v ON_ERROR_STOP=1 -f supabase/migrations/20261220115036_sham_xtream_original_playback_urls.sql
+      - run: psql -v ON_ERROR_STOP=1 -f supabase/tests/dec27_xtream_source_prefix_test.sql

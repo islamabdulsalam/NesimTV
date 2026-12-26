@@ -218,6 +218,21 @@ function parseMetadata(html: string, page: URL, fallbackTitle: string, fallbackP
 function isDirectMediaUrl(url: URL): boolean {
   return /\.(?:m3u8|mp4|mkv|m4v|mov|webm|avi|wmv|flv|mpg|mpeg|3gp|ts|mpd)(?:$)/i.test(url.pathname);
 }
+
+// Select up to three distinct valid direct video links from fresh source metadata.
+function selectFreshDirectSources<T extends {url:string;name:string}>(sources:T[]):T[] {
+  const selected:T[]=[]; const seen=new Set<string>();
+  for (const source of sources) {
+    try {
+      const url=validateUrl(source.url);
+      if (!isDirectMediaUrl(url) || seen.has(url.toString())) continue;
+      seen.add(url.toString()); selected.push({...source,url:url.toString()});
+      if (selected.length===3) break;
+    } catch { /* invalid source URL */ }
+  }
+  return selected;
+}
+
 function isGenericPageUrl(url: URL): boolean {
   return url.pathname === "/" ||
     /\.(?:jpe?g|png|gif|webp|svg|css|js|pdf|zip|woff2?|ico)$/i.test(url.pathname) ||
@@ -313,59 +328,8 @@ async function inspectMovie(card: {url:string;title:string;poster:string}, host:
   return {...parseMetadata(page.html,page.url,card.title,card.poster,category),
     page_url:page.url.toString(),sources:unique};
 }
-// A successful HTML player page alone is not proof of a playable media stream.
-async function probeMovieMedia(urlValue: string, referer?: string): Promise<boolean> {
-  try {
-    let url = validateUrl(urlValue);
-    const signal = AbortSignal.timeout(5000);
-    for (let i=0;i<4;i++) {
-      const response = await fetch(url, {redirect:"manual",signal,headers:{
-        "User-Agent":"Mozilla/5.0 (Linux; Android 10) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36",
-        "Range":"bytes=0-1023","Accept":"*/*", ...(referer ? {"Referer":referer} : {}),
-      }});
-      if ([301,302,303,307,308].includes(response.status)) {
-        const next = response.headers.get("location");
-        await response.body?.cancel().catch(()=>{});
-        if (!next) return false;
-        url = validateUrl(new URL(next,url).toString());
-        continue;
-      }
-      const mime = (response.headers.get("content-type") || "").toLowerCase();
-      if (!response.ok || !response.body || /^(text\/html|application\/json)/.test(mime)) {
-        await response.body?.cancel().catch(()=>{});
-        return false;
-      }
-      const reader = response.body.getReader();
-      try {
-        const chunk = await reader.read();
-        const bytes = chunk.value;
-        if (chunk.done || !bytes?.length) return false;
-        const head = new TextDecoder().decode(bytes.slice(0,256)).trimStart();
-        if (/^(?:<!doctype html|<html|<head|<body)/i.test(head)) return false;
-        return /^(video\/|application\/(?:vnd\.apple\.mpegurl|x-mpegurl|dash\+xml))/.test(mime) ||
-          (bytes.length>=8 && String.fromCharCode(...bytes.slice(4,8))==="ftyp") ||
-          head.startsWith("#EXTM3U") || /^(?:<\?xml[^>]*>\s*)?<MPD\b/i.test(head) ||
-          (bytes.length>=4 && bytes[0]===0x1a && bytes[1]===0x45 && bytes[2]===0xdf && bytes[3]===0xa3);
-      }
-      finally { await reader.cancel().catch(()=>{}); }
-    }
-  } catch {}
-  return false;
-}
-async function pickVerifiedMovieSources<T extends {url:string;name:string;referer?:string}>(sources:T[], pageUrl:string):Promise<T[]> {
-  const unique = [...new Map(sources.map(s=>[s.url,s])).values()];
-  if (!unique.length) return [];
-  const verified:T[]=[];
-  for(let offset=0;offset<Math.min(unique.length,12) && verified.length<3;offset+=4) {
-    const group=unique.slice(offset,offset+4);
-    const results=await Promise.all(group.map(s=>probeMovieMedia(s.url,s.referer || pageUrl)));
-    verified.push(...group.filter((_,index)=>results[index]));
-  }
-  return verified.slice(0,3);
-}
-
 async function replaceMoviePageServers(db: any, movieId: string, pageUrl: string, sources: {url:string;name:string}[]) {
-  let fresh = [...new Map(sources.filter(source => /^https?:\/\//i.test(source.url.trim())).map(source => [source.url, source])).values()];
+  const fresh = selectFreshDirectSources(sources);
   if (!fresh.length || !pageUrl.trim()) return null;
   // Only rows owned by this exact public source may be replaced.
   const managed = (row: any) => !String(row.source_id || "").trim() &&
@@ -384,13 +348,7 @@ async function replaceMoviePageServers(db: any, movieId: string, pageUrl: string
     }
   };
   const old = await readRows();
-  const oldActiveUrls=new Set(old.filter(row=>row.is_active && managed(row)).map(row=>row.stream_url));
-  const prioritized=[...fresh].sort((a,b)=>Number(oldActiveUrls.has(b.url))-Number(oldActiveUrls.has(a.url)));
-  const chosen = await pickVerifiedMovieSources(prioritized,pageUrl);
-  // At least one verified direct media response is enough; never append
-  // unchecked alternatives on a failed refresh.
-  if (!chosen.length) return null;
-  fresh = chosen;
+  // Select fresh source candidates without cloud playback probes.
   const pending: any[] = [];
   for (let index = 0; index < fresh.length; index++) {
     const source = fresh[index];
@@ -577,7 +535,7 @@ Deno.serve(async (req: Request) => {
             }
             if(movie.sources.length && !old.source_page_url){
               const primaryUrl=await replaceMoviePageServers(db,movieId,card.url,movie.sources);
-              const {error:updateMovie}=await db.from("movies").update({stream_url:primaryUrl}).eq("id",movieId);
+              const {error:updateMovie}=primaryUrl ? await db.from("movies").update({stream_url:primaryUrl}).eq("id",movieId) : {error:null};
               if(updateMovie)throw updateMovie;
             }
             linked++; summary.linked++;
@@ -717,3 +675,4 @@ Deno.serve(async (req: Request) => {
   }
   return json({success:true,...summary,has_more:hasMore,run_id:runId});
 });
+
