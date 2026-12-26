@@ -68,10 +68,17 @@ String xtreamChannelDisplayName(String raw) {
     .replaceAll(RegExp(r'\bULTRA\s+HD\b'),'UHD')
     .replaceAllMapped(RegExp(r'\b(2|4|8)\s+K\b'),(m)=>m[1]!+'K');
   final quality=RegExp(r'^(SD|HD|FHD|UHD|FULLHD|ULTRAHD|2K|4K|8K|360P?|420P?|480P?|576P?|720P?|1080P?|1440P?|2160P?|4320P?|H264|H265|HEVC|AVC|X264|X265|HDR|HDR10)$');
-  return value.split(RegExp(r' +'))
+  value = value.split(RegExp(r' +'))
     .map((t)=>t.replaceAllMapped(RegExp(r'^(FULLHD|ULTRAHD|FHD|UHD|HD|SD)([0-9]{1,4}P?)$'),(m)=>m[2]!)
       .replaceAllMapped(RegExp(r'([0-9])(FULLHD|ULTRAHD|FHD|UHD|HD|SD)$'),(m)=>m[1]!))
     .where((t)=>t.isNotEmpty&&!quality.hasMatch(t)).join(' ');
+  for (var i=0;i<5;i++) {
+    final cleaned = value.replaceFirst(RegExp(r'\s+(?:(?:NOT\s+)?(?:24\s+7|7\s+24|24H|24HR)|Q|VIP|LQ)$'), '').trim();
+    if (cleaned == value || cleaned.isEmpty) break;
+    value = cleaned;
+  }
+  if (value == 'ALMANA' || value == 'ALMANAR' || value == 'AL MANA') value = 'AL MANAR';
+  return value;
 }
 
 String xtreamChannelKey(String raw) {

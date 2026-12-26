@@ -79,6 +79,13 @@ class SeriesMetadataRepair {
   static Future<int> repairOne(Map<String,dynamic> row) async {
     if (!AuthService.isAdmin || !incomplete(row)) return 0;
     final patch = await discover(row, attempts: 1);
+    return applyKnown(row, patch);
+  }
+
+  /// Reuse metadata already returned by another authorised source request.
+  static Future<int> applyKnown(Map<String,dynamic> row, Map<String,dynamic> candidate) async {
+    if (!AuthService.isAdmin || !incomplete(row)) return 0;
+    final patch = additions(row, candidate);
     if (patch.isEmpty) return 0;
     // Compare the previous missing values, so a simultaneous admin edit
     // cannot be replaced by a bulk repair. One conditional UPDATE per row.

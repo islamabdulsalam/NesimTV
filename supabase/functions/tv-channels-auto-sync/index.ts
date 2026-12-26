@@ -84,7 +84,15 @@ function normalizeName(value: string): string {
 }
 
 function baseChannelName(value: string): string {
-  return clean(value).normalize("NFKC")
+  let name = clean(value).normalize("NFKC");
+  for (let i = 0; i < 5; i++) {
+    const next = name.replace(/\s+[([\[]?\s*(?:NOT\s+)?(?:24\s*[/x-]\s*7|7\s*[/x-]\s*24|24H|24HR|Q|VIP|LQ)\s*[)\]]?\s*$/iu, "").trim()
+      .replace(/\s*[([]?\s*(?:SD|HD|FHD|UHD|4K|8K)\s*[)\]]?\s*$/i, "").trim();
+    if (!next || next === name) break;
+    name = next;
+  }
+  if (/^(?:AL\s*MANA|AL\s*MANAR)$/i.test(name)) name = "AL MANAR";
+  return name
     // Remove codec / quality markers that identify a stream variant, not a channel.
     .replace(/\s*[([]?\s*(?:SD|HD|FHD|UHD|4K|8K|H\.?265|HEVC|AVC|X\.?265|HDR|[0-9]{3,4}\s*[pPiI])\s*[)\]]?\s*$/i, "")
     .replace(/\s+(?:FULL\s*HD|ULTRA\s*HD|FHD|UHD|HD|SD)\s*(?=\d+\b)/gi, " ")

@@ -12,6 +12,29 @@ const MAX_PAGES = 3;
 const MAX_ITEMS = 200;
 const MAX_NEW_PER_MONITOR = 5;
 
+// Exact URL reconciliation in small windows; never inspect already-known detail pages.
+async function knownSectionItems(db:any,table:"movies"|"series",kind:"movie"|"series",urls:string[],packages:string[]):Promise<Set<string>> {
+  const known=new Set<string>();
+  for(let start=0;start<urls.length;start+=10){
+    const {data:rows,error}=await db.from(table).select("id,source_page_url").in("source_page_url",urls.slice(start,start+10));
+    if(error)throw error;
+    const existing=(rows||[]) as Array<{id:string,source_page_url:string}>;
+    for(const row of existing)known.add(row.source_page_url);
+    if(!existing.length||!packages.length)continue;
+    const ids=[...new Set(existing.map(row=>row.id))];
+    const {data:members,error:memberError}=await db.from("content_package_items").select("content_id,package_id")
+      .eq("content_type",kind).in("content_id",ids).in("package_id",packages);
+    if(memberError)throw memberError;
+    const already=new Set((members||[]).map((row:any)=>row.content_id+"|"+row.package_id));
+    const missing=ids.flatMap(id=>packages.filter(pkg=>!already.has(id+"|"+pkg)).map(pkg=>({package_id:pkg,content_type:kind,content_id:id})));
+    if(missing.length){
+      const {error:writeError}=await db.from("content_package_items").upsert(missing,{onConflict:"package_id,content_type,content_id",ignoreDuplicates:true});
+      if(writeError)throw writeError;
+    }
+  }
+  return known;
+}
+const discoveryPause=(ms:number)=>new Promise<void>(resolve=>setTimeout(resolve,ms));
 function json(data: unknown, status = 200) {
   return new Response(JSON.stringify(data), { status, headers: { ...corsHeaders, "Content-Type": "application/json" } });
 }
@@ -522,35 +545,16 @@ Deno.serve(async (req: Request) => {
       const source = validateUrl(monitor.source_url);
       const cards = await getListingCards(source);
       let processed = 0;
+      const known=await knownSectionItems(db,"movies","movie",[...cards.values()].map(card=>card.url),monitor.package_ids);
       for (const card of cards.values()) {
-        if (processed >= MAX_NEW_PER_MONITOR) break;
+        if (known.has(card.url)) { summary.skipped++; continue; }
+        if (processed >= MAX_NEW_PER_MONITOR || Date.now()-runStartedAt >= runBudgetMs) break;
+        if (processed>0) await discoveryPause(700);
+        processed++;
         try {
-          const existsByUrl = await db.from("movies").select("id").eq("source_page_url",card.url).maybeSingle();
-          if (existsByUrl.error) throw existsByUrl.error;
           const movie = await inspectMovie(card,source.hostname,monitor.category || "");
-          if (existsByUrl.data) {
-            const movieId=existsByUrl.data.id;
-            const {error:monitorUpdateError}=await db.from("movies").update({
-              source_monitor_enabled:true,source_monitor_interval_minutes:monitor.check_interval_minutes,
-            }).eq("id",movieId);
-            if(monitorUpdateError)throw monitorUpdateError;
-            if(movie.sources.length){
-              const primaryUrl=await replaceMoviePageServers(db,movieId,card.url,movie.sources);
-              const {error:updateMovie}=await db.from("movies").update({stream_url:primaryUrl}).eq("id",movieId);
-              if(updateMovie)throw updateMovie;
-            }
-            const packageLinks = monitor.package_ids.map((packageId:string) => ({
-              package_id:packageId,content_type:"movie",content_id:movieId
-            }));
-            if (packageLinks.length) {
-              const {error:linkError} = await db.from("content_package_items").upsert(
-                packageLinks,{onConflict:"package_id,content_type,content_id",ignoreDuplicates:true});
-              if (linkError) throw linkError;
-            }
-            summary.skipped++; processed++; continue;
-          }
           if (!movie.title || movie.title.length<2) { summary.skipped++; continue; }
-          let duplicateQuery = db.from("movies").select("id").ilike("title",movie.title);
+          let duplicateQuery = db.from("movies").select("id,source_page_url").ilike("title",movie.title);
           duplicateQuery = movie.release_year == null
             ? duplicateQuery.is("release_year",null)
             : duplicateQuery.eq("release_year",movie.release_year);
@@ -571,7 +575,7 @@ Deno.serve(async (req: Request) => {
                 packageLinks,{onConflict:"package_id,content_type,content_id",ignoreDuplicates:true});
               if (linkError) throw linkError;
             }
-            if(movie.sources.length){
+            if(movie.sources.length && !old.source_page_url){
               const primaryUrl=await replaceMoviePageServers(db,movieId,card.url,movie.sources);
               const {error:updateMovie}=await db.from("movies").update({stream_url:primaryUrl}).eq("id",movieId);
               if(updateMovie)throw updateMovie;
@@ -604,7 +608,6 @@ Deno.serve(async (req: Request) => {
               }
             }
           }
-          processed++;
         } catch (itemError) {
           summary.failed++;
           errorMessage = itemError instanceof Error ? itemError.message : "تعذر استيراد فيلم";

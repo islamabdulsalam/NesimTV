@@ -2042,14 +2042,17 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
       final nextOffsets = <String, int>{};
       final nextHasMore = <String, bool>{};
       final nextTotals = <String, int>{};
-      await Future.wait(loadedPackages.map((package) async {
-        final id = valueOf(package['id']);
-        final page = await _fetchPackagePage(id, 0);
-        nextContents[id] = page.items;
-        nextOffsets[id] = page.nextOffset;
-        nextHasMore[id] = page.hasMore;
-        nextTotals[id] = page.totalCount;
-      }));
+      for (var start=0;start<loadedPackages.length;start+=3) {
+        if (!mounted || revision != _catalogRevision) return;
+        await Future.wait(loadedPackages.skip(start).take(3).map((package) async {
+          final id = valueOf(package['id']);
+          final page = await _fetchPackagePage(id, 0);
+          nextContents[id] = page.items;
+          nextOffsets[id] = page.nextOffset;
+          nextHasMore[id] = page.hasMore;
+          nextTotals[id] = page.totalCount;
+        }));
+      }
       if (!mounted || revision != _catalogRevision) return;
       setState(() {
         packages = loadedPackages;
@@ -9777,8 +9780,8 @@ void _toggleControlsLock() {
                           child: _liveChannelPanel(),
                         ),
                       ),
-                    if (_liveInfoVisible && !panelVisible && !opening && !_welcomeVisible)
-                       Positioned(left: 12, right: 12, bottom: media.padding.bottom + 12, child: _liveInfoBanner()),
+                    if (_liveInfoVisible && !opening && !_welcomeVisible && (!panelVisible || media.size.width-panelWidth>220))
+                       Positioned(left: panelVisible ? panelWidth+media.padding.left+8 : 12, right: 12, bottom: media.padding.bottom + 12, child: _liveInfoBanner()),
                      if (_volumeIndicatorVisible && !_welcomeVisible)
                        Positioned(right: 3, top: math.max(0.0, (media.size.height - 138) / 2), child: _volumeIndicator()),
                      if (_welcomeVisible)
