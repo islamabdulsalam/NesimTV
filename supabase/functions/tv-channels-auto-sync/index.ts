@@ -1907,7 +1907,9 @@ async function syncChannels(db: any, runId?: string) {
       String(a.id).localeCompare(String(b.id)));
     for (let index=0;index<rows.length;index++) {
       const row=rows[index];
-      const label=numberedLanguagePrefix(row.source_id) + (index+1);
+      const prefix=numberedLanguagePrefix(row.source_id);
+      if (!prefix) continue;
+      const label=prefix + (index+1);
       if (row.server_name === label) continue;
       const ids=renameGroups.get(label) || [];
       ids.push(row.id);
