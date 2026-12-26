@@ -129,6 +129,21 @@ function extractEpisodeLinks(html: string, base: URL) {
 function isDirectMediaUrl(url: URL): boolean {
   return /\.(?:m3u8|mp4|mkv|m4v|mov|webm|avi|wmv|flv|mpg|mpeg|3gp|ts|mpd)(?:$)/i.test(url.pathname);
 }
+
+// Select up to three distinct valid direct video links from fresh source metadata.
+function selectFreshDirectSources<T extends {url:string;name:string}>(sources:T[]):T[] {
+  const selected:T[]=[]; const seen=new Set<string>();
+  for (const source of sources) {
+    try {
+      const url=validateUrl(source.url);
+      if (!isDirectMediaUrl(url) || seen.has(url.toString())) continue;
+      seen.add(url.toString()); selected.push({...source,url:url.toString()});
+      if (selected.length===3) break;
+    } catch { /* invalid source URL */ }
+  }
+  return selected;
+}
+
 function isGenericPageUrl(url: URL): boolean {
   return url.pathname === "/" ||
     /\.(?:jpe?g|png|gif|webp|svg|css|js|pdf|zip|woff2?|ico)$/i.test(url.pathname) ||
@@ -190,7 +205,7 @@ async function inspectEpisode(link: {url:string;title:string;number:number}, hos
   if (watchUrl) {
     try { const watch = await fetchHtml(watchUrl,host); sources = [...sources,...extractSources(watch.html,watch.url)]; } catch { /* fallback to watch page */ }
   }
-  const unique = [...new Map(sources.map(s=>[s.url,s])).values()].slice(0,15);
+  const unique = selectFreshDirectSources(sources);
   return {
     number: link.number,
     seasonNumber: parseSeason(sourceTitle + " " + link.url, fallbackSeason),
@@ -272,7 +287,7 @@ async function collectEpisodeLinks(startHtml: string, startUrl: URL, host: strin
 }
 
 async function replaceEpisodePageServers(db: any, episodeId: string, pageUrl: string, sources: {url:string;name:string}[]) {
-  const fresh = [...new Map(sources.filter(source => /^https?:\/\//i.test(source.url.trim())).map(source => [source.url, source])).values()];
+  const fresh = selectFreshDirectSources(sources);
   if (!fresh.length || !pageUrl.trim()) return null;
   // Only rows owned by this exact public source may be replaced.
   const managed = (row: any) => !String(row.source_id || "").trim() &&
@@ -294,7 +309,7 @@ async function replaceEpisodePageServers(db: any, episodeId: string, pageUrl: st
   const pending: any[] = [];
   for (let index = 0; index < fresh.length; index++) {
     const source = fresh[index];
-    const name = source.name || ("S" + (index+1));
+    const name = "S" + (index+1);
     const matches = old.filter(row => row.stream_url === source.url);
     const existing = matches.find(managed);
     if (existing) {
@@ -320,7 +335,8 @@ async function replaceEpisodePageServers(db: any, episodeId: string, pageUrl: st
     throw new Error("تعذر التأكد من حفظ جميع السيرفرات الجديدة؛ تم الاحتفاظ بالقديمة");
   }
   const keep = new Set(fresh.map(source => source.url));
-  const stale = old.filter(row => managed(row) && !keep.has(row.stream_url)).map(row => row.id);
+  const retainedIds = new Set(fresh.map(source=>saved.find(row=>row.is_active && managed(row) && row.stream_url===source.url)?.id).filter(Boolean));
+  const stale = old.filter(row => managed(row) && (!keep.has(row.stream_url) || !retainedIds.has(row.id))).map(row => row.id);
   for (let offset = 0; offset < stale.length; offset += 100) {
     const ids = stale.slice(offset,offset+100);
     const {error} = await db.from("playback_servers").delete()
@@ -491,7 +507,7 @@ Deno.serve(async (req: Request) => {
               source_monitor_enabled:true,source_monitor_interval_minutes:monitor.check_interval_minutes,
               source_page_checked_at:new Date().toISOString(),source_page_last_error:null,
             };
-            if(primaryUrl || episode.streamUrl) episodeUpdates.stream_url=primaryUrl || episode.streamUrl;
+            if(primaryUrl) episodeUpdates.stream_url=primaryUrl;
             const {error:updateEpisode}=await db.from("episodes").update(episodeUpdates).eq("id",oldEpisode.id);
             if(updateEpisode)throw updateEpisode;
             summary.skipped++; continue;
@@ -507,7 +523,7 @@ Deno.serve(async (req: Request) => {
             const rows = episode.sources.map((server,index)=>({
               episode_id:saved.id,source_page_url:episode.sourcePageUrl,
               server_name:("S"+(index+1)),
-              stream_url:server.url,sort_order:index,is_active:true,
+              stream_url:server.url,sort_order:index+1,is_active:true,
             }));
             const {error:serverError} = await db.from("playback_servers").insert(rows);
             if (serverError) throw serverError;
@@ -653,7 +669,7 @@ Deno.serve(async (req: Request) => {
               }).select("id").single();if(ei)throw ei;
               if(episode.sources.length){const rows=episode.sources.map((server,index)=>({
                 episode_id:savedEpisode.id,source_page_url:episode.sourcePageUrl,
-                server_name:("S"+(index+1)),stream_url:server.url,sort_order:index,is_active:true
+                server_name:("S"+(index+1)),stream_url:server.url,sort_order:index+1,is_active:true
               }));const {error:se}=await db.from("playback_servers").insert(rows);if(se)throw se;}
               added++;summary.added++;
             }catch(e){summary.failed++;errorMessage=e instanceof Error?e.message:"تعذر استيراد حلقة";}
@@ -784,3 +800,4 @@ Deno.serve(async (req: Request) => {
   }
   return json({success:true,...summary,has_more:hasMore,run_id:runId});
 });
+
