@@ -1794,6 +1794,7 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
   int _catalogRevision = 0;
   final Map<String, int> _packageOffsets = {};
   final Map<String, bool> _packageHasMore = {};
+  final Map<String, int> _packageTotals = {};
   final Map<String, bool> _packageLoadingMore = {};
   List<Map<String, dynamic>> allCatalogItems = [];
   bool _allCatalogItemsLoaded = false;
@@ -1926,20 +1927,17 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
     return _searchCatalogFuture!;
   }
 
-  Future<({List<Map<String, dynamic>> items, int nextOffset, bool hasMore})>
+  Future<({List<Map<String, dynamic>> items, int nextOffset, bool hasMore, int totalCount})>
       _fetchPackagePage(String packageId, int offset) async {
-    // The backend resolves merged cards and sorts all eligible content before
-    // paging, using package membership time (plus episode activity for series).
     final rpc = widget.contentType == 'series'
         ? 'sham_series_package_page' : 'sham_movie_package_page';
     final result = await AuthService.client.rpc(rpc,
-        params: {'p_package_id': packageId, 'p_offset': offset,
-          'p_limit': _packagePageSize});
+        params: {'p_package_id': packageId, 'p_offset': offset, 'p_limit': _packagePageSize});
     final data = Map<String, dynamic>.from(result as Map);
-    final items = (data['items'] as List)
-        .map((row) => Map<String, dynamic>.from(row as Map)).toList();
+    final items = (data['items'] as List).map((row) => Map<String, dynamic>.from(row as Map)).toList();
     return (items: items, nextOffset: offset + items.length,
-        hasMore: data['has_more'] == true);
+        hasMore: data['has_more'] == true,
+        totalCount: (data['total_count'] as num?)?.toInt() ?? offset + items.length);
   }
 
   Future<void> _loadMorePackage(String packageId) async {
@@ -1960,6 +1958,7 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
         packageContents[packageId] = items;
         _packageOffsets[packageId] = page.nextOffset;
         _packageHasMore[packageId] = page.hasMore;
+        _packageTotals[packageId] = page.totalCount;
       });
     } catch (_) {
       if (mounted && revision == _catalogRevision) {
@@ -2042,12 +2041,14 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
       final nextContents = <String, List<Map<String, dynamic>>>{};
       final nextOffsets = <String, int>{};
       final nextHasMore = <String, bool>{};
+      final nextTotals = <String, int>{};
       await Future.wait(loadedPackages.map((package) async {
         final id = valueOf(package['id']);
         final page = await _fetchPackagePage(id, 0);
         nextContents[id] = page.items;
         nextOffsets[id] = page.nextOffset;
         nextHasMore[id] = page.hasMore;
+        nextTotals[id] = page.totalCount;
       }));
       if (!mounted || revision != _catalogRevision) return;
       setState(() {
@@ -2055,6 +2056,7 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
         packageContents..clear()..addAll(nextContents);
         _packageOffsets..clear()..addAll(nextOffsets);
         _packageHasMore..clear()..addAll(nextHasMore);
+        _packageTotals..clear()..addAll(nextTotals);
         if (!packages.any((p) => valueOf(p['id']) == selectedPackageId)) {
           selectedPackageId = packages.isEmpty ? null : valueOf(packages.first['id']);
         }
@@ -2185,7 +2187,7 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
                 ),
               ),
               Text(
-                '${contents.length} ${appText('عنصر', 'items', 'içerik')}',
+                '${_packageTotals[id] ?? contents.length} ${appText('عنصر', 'items', 'içerik')}',
                 style: TextStyle(color: sectionSecondaryText, fontSize: 10),
               ),
               TextButton(
@@ -2421,7 +2423,7 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
                 ),
               ),
               Text(
-                '${contents.length}',
+                '${_packageTotals[selectedPackageId] ?? contents.length}',
                 style: TextStyle(color: sectionSecondaryText, fontSize: 12),
               ),
             ],
@@ -4887,6 +4889,9 @@ class ShamTVPlayerSettingsPage extends StatefulWidget {
 class _ShamTVPlayerSettingsPageState extends State<ShamTVPlayerSettingsPage> {
   String selectedPlayer = 'internal';
   bool loading = true;
+  bool volumeGesture = true;
+  bool liveInfo = true;
+  int liveInfoSeconds = 3;
 
   Color get bg => AppTheme.sectionColor('settings', 'background');
   Color get gold => AppTheme.sectionColor('settings', 'primary');
@@ -4916,6 +4921,9 @@ class _ShamTVPlayerSettingsPageState extends State<ShamTVPlayerSettingsPage> {
     if (!mounted) return;
     setState(() {
       selectedPlayer = prefs.getString(_playerPreferenceKey) ?? 'internal';
+      volumeGesture = prefs.getBool('shamtv_player_volume_gesture') ?? true;
+      liveInfo = prefs.getBool('shamtv_player_live_info') ?? true;
+      liveInfoSeconds = (prefs.getInt('shamtv_player_live_info_seconds') ?? 3).clamp(1, 10).toInt();
       loading = false;
     });
   }
@@ -4945,6 +4953,25 @@ class _ShamTVPlayerSettingsPageState extends State<ShamTVPlayerSettingsPage> {
                   _playerOption('internal', 'المشغل الداخلي', 'تشغيل داخل تطبيق ShamTV', Icons.smart_display),
                   _playerOption('vlc', 'VLC', 'يتطلب تثبيت تطبيق VLC', Icons.play_circle),
                   _playerOption('mx', 'MX Player', 'يتطلب تثبيت تطبيق MX Player', Icons.ondemand_video),
+                  SwitchListTile(title: const Text('التحكم بالصوت بالسحب على اليمين'), value: volumeGesture,
+                    onChanged: (value) async {
+                      final prefs = await SharedPreferences.getInstance();
+                      await prefs.setBool('shamtv_player_volume_gesture', value);
+                      if (mounted) setState(() => volumeGesture = value);
+                    }),
+                  SwitchListTile(title: const Text('شريط معلومات البث المباشر'), value: liveInfo,
+                    onChanged: (value) async {
+                      final prefs = await SharedPreferences.getInstance();
+                      await prefs.setBool('shamtv_player_live_info', value);
+                      if (mounted) setState(() => liveInfo = value);
+                    }),
+                  if (liveInfo) ListTile(title: Text('مدة ظهور الشريط: $liveInfoSeconds ثانية'),
+                    subtitle: Slider(value: liveInfoSeconds.toDouble(), min: 1, max: 10, divisions: 9,
+                      onChanged: (value) => setState(() => liveInfoSeconds = value.round()),
+                      onChangeEnd: (value) async {
+                        final prefs = await SharedPreferences.getInstance();
+                        await prefs.setInt('shamtv_player_live_info_seconds', value.round());
+                      })),
                 ],
               ),
       ),
@@ -5963,6 +5990,16 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
   late final Player player;
   late final VideoController controller;
   Timer? controlsTimer;
+  bool _replacingEpisode = false;
+  Timer? _volumeIndicatorTimer;
+  Timer? _liveInfoTimer;
+  bool _volumeGestureEnabled = true;
+  bool _liveInfoEnabled = true;
+  int _liveInfoSeconds = 3;
+  bool _volumeDragActive = false;
+  bool _volumeIndicatorVisible = false;
+  bool _liveInfoVisible = false;
+  double _gestureVolume = 100;
   String? error;
   bool opening = true;
   String? loadingMessage;
@@ -6198,6 +6235,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
     _positionSubscription = player.stream.position.listen(_saveProgressAtPosition);
     _tracksSubscription = player.stream.tracks.listen(_handleDashTracks);
     unawaited(_loadPlaybackWelcome());
+    unawaited(_loadPlayerOverlayPreferences());
     unawaited(_loadChannelListSettings());
     unawaited(_loadLiveFavorites());
     unawaited(_loadLiveHiddenItems());
@@ -7225,13 +7263,14 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
           ? valueOf(orderedServers.first['stream_url'])
           : valueOf(episode['stream_url']);
       if (url.isEmpty) { setState(() { opening = false; controlsVisible = true; }); return; }
+      _replacingEpisode = true;
       await Navigator.of(context).pushReplacement(MaterialPageRoute(builder: (_) => ShamTVPlayerPage(
         url: url, title: title, servers: orderedServers, progressKey: 'episode-$id',
         contentType: 'episode', contentId: id,
         episodeQueue: widget.episodeQueue, episodeIndex: targetIndex,
       )));
     } catch (_) {
-      if (mounted) setState(() { opening = false; controlsVisible = true; });
+      if (mounted) setState(() { _replacingEpisode = false; opening = false; controlsVisible = true; });
     }
   }
 
@@ -7904,6 +7943,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
         controlsVisible = true;
       });
       _liveWatchdog.reset();
+      _showLiveInfo();
       _showControls();
       unawaited(_loadCurrentChannelOverlay());
       unawaited(_loadHlsQualityVariants());
@@ -9093,6 +9133,100 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
     );
   }
 
+
+  Future<void> _loadPlayerOverlayPreferences() async {
+    final prefs = await SharedPreferences.getInstance();
+    if (!mounted) return;
+    setState(() {
+      _volumeGestureEnabled = prefs.getBool('shamtv_player_volume_gesture') ?? true;
+      _liveInfoEnabled = prefs.getBool('shamtv_player_live_info') ?? true;
+      _liveInfoSeconds = (prefs.getInt('shamtv_player_live_info_seconds') ?? 3).clamp(1, 10).toInt();
+    });
+  }
+
+  void _beginVolumeDrag(DragStartDetails details) {
+    _volumeDragActive = _volumeGestureEnabled && !controlsLocked && !_welcomeVisible &&
+      details.localPosition.dx >= MediaQuery.sizeOf(context).width / 2;
+    if (!_volumeDragActive) return;
+    _volumeIndicatorTimer?.cancel();
+    _gestureVolume = player.state.volume.clamp(0.0, 100.0).toDouble();
+    setState(() => _volumeIndicatorVisible = true);
+  }
+
+  void _updateVolumeDrag(DragUpdateDetails details) {
+    if (!_volumeDragActive || !mounted) return;
+    final height = MediaQuery.sizeOf(context).height;
+    if (height <= 0) return;
+    final next = (_gestureVolume - details.delta.dy * 100 / height).clamp(0.0, 100.0).toDouble();
+    setState(() => _gestureVolume = next);
+    unawaited(player.setVolume(next).catchError((Object _) {}));
+  }
+
+  void _endVolumeDrag() {
+    if (!_volumeDragActive) return;
+    _volumeDragActive = false;
+    _volumeIndicatorTimer?.cancel();
+    _volumeIndicatorTimer = Timer(const Duration(seconds: 2), () {
+      if (mounted) setState(() => _volumeIndicatorVisible = false);
+    });
+  }
+
+  void _showLiveInfo() {
+    if (!mounted || !_liveInfoEnabled || widget.contentType != 'channel') return;
+    _liveInfoTimer?.cancel();
+    setState(() => _liveInfoVisible = true);
+    _liveInfoTimer = Timer(Duration(seconds: _liveInfoSeconds), () {
+      if (mounted) setState(() => _liveInfoVisible = false);
+    });
+  }
+
+  Widget _volumeIndicator() => IgnorePointer(
+    child: Container(
+      width: 42, padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 6),
+      decoration: BoxDecoration(color: const Color(0xE6141414), borderRadius: BorderRadius.circular(12)),
+      child: Column(mainAxisSize: MainAxisSize.min, children: [
+        Icon(_gestureVolume == 0 ? Icons.volume_off : Icons.volume_up, color: Colors.white, size: 22),
+        const SizedBox(height: 6),
+        Text('${_gestureVolume.round()}%', style: const TextStyle(color: Colors.white, fontSize: 11)),
+        const SizedBox(height: 8),
+        SizedBox(height: 76, width: 6, child: RotatedBox(quarterTurns: 3,
+          child: LinearProgressIndicator(value: _gestureVolume / 100, color: Colors.white, backgroundColor: Colors.white24))),
+      ]),
+    ),
+  );
+
+  Widget _liveInfoBanner() {
+    final package = _livePackages.where((p) => valueOf(p['id']) == _playingLivePackageId);
+    final server = currentServerIndex >= 0 && currentServerIndex < _runtimeServers.length
+        ? _serverDisplayName(_runtimeServers[currentServerIndex], currentServerIndex) : '';
+    final name = server.toUpperCase();
+    final quality = name.contains('4K') || name.contains('UHD') || name.contains('2160') ? '4K'
+      : name.contains('FHD') || name.contains('1080') ? 'FHD'
+      : name.contains('HD') || name.contains('720') ? 'HD'
+      : name.contains('SD') || name.contains('480') || name.contains('576') ? 'SD' : '';
+    return IgnorePointer(child: Container(
+      decoration: BoxDecoration(color: const Color(0xED111827), borderRadius: BorderRadius.circular(12)),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      child: Row(children: [
+        if (_currentChannelIndex >= 0) ...[
+          Text('${_currentChannelIndex + 1}', style: const TextStyle(color: Colors.white, fontSize: 21, fontWeight: FontWeight.bold)),
+          const SizedBox(width: 14),
+        ],
+        Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+          Text(_currentChannelTitle, maxLines: 1, overflow: TextOverflow.ellipsis,
+            style: const TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.bold)),
+          if (package.isNotEmpty) Text(valueOf(package.first['name']), maxLines: 1, overflow: TextOverflow.ellipsis,
+            style: const TextStyle(color: Colors.white70, fontSize: 12)),
+        ])),
+        if (quality.isNotEmpty) Padding(padding: const EdgeInsets.symmetric(horizontal: 8),
+          child: Text(quality, style: const TextStyle(color: Colors.greenAccent, fontWeight: FontWeight.bold))),
+        if (server.isNotEmpty) Text(server, style: const TextStyle(color: Colors.white70, fontSize: 12)),
+        const SizedBox(width: 12),
+        Text(TimeOfDay.now().format(context), style: const TextStyle(color: Colors.white, fontSize: 12)),
+      ]),
+    ));
+  }
+
 void _toggleControlsLock() {
     controlsTimer?.cancel();
     setState(() {
@@ -9167,8 +9301,12 @@ void _toggleControlsLock() {
     _saveProgressAtPosition(player.state.position);
     _savePlayerSetting('rate', player.state.rate);
     _savePlayerSetting('fit', videoFitMode);
-    SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
-    unawaited(applyAppOrientationPolicy());
+    _volumeIndicatorTimer?.cancel();
+    _liveInfoTimer?.cancel();
+    if (!_replacingEpisode) {
+      SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+      unawaited(applyAppOrientationPolicy());
+    }
     player.dispose();
     super.dispose();
   }
@@ -9192,6 +9330,10 @@ void _toggleControlsLock() {
         body: GestureDetector(
                 behavior: HitTestBehavior.opaque,
                 onTap: _toggleControls,
+                onVerticalDragStart: _beginVolumeDrag,
+                onVerticalDragUpdate: _updateVolumeDrag,
+                onVerticalDragEnd: (_) => _endVolumeDrag(),
+                onVerticalDragCancel: _endVolumeDrag,
                 child: Stack(
                   fit: StackFit.expand,
                   children: [
@@ -9607,7 +9749,11 @@ void _toggleControlsLock() {
                           child: _liveChannelPanel(),
                         ),
                       ),
-                    if (_welcomeVisible)
+                    if (_liveInfoVisible && !panelVisible && !opening && !_welcomeVisible)
+                       Positioned(left: 12, right: 12, bottom: media.padding.bottom + 12, child: _liveInfoBanner()),
+                     if (_volumeIndicatorVisible && !_welcomeVisible)
+                       Positioned(right: 3, top: math.max(0.0, (media.size.height - 138) / 2), child: _volumeIndicator()),
+                     if (_welcomeVisible)
                       Positioned.fill(
                         child: Material(
                           color: Colors.black.withOpacity(0.78),
