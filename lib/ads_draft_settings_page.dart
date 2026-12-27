@@ -193,7 +193,8 @@ class _AdsDraftSettingsPageState extends State<AdsDraftSettingsPage> {
       ValueChanged<String> onChanged) => Padding(
     padding: const EdgeInsets.only(bottom: 16),
     child: DropdownButtonFormField<String>(
-      value: value, isExpanded: true,
+      key: ValueKey('$title:$value'),
+      initialValue: value, isExpanded: true,
       decoration: InputDecoration(labelText: title, border: const OutlineInputBorder()),
       items: options.entries.map((e) => DropdownMenuItem(
         value: e.key, child: Text(e.value),
