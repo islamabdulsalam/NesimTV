@@ -20,6 +20,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'admin_auth_service.dart' show AuthService;
 import 'app_theme.dart';
+import 'ads_draft_settings_page.dart';
 import 'player_settings_page.dart';
 import 'sham_public_links.dart';
 import 'live_catalogue.dart' show LivePanelWidths;
@@ -1560,6 +1561,12 @@ class _AdminPageState extends State<AdminPage> {
           title: Text('إعدادات المشغل', style: TextStyle(color: adminText)),
           subtitle: Text('التحكم بالصوت وشريط المعلومات والتنقل بين القنوات', style: TextStyle(color: adminSecondaryText)),
           onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const ShamTVPlayerSettingsPage())),
+        ),
+        ListTile(
+          leading: Icon(Icons.ad_units_outlined, color: adminGold),
+          title: Text('إدارة الإعلانات', style: TextStyle(color: adminText)),
+          subtitle: Text('مسودات الإعدادات ومعاينة محلية لكل نسخة', style: TextStyle(color: adminSecondaryText)),
+          onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const AdsDraftSettingsPage())),
         ),
         _settingsExpansion(
           title: 'المظهر والألوان',
