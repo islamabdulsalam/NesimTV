@@ -5967,6 +5967,9 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
   String _currentChannelTitle = '';
   String _currentChannelId = '';
   List<Map<String, dynamic>> _channelOverlayItems = [];
+  int _overlayGeneration = 0;
+  Completer<void>? _channelOverlayReady;
+  final Set<int> _pendingOverlayImages = <int>{};
   bool _channelListVisible = false;
   double _packageListWidth = 120;
   double _channelListWidth = 250;
@@ -6200,10 +6203,40 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
 
   Future<void> _loadCurrentChannelOverlay() async {
     final channelId = _currentChannelId;
-    if (channelId.isEmpty) return;
+    final generation = ++_overlayGeneration;
+    final previous = _channelOverlayReady;
+    if (previous != null && !previous.isCompleted) previous.complete();
+    final ready = Completer<void>();
+    _channelOverlayReady = ready;
+    _pendingOverlayImages.clear();
+    if (channelId.isEmpty) { ready.complete(); return; }
     final items = await TvChannelOverlayService.load(channelId);
-    if (!mounted || channelId != _currentChannelId) return;
-    setState(() => _channelOverlayItems = items);
+    if (!mounted || generation != _overlayGeneration || channelId != _currentChannelId) return;
+    setState(() {
+      _channelOverlayItems = items;
+      for (var i = 0; i < items.length; i++) {
+        final item = items[i];
+        if (item['visible'] != false && item['type'] == 'image') {
+          _pendingOverlayImages.add(i);
+        }
+      }
+    });
+    if (_pendingOverlayImages.isEmpty && !ready.isCompleted) ready.complete();
+  }
+
+  void _onChannelOverlayImageReady(int generation, int index) {
+    if (generation != _overlayGeneration) return;
+    _pendingOverlayImages.remove(index);
+    final ready = _channelOverlayReady;
+    if (_pendingOverlayImages.isEmpty && ready != null && !ready.isCompleted) ready.complete();
+  }
+
+  Future<void> _waitForChannelOverlay() async {
+    final ready = _channelOverlayReady;
+    if (ready == null || ready.isCompleted) return;
+    // Prepare images in parallel with playback; never stall a channel
+    // indefinitely if its overlay or remote image is unavailable.
+    await ready.future.timeout(const Duration(milliseconds: 1200), onTimeout: () {});
   }
 
   Future<void> _editCurrentChannelOverlay() async {
@@ -7890,6 +7923,8 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
       try { await _savePreferredServer(); } catch (_) {}
       try { await _rememberLiveChannel(); } catch (_) {}
       if (!mounted || _pendingLiveChannelId != null) return false;
+      await _waitForChannelOverlay();
+      if (!mounted || _pendingLiveChannelId != null) return false;
       setState(() {
         opening = false;
         loadingMessage = null;
@@ -7899,7 +7934,6 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
       _liveWatchdog.reset();
       _showLiveInfo();
       _showControls();
-      unawaited(_loadCurrentChannelOverlay());
       unawaited(_loadHlsQualityVariants());
       return true;
     } catch (_) {
@@ -7939,6 +7973,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
       error = null;
       loadingMessage = 'جاري تشغيل البث';
     });
+    unawaited(_loadCurrentChannelOverlay());
     try {
       await player.stop().timeout(const Duration(seconds: 3));
       if(!mounted || _pendingLiveChannelId != null) return false;
@@ -9366,17 +9401,25 @@ void _toggleControlsLock() {
                         fit: _currentVideoFit,
                         controls: NoVideoControls,
                       ),
-                    if (!opening && widget.contentType == 'channel')
-                      ValueListenableBuilder<Map<String, dynamic>?>(
-                        valueListenable: TvChannelOverlayService.editorPreview,
-                        builder: (context, preview, _) {
-                          final isOwnDraft = AuthService.isAdmin && preview != null &&
-                              preview['channel_id'] == _currentChannelId && preview['items'] is List;
-                          final visibleItems = isOwnDraft ? <Map<String,dynamic>>[] : _channelOverlayItems;
-                          return visibleItems.isEmpty
-                              ? const SizedBox.shrink()
-                              : Positioned.fill(child: TvChannelOverlayLayer(items: visibleItems));
-                        },
+                    if (widget.contentType == 'channel')
+                      Positioned.fill(
+                        key: const ValueKey('live-channel-overlay'),
+                        child: ValueListenableBuilder<Map<String, dynamic>?>(
+                          valueListenable: TvChannelOverlayService.editorPreview,
+                          builder: (context, preview, _) {
+                            final isOwnDraft = AuthService.isAdmin && preview != null &&
+                                preview['channel_id'] == _currentChannelId && preview['items'] is List;
+                            final generation = _overlayGeneration;
+                            return Opacity(
+                              opacity: opening || error != null || isOwnDraft ? 0.0 : 1.0,
+                              child: TvChannelOverlayLayer(
+                                key: ValueKey(generation),
+                                items: _channelOverlayItems,
+                                onImageReady: (index) => _onChannelOverlayImageReady(generation, index),
+                              ),
+                            );
+                          },
+                        ),
                       ),
                     if (opening)
                       Center(

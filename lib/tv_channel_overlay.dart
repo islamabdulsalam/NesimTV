@@ -159,7 +159,8 @@ class TvChannelOverlayService {
 
 class TvChannelOverlayLayer extends StatelessWidget {
   final List<Map<String, dynamic>> items;
-  const TvChannelOverlayLayer({super.key, required this.items});
+  final ValueChanged<int>? onImageReady;
+  const TvChannelOverlayLayer({super.key, required this.items, this.onImageReady});
 
   static double _number(dynamic value, double fallback) =>
       double.tryParse(value?.toString() ?? '') ?? fallback;
@@ -170,14 +171,14 @@ class TvChannelOverlayLayer extends StatelessWidget {
       child: LayoutBuilder(builder: (context, constraints) {
         final w = constraints.maxWidth, h = constraints.maxHeight;
         return Stack(fit: StackFit.expand, children: [
-          for (final item in items)
-            if (item['visible'] != false) _buildItem(item, w, h),
+          for (var i = 0; i < items.length; i++)
+            if (items[i]['visible'] != false) _buildItem(items[i], w, h, i),
         ]);
       }),
     );
   }
 
-  Widget _buildItem(Map<String, dynamic> item, double viewportWidth, double viewportHeight) {
+  Widget _buildItem(Map<String, dynamic> item, double viewportWidth, double viewportHeight, int index) {
     final x = _number(item['x'], .72).clamp(0.0, .98).toDouble();
     final y = _number(item['y'], .06).clamp(0.0, .98).toDouble();
     final width = _number(item['w'], .18).clamp(.02, 1.0).toDouble();
@@ -188,7 +189,8 @@ class TvChannelOverlayLayer extends StatelessWidget {
     final actualHeight = (height * viewportHeight).clamp(1.0, viewportHeight).toDouble();
     final child = item['type']=='blur' ? _blurRegion(item,viewportWidth) : item['type'] == 'image'
         ? TransparentOverlayImage.network(item['url']?.toString() ?? '',
-            opacity: opacity, removeBlackBackground: item['remove_black_background'] != false)
+            opacity: opacity, removeBlackBackground: item['remove_black_background'] != false,
+            onReady: () => onImageReady?.call(index))
         : FittedBox(
             fit: BoxFit.scaleDown,
             child: Text(item['text']?.toString() ?? '', maxLines: 2,

@@ -65,11 +65,12 @@ class TransparentOverlayImage extends StatefulWidget {
   final ImageProvider image;
   final double opacity;
   final bool removeBlackBackground;
-  const TransparentOverlayImage({super.key,required this.image,required this.opacity,this.removeBlackBackground = true});
+  final VoidCallback? onReady;
+  const TransparentOverlayImage({super.key,required this.image,required this.opacity,this.removeBlackBackground = true,this.onReady});
 
-  factory TransparentOverlayImage.network(String url,{Key? key,required double opacity,bool removeBlackBackground = true}) =>
+  factory TransparentOverlayImage.network(String url,{Key? key,required double opacity,bool removeBlackBackground = true,VoidCallback? onReady}) =>
       TransparentOverlayImage(key: key, image: ResizeImage(NetworkImage(url),width: 1536,height: 1536,policy: ResizeImagePolicy.fit),
-          opacity: opacity,removeBlackBackground: removeBlackBackground);
+          opacity: opacity,removeBlackBackground: removeBlackBackground,onReady: onReady);
 
   @override
   State<TransparentOverlayImage> createState() => _TransparentOverlayImageState();
@@ -126,7 +127,7 @@ class _TransparentOverlayImageState extends State<TransparentOverlayImage> {
     _filtered = null;
     _ready = !widget.removeBlackBackground;
     if (!synchronousCall) setState(() {});
-    if (_ready) return;
+    if (_ready) { widget.onReady?.call(); return; }
     final image = info.image.clone();
     _process(image,generation);
   }
@@ -138,11 +139,15 @@ class _TransparentOverlayImageState extends State<TransparentOverlayImage> {
     finally { image.dispose(); }
     if (!mounted || generation != _generation) { result?.dispose(); return; }
     setState(() { _filtered = result; _ready = true; });
+    widget.onReady?.call();
   }
 
   void _error(Object error, StackTrace? stackTrace) {
     // Loading or failed images must not paint any rectangular placeholder.
-    if (mounted) setState(() { _ready = true; });
+    if (mounted) {
+      setState(() { _ready = true; });
+      widget.onReady?.call();
+    }
   }
 
   @override
