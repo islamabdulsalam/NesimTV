@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'app_theme.dart';
 import 'shamtv_background_import_service.dart';
+import 'series_repair_report.dart';
 
 class BackgroundImportStatusPage extends StatefulWidget {
   const BackgroundImportStatusPage({super.key});
@@ -126,6 +127,25 @@ class _BackgroundImportStatusPageState extends State<BackgroundImportStatusPage>
     await _refresh();
   }
 
+  Future<void> _repairPrevious(Map<String,dynamic> job) async {
+    final agreed=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(
+      title:const Text('استكمال الحلقات الناقصة'),
+      content:const Text('يتم فحص روابط المسلسلات في هذه العملية فقط، وإضافة الحلقات والسيرفرات الناقصة بدفعات صغيرة. لا تُنشأ مسلسلات مكررة ولا تُحذف السيرفرات الموجودة.'),
+      actions:[
+        TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('إلغاء')),
+        FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('استكمال')),
+      ],
+    ));
+    if(agreed!=true||!mounted)return;
+    try {
+      await ShamTVBackgroundImportService.repairPreviousImport(job);
+      await _refresh();
+      if(mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('بدأ استكمال العملية بالخلفية')));
+    }catch(error){
+      if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(repairErrorDescription(error))));
+    }
+  }
+
   Future<void> _clearFinishedJobs() async {
     if (_finishedCount == 0) return;
     final confirmed = await showDialog<bool>(
@@ -215,7 +235,12 @@ class _BackgroundImportStatusPageState extends State<BackgroundImportStatusPage>
                         final total = job['total'] ?? 0;
                         final processed = job['processed'] ?? 0;
                         final unresolvedCount = (job['pending_duplicates'] as List? ?? []).where((entry) => entry is Map && entry['resolved'] != true).length;
-                        final type = job['scan_only'] == true
+                        final currentStats=job['outcome_version']==2;
+                        final repair=job['repair_only']==true;
+                        final canRepair=!active && job['content_type']=='series' && job['scan_only']!=true &&
+                          (job['items'] as List? ?? []).isNotEmpty &&
+                          (!currentStats || (job['incomplete'] as num? ?? 0)>0);
+                        final type = repair ? 'استكمال استيراد مسلسلات سابق' : job['scan_only'] == true
                             ? (job['content_type'] == 'series'
                                 ? 'فحص قسم المسلسلات'
                                 : 'فحص قسم الأفلام')
@@ -250,8 +275,28 @@ class _BackgroundImportStatusPageState extends State<BackgroundImportStatusPage>
                                 Text(job['message']?.toString() ?? '',
                                     style: TextStyle(color: AppTheme.text)),
                                 const SizedBox(height: 4),
-                                Text('المعالجة: $processed / $total  •  أضيف: ${job['imported'] ?? 0}  •  مكرر: ${job['duplicates'] ?? 0}  •  فشل: ${job['failed'] ?? 0}',
-                                    style: TextStyle(color: AppTheme.secondaryText, fontSize: 12)),
+                                Text('المعالجة: $processed / $total',style:TextStyle(color:AppTheme.secondaryText,fontSize:12)),
+                                if(currentStats) ...[
+                                  Text(repair
+                                    ? 'فُحص الموجود: ${job['updated']??0}  •  ناقص: ${job['incomplete']??0}  •  غير مطابق: ${job['skipped']??0}'
+                                    : 'أضيف فعلياً: ${job['imported']??0}  •  موجود/استكمال: ${job['updated']??0}  •  مكرر: ${job['duplicates']??0}',
+                                    style:TextStyle(color:AppTheme.secondaryText,fontSize:12)),
+                                  Text('ناقص من المحفوظ: ${job['incomplete']??0} (منها ${job['added_incomplete']??0} مضاف جديد)  •  فشل قبل الحفظ: ${job['failed']??0}',
+                                    style:TextStyle(color:AppTheme.secondaryText,fontSize:12)),
+                                  if(job['content_type']=='series')
+                                    Text('حلقات تعذر حفظها أو فحصها: ${job['episode_failures']??0}  •  بلا سيرفر: ${job['episodes_without_servers']??0}',
+                                      style:TextStyle(color:AppTheme.secondaryText,fontSize:12)),
+                                ] else ...[
+                                  Text('أضيف حسب السجل القديم: ${job['imported']??0}  •  مكرر: ${job['duplicates']??0}  •  فشل حسب السجل: ${job['failed']??0}',
+                                    style:TextStyle(color:AppTheme.secondaryText,fontSize:12)),
+                                  if(job['scan_only']!=true)
+                                    Text('السجل القديم قد يحسب عناصر محفوظة جزئياً كفشل؛ استكمل العملية بدل إعادة استيرادها.',
+                                      style:TextStyle(color:AppTheme.secondaryText,fontSize:12)),
+                                ],
+                                if(canRepair)
+                                  Align(alignment:Alignment.centerLeft,child:TextButton.icon(
+                                    onPressed:()=>_repairPrevious(job),icon:const Icon(Icons.build_circle_outlined),
+                                    label:const Text('استكمال الحلقات الناقصة لهذا الاستيراد'))),
                                 if ((job['error'] ?? job['last_error'] ?? '').toString().isNotEmpty)
                                   Padding(
                                     padding: const EdgeInsets.only(top: 6),

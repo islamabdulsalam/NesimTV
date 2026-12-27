@@ -404,7 +404,7 @@ class ContentPageImportService {
   }
 
   static Future<Map<String,Map<String,String>>> collectEpisodeLinks(
-      Uri seriesUri, Future<String> Function(Uri) read) async {
+      Uri seriesUri, Future<String> Function(Uri) read, {void Function(int,Object)? onPageFailure}) async {
 
     final episodeLinks = <String, Map<String, String>>{};
 
@@ -434,7 +434,21 @@ class ContentPageImportService {
       final page = pending.keys.first;
       final current = pending.remove(page)!;
       if (!seen.add(page)) continue;
-      final html = await read(current);
+      String? html;
+      Object? failure;
+      for (var attempt=0;attempt<3;attempt++) {
+        try { html=await read(current); break; }
+        catch(error) {
+          failure=error;
+          if (attempt==2 || RegExp(r'HTTP\s+(401|403|404|410|429)').hasMatch(error.toString())) break;
+          await Future<void>.delayed(Duration(milliseconds:600*(attempt+1)));
+        }
+      }
+      if (html==null) {
+        if (failure!=null) onPageFailure?.call(page,failure);
+        if (episodeLinks.isEmpty && pending.isEmpty && failure!=null) throw failure;
+        continue;
+      }
       final before = episodeLinks.length;
       final anchorPattern = RegExp(r'<a\b[^>]*>[\s\S]*?</a>', caseSensitive: false);
       for (final match in anchorPattern.allMatches(html)) {
@@ -501,6 +515,7 @@ class ContentPageImportService {
     String rawUrl, {
     void Function(int)? onIncomplete,
     void Function(int, Object)? onEpisodeInspectionFailed,
+    void Function(int, Object)? onListingPageFailed,
     Set<int> existingEpisodeNumbers = const {},
     Set<String> existingEpisodeUrls = const {},
     Future<List<Map<String, dynamic>>> Function(String url)? dynamicServerResolver,
@@ -510,7 +525,7 @@ class ContentPageImportService {
         !seriesUri.host.toLowerCase().endsWith('.akwam.ss')) {
       throw Exception('استيراد الحلقات التلقائي متاح حالياً لصفحات أكوام');
     }
-    final episodeLinks = await collectEpisodeLinks(seriesUri, _fetchPublicHtml);
+    final episodeLinks = await collectEpisodeLinks(seriesUri, _fetchPublicHtml,onPageFailure:onListingPageFailed);
     if (episodeLinks.isEmpty) {
       throw Exception('لم أجد روابط حلقات ظاهرة في صفحة أكوام');
     }
@@ -540,7 +555,8 @@ class ContentPageImportService {
       String? serverError = watchUrl == null ? 'لم يظهر رابط المشاهدة في صفحة الحلقة' : null;
       if (watchUrl != null) {
         final watchUri = _validatedUri(watchUrl);
-        try {
+        for(var attempt=0;attempt<3;attempt++){
+          try {
           final watchHtml = await _fetchPublicHtml(watchUri);
           // أكوام فقط: نعتمد روابط أزرار السيرفرات الظاهرة على صفحة المشاهدة.
           // لا نتبع صفحات المزود ولا نستخرج روابط المشغّل الداخلية كي لا نعدّها
@@ -559,9 +575,14 @@ class ContentPageImportService {
               'kind': 'player_page',
             });
           }
-        } catch (error) {
-          serverError = repairErrorDescription(error);
-          // Keep the episode even if its public watch page is temporarily unavailable.
+          if(servers.isNotEmpty) break;
+          serverError='لم تظهر سيرفرات صالحة في صفحة المشاهدة';
+          } catch (error) {
+            serverError = repairErrorDescription(error);
+            // Do not retry permanent not-found or restricted public pages.
+            if(RegExp(r'HTTP\s+(401|403|404|410|429)').hasMatch(error.toString())) break;
+          }
+          if(attempt<2) await Future<void>.delayed(Duration(milliseconds:700*(attempt+1)));
         }
         // لا نستخدم dynamicServerResolver هنا: قد يضيف روابط داخلية ليست أزرار أكوام.
       }
