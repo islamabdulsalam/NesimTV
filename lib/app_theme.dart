@@ -232,7 +232,7 @@ class AppTheme {
   static String get playerOptionsKey => 'player_options_$settingsSuffix';
   static const Map<String,dynamic> playerOptionsDefaults = {
     'preferredPlayer':'internal', 'volumeGesture':true, 'liveInfo':true,
-    'liveQuickNav':true, 'liveInfoSeconds':3,
+    'liveQuickNav':false, 'liveInfoSeconds':3,
   };
   static Map<String,dynamic> _playerOptions = Map<String,dynamic>.from(playerOptionsDefaults);
   static Map<String,dynamic> get playerOptions => Map<String,dynamic>.unmodifiable(_playerOptions);
@@ -243,7 +243,7 @@ class AppTheme {
       'preferredPlayer': ['internal','vlc','mx'].contains(preferred) ? preferred : 'internal',
       'volumeGesture': m['volumeGesture'] != false,
       'liveInfo': m['liveInfo'] != false,
-      'liveQuickNav': m['liveQuickNav'] != false,
+      'liveQuickNav': m['liveQuickNav'] == true,
       'liveInfoSeconds': (int.tryParse('${m['liveInfoSeconds']}') ?? 3).clamp(1,10).toInt(),
     };
   }
