@@ -7,6 +7,12 @@ on:
       - work/shamtv-dec27-nav-plus
     paths:
       - '.github/workflows/build-staged-sham-tv.yml'
+      - 'lib/shamtv_background_import_service.dart'
+      - 'lib/background_import_status_page.dart'
+      - 'lib/import_outcomes.dart'
+      - 'lib/content_import_page.dart'
+      - 'lib/content_page_import_service.dart'
+      - 'test/import_outcomes_test.dart'
       - 'lib/xtream_import.dart'
       - 'supabase/functions/sham-xtream-auto-sync/**'
       - 'lib/main.dart'
