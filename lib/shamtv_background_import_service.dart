@@ -608,7 +608,8 @@ class ShamTVBackgroundImportService {
       String? issue;
       EpisodeImportSummary? episodeSummary;
       final checkpoint = job['in_flight'] as Map?;
-      final resumedId = checkpoint?['index'] == itemIndex ? checkpoint?['id']?.toString() : null;
+      final resumedId = checkpoint != null && checkpoint['index'] == itemIndex
+          ? checkpoint['id']?.toString() : null;
       Future<void> markSaved(String id, {required bool created}) async {
         contentId = id;
         disposition = created ? ImportItemDisposition.created : ImportItemDisposition.updated;
