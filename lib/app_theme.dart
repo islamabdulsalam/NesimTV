@@ -92,6 +92,20 @@ class AppTheme {
     'player_serverText': '#FFFFFF',
     'player_serverSelectedText': '#FFFFFF',
     'player_progress': '#E50914',
+    'player_volumeBackground': '#141414',
+    'player_volumeIcon': '#FFFFFF',
+    'player_volumeText': '#FFFFFF',
+    'player_volumeProgress': '#FFFFFF',
+    'player_volumeTrack': '#FFFFFF',
+    'player_liveInfoBackground': '#111827',
+    'player_liveInfoNumber': '#FFFFFF',
+    'player_liveInfoTitle': '#FFFFFF',
+    'player_liveInfoSecondary': '#B3B3B3',
+    'player_liveInfoQuality': '#69F0AE',
+    'player_liveInfoTime': '#FFFFFF',
+    'player_quickNavBackground': '#222222',
+    'player_quickNavButton': '#E50914',
+    'player_quickNavDivider': '#FFFFFF',
 
     // ألوان مستقلة للشريط السفلي.
     'bottomNavigation_background': '#191919',
@@ -157,6 +171,20 @@ class AppTheme {
     'serverText': 'لون أسماء السيرفرات',
     'serverSelectedText': 'لون اسم السيرفر المحدد',
     'progress': 'شريط التقدم والتحكم',
+    'volumeBackground': 'خلفية مؤشر الصوت',
+    'volumeIcon': 'أيقونة الصوت',
+    'volumeText': 'نسبة الصوت',
+    'volumeProgress': 'شريط مستوى الصوت',
+    'volumeTrack': 'خلفية شريط الصوت',
+    'liveInfoBackground': 'خلفية شريط معلومات البث',
+    'liveInfoNumber': 'رقم القناة',
+    'liveInfoTitle': 'اسم القناة في شريط المعلومات',
+    'liveInfoSecondary': 'اسم الباقة والسيرفر',
+    'liveInfoQuality': 'دقة البث',
+    'liveInfoTime': 'الوقت في شريط المعلومات',
+    'quickNavBackground': 'خلفية أزرار التنقل بين القنوات',
+    'quickNavButton': 'لون أزرار التنقل بين القنوات',
+    'quickNavDivider': 'فاصل أزرار التنقل',
 
   };
 
@@ -201,18 +229,47 @@ class AppTheme {
     revision.value++;
   }
 
+  static String get playerOptionsKey => 'player_options_$settingsSuffix';
+  static const Map<String,dynamic> playerOptionsDefaults = {
+    'preferredPlayer':'internal', 'volumeGesture':true, 'liveInfo':true,
+    'liveQuickNav':true, 'liveInfoSeconds':3,
+  };
+  static Map<String,dynamic> _playerOptions = Map<String,dynamic>.from(playerOptionsDefaults);
+  static Map<String,dynamic> get playerOptions => Map<String,dynamic>.unmodifiable(_playerOptions);
+  static Map<String,dynamic> _normalizePlayerOptions(dynamic raw) {
+    final m = raw is Map ? raw : const {};
+    final preferred = m['preferredPlayer'];
+    return {
+      'preferredPlayer': ['internal','vlc','mx'].contains(preferred) ? preferred : 'internal',
+      'volumeGesture': m['volumeGesture'] != false,
+      'liveInfo': m['liveInfo'] != false,
+      'liveQuickNav': m['liveQuickNav'] != false,
+      'liveInfoSeconds': (int.tryParse('${m['liveInfoSeconds']}') ?? 3).clamp(1,10).toInt(),
+    };
+  }
+  static Future<void> savePlayerOptions(Map<String,dynamic> values) async {
+    final normalized = _normalizePlayerOptions(values);
+    await Supabase.instance.client.from('app_settings').upsert({
+      'setting_key': playerOptionsKey, 'setting_value': normalized,
+    },onConflict:'setting_key');
+    _playerOptions = normalized;
+    revision.value++;
+  }
+
   static Future<void> load() async {
     try {
-      final row = await Supabase.instance.client
-          .from('app_settings')
-          .select('setting_value')
-          .eq('setting_key', settingKey)
-          .maybeSingle();
-      final value = row?['setting_value'];
-      if (value is Map) {
-        _colors = normalize(Map<String, dynamic>.from(value));
-        revision.value++;
+      final rows = await Supabase.instance.client.from('app_settings')
+          .select('setting_key,setting_value')
+          .inFilter('setting_key', [settingKey, playerOptionsKey]);
+      for (final row in rows) {
+        final value = row['setting_value'];
+        if (row['setting_key'] == settingKey && value is Map) {
+          _colors = normalize(Map<String,dynamic>.from(value));
+        } else if (row['setting_key'] == playerOptionsKey) {
+          _playerOptions = _normalizePlayerOptions(value);
+        }
       }
+      revision.value++;
     } catch (_) {
       // يستخدم التطبيق ألوان Netflix الافتراضية عند تعذر تحميل الإعداد.
     }

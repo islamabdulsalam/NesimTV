@@ -20,6 +20,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'admin_auth_service.dart' show AuthService;
 import 'app_theme.dart';
+import 'player_settings_page.dart';
+import 'sham_public_links.dart';
 import 'live_catalogue.dart' show LivePanelWidths;
 import 'admin_packages_page.dart' show AdminPackagesPage;
 import 'supabase_service.dart';
@@ -118,7 +120,7 @@ class _AdminPageState extends State<AdminPage> {
   bool badgeSettingLoading = true;
   bool badgeSettingSaving = false;
   String? badgeSettingError;
-  final TextEditingController inviteLinkController = TextEditingController();
+  final TextEditingController inviteLinkController = TextEditingController(text: shamWebsiteUrl);
   final TextEditingController updateNotesController = TextEditingController();
   bool forceUpdateEnabled = false;
   bool updatePublishedEnabled = false;
@@ -915,9 +917,7 @@ class _AdminPageState extends State<AdminPage> {
         final key = row['setting_key']?.toString();
         final value = row['setting_value'];
         if (key == 'invite_link') {
-          inviteLinkController.text = value is Map
-              ? value['url']?.toString() ?? ''
-              : value?.toString() ?? '';
+          inviteLinkController.text = shamInviteUrl(value);
         } else if (key == 'player_welcome' && value is Map) {
           playerWelcomeEnabled = value['enabled'] != false;
           playerWelcomeMessageController.text =
@@ -994,7 +994,7 @@ class _AdminPageState extends State<AdminPage> {
   }
 
   Future<void> saveAppLinksAndUpdateSettings({bool publishLatest = false}) async {
-    final inviteLink = inviteLinkController.text.trim();
+    final inviteLink = shamInviteUrl(inviteLinkController.text);
     final notes = updateNotesController.text.trim();
     if (inviteLink.isNotEmpty) {
       final inviteUri = Uri.tryParse(inviteLink);
@@ -1555,6 +1555,12 @@ class _AdminPageState extends State<AdminPage> {
         ),
         ListTile(leading:const Icon(Icons.shield_outlined),title:const Text('إعدادات الحماية'),subtitle:const Text('حظر VPN وتطبيقات مراقبة الشبكة'),
           onTap:()=>Navigator.push(context,MaterialPageRoute(builder:(_)=>const NetworkProtectionSettingsPage()))),
+        ListTile(
+          leading: Icon(Icons.ondemand_video_outlined, color: adminGold),
+          title: Text('إعدادات المشغل', style: TextStyle(color: adminText)),
+          subtitle: Text('التحكم بالصوت وشريط المعلومات والتنقل بين القنوات', style: TextStyle(color: adminSecondaryText)),
+          onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const ShamTVPlayerSettingsPage())),
+        ),
         _settingsExpansion(
           title: 'المظهر والألوان',
           subtitle: 'تخصيص ألوان واجهة التطبيق ومعاينتها',
@@ -1773,12 +1779,16 @@ class _AdminPageState extends State<AdminPage> {
               children: [
                 Text('رابط دعوة الأصدقاء', style: TextStyle(color: adminGold, fontWeight: FontWeight.bold, fontSize: 16)),
                 const SizedBox(height: 8),
-                TextField(
-                  controller: inviteLinkController,
-                  keyboardType: TextInputType.url,
-                  textDirection: TextDirection.ltr,
-                  style: TextStyle(color: adminText),
-                  decoration: InputDecoration(hintText: 'https://...', hintStyle: TextStyle(color: adminSecondaryText)),
+                DropdownButton<String>(
+                  value: shamInviteUrl(inviteLinkController.text), isExpanded: true,
+                  dropdownColor: adminPanel, style: TextStyle(color: adminText),
+                  items: const [
+                    DropdownMenuItem(value: shamWebsiteUrl, child: Text('الموقع الرسمي')),
+                    DropdownMenuItem(value: shamTelegramUrl, child: Text('قناة التلغرام')),
+                  ],
+                  onChanged: appSettingsSaving ? null : (v) {
+                    if (v != null) setState(() => inviteLinkController.text = v);
+                  },
                 ),
                 const SizedBox(height: 18),
                 Text('التحديث الداخلي للتطبيق', style: TextStyle(color: adminGold, fontWeight: FontWeight.bold, fontSize: 16)),

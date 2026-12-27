@@ -31,6 +31,8 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'supabase_service.dart';
 import 'app_theme.dart';
+import 'sham_public_links.dart';
+import 'package:url_launcher/url_launcher.dart';
 import 'admin_auth_service.dart';
 import 'auth_page.dart';
 import 'admin_page.dart';
@@ -2722,6 +2724,10 @@ class AccountPage extends StatefulWidget {
 
 class _AccountPageState extends State<AccountPage> {
   bool loading = false;
+  bool busy = false;
+  Color get settingsText => AppTheme.sectionColor('settings','text');
+  Color get settingsSecondaryText => AppTheme.sectionColor('settings','secondaryText');
+  Color get settingsButton => AppTheme.sectionColor('settings','button');
   bool linkingGoogle = false;
   StreamSubscription<AuthState>? _accountAuthSubscription;
 
@@ -2826,472 +2832,28 @@ class _AccountPageState extends State<AccountPage> {
     );
   }
 
+  Future<void> _openPublicLink(String link) async {
+    try {
+      if (!await launchUrl(Uri.parse(link), mode: LaunchMode.externalApplication) && mounted) showMessage('تعذر فتح الرابط');
+    } catch (_) {
+      if (mounted) showMessage('تعذر فتح الرابط');
+    }
+  }
+
   Future<void> inviteFriend() async {
+    var link = shamWebsiteUrl;
     try {
-      final row = await AuthService.client.from('app_settings')
-          .select('setting_value').eq('setting_key', 'invite_link').maybeSingle();
-      final raw = row?['setting_value'];
-      final link = valueOf(raw is Map ? raw['url'] : raw);
-      if (link.isEmpty) {
-        showMessage('رابط الدعوة لم تتم إضافته بعد من لوحة الإدارة');
-        return;
+      if (AuthService.isInitialized) {
+        final row = await AuthService.client.from('app_settings')
+            .select('setting_value').eq('setting_key', 'invite_link').maybeSingle();
+        link = shamInviteUrl(row?['setting_value']);
       }
-      await AndroidIntent(
-        action: 'android.intent.action.SEND',
-        type: 'text/plain',
-        arguments: {'android.intent.extra.TEXT': 'جرّب تطبيق ShamTV: $link'},
-      ).launch();
-    } catch (e) {
-      showMessage('تعذر فتح المشاركة: $e');
-    }
-  }
-
-  Widget accountTile({
-    required IconData icon,
-    required String title,
-    String? subtitle,
-    VoidCallback? onTap,
-  }) {
-    return Card(
-      color: panel,
-      margin: const EdgeInsets.symmetric(vertical: 6),
-      child: ListTile(
-        leading: Icon(icon, color: gold),
-        title: Text(
-          title,
-          style: TextStyle(color: Colors.white),
-        ),
-        subtitle: subtitle == null
-            ? null
-            : Text(
-                subtitle,
-                style: TextStyle(color: Colors.white70),
-              ),
-        trailing: Icon(
-          Icons.chevron_left,
-          color: gold,
-        ),
-        onTap: onTap,
-      ),
-    );
-  }
-
-  Widget googleAccountTile() {
-    final linked = isGoogleLinked;
-
-    return Card(
-      color: panel,
-      margin: const EdgeInsets.symmetric(vertical: 6),
-      child: ListTile(
-        leading: Icon(
-          Icons.g_mobiledata,
-          color: gold,
-          size: 32,
-        ),
-        title: Text(
-          linked ? 'حساب Google مربوط' : 'ربط حساب Google',
-          style: TextStyle(color: Colors.white),
-        ),
-        subtitle: Text(
-          linked
-              ? 'يمكنك تسجيل الدخول باستخدام Google'
-              : 'اربط Gmail بحسابك الحالي دون إنشاء حساب جديد',
-          style: TextStyle(color: Colors.white70),
-        ),
-        trailing: linked
-            ? const Icon(
-                Icons.check_circle,
-                color: Colors.green,
-              )
-            : linkingGoogle
-                ? SizedBox(
-                    width: 20,
-                    height: 20,
-                    child: CircularProgressIndicator(
-                      color: gold,
-                      strokeWidth: 2,
-                    ),
-                  )
-                : Icon(
-                    Icons.link,
-                    color: gold,
-                  ),
-        onTap: linked || linkingGoogle
-            ? null
-            : linkGoogleAccount,
-      ),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final loggedIn = AuthService.isLoggedIn;
-
-    return ListView(
-      padding: const EdgeInsets.all(18),
-      children: [
-        const SizedBox(height: 25),
-        Icon(
-          Icons.account_circle,
-          color: gold,
-          size: 85,
-        ),
-        const SizedBox(height: 12),
-        Center(
-          child: Text(
-            appText('حسابي', 'My Account', 'Hesabım'),
-            style: TextStyle(
-              color: Colors.white,
-              fontSize: 25,
-              fontWeight: FontWeight.bold,
-            ),
-          ),
-        ),
-        const SizedBox(height: 25),
-
-        if (!loggedIn) ...[
-          Center(
-            child: Text(
-              appText('أهلاً بك في ShamTV', 'Welcome to ShamTV', 'ShamTV\'e hoş geldiniz'),
-              style: TextStyle(
-                color: Colors.white70,
-                fontSize: 16,
-              ),
-            ),
-          ),
-          const SizedBox(height: 20),
-          SizedBox(
-            height: 52,
-            child: FilledButton.icon(
-              style: FilledButton.styleFrom(
-                backgroundColor: gold,
-                foregroundColor: Colors.white,
-              ),
-              onPressed: openLogin,
-              icon: const Icon(Icons.login),
-              label: Text(
-                appText('تسجيل الدخول أو إنشاء حساب', 'Sign in or create an account', 'Giriş yap veya hesap oluştur'),
-                style: TextStyle(fontWeight: FontWeight.bold),
-              ),
-            ),
-          ),
-          const SizedBox(height: 15),
-          accountTile(icon: Icons.favorite_outline, title: appText('المفضلة', 'Favorites', 'Favoriler'), subtitle: appText('أفلامك ومسلسلاتك المحفوظة', 'Your saved movies and series', 'Kaydettiğiniz film ve diziler'),
-            onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const FavoritesPage()))),
-          accountTile(icon: Icons.history, title: appText('سجل المشاهدة', 'Watch History', 'İzleme Geçmişi'), subtitle: appText(appText('آخر ما شاهدته', 'What you watched recently', 'Son izledikleriniz'), 'What you watched recently', 'Son izledikleriniz'),
-            onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const WatchHistoryPage()))),
-          accountTile(icon: Icons.settings_outlined, title: appText('إعدادات التطبيق', 'App Settings', 'Uygulama Ayarları'), subtitle: appText('المشغل واللغة والشبكة والتخزين', 'Player, language, network and storage', 'Oynatıcı, dil, ağ ve depolama'),
-            onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const AppSettingsPage()))),
-          accountTile(icon: Icons.person_add_alt_1, title: appText('دعوة صديق', 'Invite a Friend', 'Arkadaşını Davet Et'), subtitle: appText('مشاركة رابط ShamTV', 'Share the ShamTV link', 'ShamTV bağlantısını paylaş'),
-            onTap: inviteFriend),
-          accountTile(icon: Icons.policy_outlined, title: appText('حقوق التطبيق والخصوصية', 'Copyright & Privacy', 'Telif Hakkı ve Gizlilik'),
-            onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const PrivacyPage()))),
-        ] else ...[
-          Card(
-            color: panel,
-            child: Padding(
-              padding: const EdgeInsets.all(18),
-              child: Column(
-                children: [
-                  Icon(
-                    Icons.account_circle,
-                    color: gold,
-                    size: 55,
-                  ),
-                  const SizedBox(height: 10),
-                  Text(
-                    AuthService.userEmail ?? 'مستخدم ShamTV',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      color: Colors.white,
-                      fontSize: 16,
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 14,
-                      vertical: 7,
-                    ),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFF493B25),
-                      borderRadius: BorderRadius.circular(20),
-                    ),
-                    child: Text(
-                      AuthService.isOwner
-                          ? appText('مالك التطبيق', 'App Owner', 'Uygulama Sahibi')
-                          : AuthService.isAdmin
-                              ? appText('مدير', 'Admin', 'Yönetici')
-                              : appText('مستخدم', 'User', 'Kullanıcı'),
-                      style: TextStyle(
-                        color: gold,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-
-          googleAccountTile(),
-
-          if (AuthService.isAdmin)
-            accountTile(
-              icon: Icons.admin_panel_settings,
-              title: appText('إدارة ShamTV', 'ShamTV Admin', 'ShamTV Yönetimi'),
-              subtitle: appText('إعدادات وأدوات الإدارة', 'Administration settings and tools', 'Yönetim ayarları ve araçları'),
-              onTap: () {
-                Navigator.push(
-                  context,
-                  MaterialPageRoute(
-                    builder: (_) => AdminPage(
-                      onPreviewChannel: (channel) async {
-                        final channelId = valueOf(channel['id']).trim();
-                        if (channelId.isEmpty) return;
-                        try {
-                          final loaded = await SupabaseService.getPlaybackServers(
-                            contentType: 'channel',
-                            contentId: channelId,
-                          );
-                          final servers = loaded
-                              .where((server) => server['is_active'] != false &&
-                                  _isPlayableChannelVideoServer(server))
-                              .map((server) => Map<String, dynamic>.from(server))
-                              .toList();
-                          if (servers.isEmpty && valueOf(channel['stream_url']).trim().isNotEmpty) {
-                            servers.add({'server_name': 'البث الأساسي', 'stream_url': valueOf(channel['stream_url']).trim(), 'is_active': true});
-                          }
-                          if (servers.isEmpty) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(content: Text('لا يوجد رابط تشغيل فعال لهذه القناة')),
-                            );
-                            return;
-                          }
-                          var selected = servers.indexWhere((server) =>
-                            valueOf(server['stream_url']).trim().isNotEmpty &&
-                            StreamSourceDetector.isDirectMediaUrl(valueOf(server['stream_url']).trim()));
-                          if (selected < 0) selected = 0;
-                          await Navigator.of(context).push(MaterialPageRoute(
-                            builder: (_) => ShamTVPlayerPage(
-                              url: valueOf(servers[selected]['stream_url']).trim(),
-                              title: valueOf(channel['name'], 'معاينة قناة'),
-                              servers: servers,
-                              initialServerIndex: selected,
-                              progressKey: 'channel-$channelId',
-                              contentType: 'channel',
-                              contentId: channelId,
-                              channelQueue: [Map<String, dynamic>.from(channel)],
-                              channelIndex: 0,
-                            ),
-                          ));
-                        } catch (error) {
-                          if (context.mounted) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              SnackBar(content: Text('تعذر فتح القناة: $error')),
-                            );
-                          }
-                        }
-                      },
-                      openImportPage: (url, title, onSourcesDetected) async {
-                        await Navigator.of(context).push(
-                          MaterialPageRoute(
-                            builder: (_) => ShamTVWebPage(
-                              url: url,
-                              title: title,
-                              onSourcesDetected: onSourcesDetected,
-                            ),
-                          ),
-                        );
-                      },
-                    ),
-                  ),
-                );
-              },
-            ),
-
-          accountTile(icon: Icons.favorite_outline, title: appText('المفضلة', 'Favorites', 'Favoriler'), subtitle: appText('أفلامك ومسلسلاتك المحفوظة', 'Your saved movies and series', 'Kaydettiğiniz film ve diziler'),
-            onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const FavoritesPage()))),
-          accountTile(icon: Icons.history, title: appText('سجل المشاهدة', 'Watch History', 'İzleme Geçmişi'), subtitle: appText(appText('آخر ما شاهدته', 'What you watched recently', 'Son izledikleriniz'), 'What you watched recently', 'Son izledikleriniz'),
-            onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const WatchHistoryPage()))),
-          accountTile(icon: Icons.settings_outlined, title: appText('إعدادات التطبيق', 'App Settings', 'Uygulama Ayarları'), subtitle: appText('المشغل واللغة والشبكة والتخزين', 'Player, language, network and storage', 'Oynatıcı, dil, ağ ve depolama'),
-            onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const AppSettingsPage()))),
-          accountTile(icon: Icons.person_add_alt_1, title: appText('دعوة صديق', 'Invite a Friend', 'Arkadaşını Davet Et'), subtitle: appText('مشاركة رابط ShamTV', 'Share the ShamTV link', 'ShamTV bağlantısını paylaş'),
-            onTap: inviteFriend),
-          accountTile(icon: Icons.policy_outlined, title: appText('حقوق التطبيق والخصوصية', 'Copyright & Privacy', 'Telif Hakkı ve Gizlilik'),
-            onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const PrivacyPage()))),
-
-          const SizedBox(height: 15),
-
-          SizedBox(
-            height: 50,
-            child: OutlinedButton.icon(
-              onPressed: loading ? null : logout,
-              style: OutlinedButton.styleFrom(
-                foregroundColor: gold,
-                side: BorderSide(color: gold),
-              ),
-              icon: loading
-                  ? SizedBox(
-                      width: 18,
-                      height: 18,
-                      child: CircularProgressIndicator(
-                        color: gold,
-                        strokeWidth: 2,
-                      ),
-                    )
-                  : const Icon(Icons.logout),
-              label: Text(appText('تسجيل الخروج', 'Sign out', 'Çıkış yap')),
-            ),
-          ),
-        ],
-      ],
-    );
-  }
-}
-
-
-class AppSettingsPage extends StatefulWidget {
-  const AppSettingsPage({super.key});
-  @override
-  State<AppSettingsPage> createState() => _AppSettingsPageState();
-}
-
-class _AppSettingsPageState extends State<AppSettingsPage> {
-  bool loading = true, wifiOnly = false, forceLandscape = false, busy = false;
-
-  Color get bg => AppTheme.sectionColor('settings', 'background');
-  Color get gold => AppTheme.sectionColor('settings', 'primary');
-  Color get panel => AppTheme.sectionColor('settings', 'panel');
-  Color get settingsText => AppTheme.sectionColor('settings', 'text');
-  Color get settingsSecondaryText => AppTheme.sectionColor('settings', 'secondaryText');
-  Color get settingsButton => AppTheme.sectionColor('settings', 'button');
-  Color get settingsBorder => AppTheme.sectionColor('settings', 'border');
-  bool swipeSidebarEnabled = true;
-  bool showEpisodeImages = true;
-  String language = 'ar';
-  double sidebarWidth = 110;
-  double sidebarButtonSize = 42;
-  double sidebarButtonX = 2;
-  double sidebarButtonY = 2;
-  double packageFontSize = 11;
-  double sectionFontSize = 12;
-  double packageIconSize = 15;
-  double packageItemHeight = 38;
-
-  @override
-  void initState() {
-    super.initState();
-    AppTheme.revision.addListener(_onThemeChanged);
-    _load();
-  }
-
-  void _onThemeChanged() {
-    if (mounted) setState(() {});
-  }
-
-  @override
-  void dispose() {
-    AppTheme.revision.removeListener(_onThemeChanged);
-    super.dispose();
-  }
-
-  Future<void> _load() async {
-    final prefs = await SharedPreferences.getInstance();
-    if (!mounted) return;
-    setState(() {
-      wifiOnly = prefs.getBool('shamtv_wifi_only') ?? false;
-      forceLandscape = prefs.getBool('shamtv_force_landscape') ?? false;
-      language = prefs.getString('shamtv_language') ?? 'ar';
-      sidebarWidth = (prefs.getDouble('shamtv_catalog_sidebar_width') ?? 110).clamp(90, 160).toDouble();
-      sidebarButtonSize = (prefs.getDouble('shamtv_catalog_sidebar_button') ?? 42).clamp(34, 56).toDouble();
-      sidebarButtonX = (prefs.getDouble('shamtv_catalog_button_x') ?? 2).clamp(0, 100).toDouble();
-      sidebarButtonY = (prefs.getDouble('shamtv_catalog_button_y') ?? 2).clamp(0, 100).toDouble();
-      packageFontSize = (prefs.getDouble('shamtv_catalog_package_font') ?? 11).clamp(9, 15).toDouble();
-      sectionFontSize = (prefs.getDouble('shamtv_catalog_section_font') ?? 12).clamp(10, 16).toDouble();
-      packageIconSize = (prefs.getDouble('shamtv_catalog_package_icon') ?? 15).clamp(12, 22).toDouble();
-      packageItemHeight = (prefs.getDouble('shamtv_catalog_package_height') ?? 38).clamp(30, 60).toDouble();
-      swipeSidebarEnabled = prefs.getBool('shamtv_swipe_packages_sidebar') ?? true;
-      showEpisodeImages = prefs.getBool('shamtv_episode_images') ?? true;
-      loading = false;
-    });
-  }
-
-  Future<void> _setSwipeSidebar(bool value) async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setBool('shamtv_swipe_packages_sidebar', value);
-    if (mounted) setState(() => swipeSidebarEnabled = value);
-    appSettingsRefreshNotifier.value++;
-  }
-
-  Future<void> _saveSidebarSetting(String key, double value) async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setDouble(key, value);
-    appSettingsRefreshNotifier.value++;
-  }
-
-  Future<void> _setWifiOnly(bool value) async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setBool('shamtv_wifi_only', value);
-    if (mounted) setState(() => wifiOnly = value);
-  }
-
-  Future<void> _setForceLandscape(bool value) async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setBool('shamtv_force_landscape', value);
-    await applyAppOrientationPolicy(value);
-    if (mounted) setState(() => forceLandscape = value);
-  }
-
-  Future<void> _setLanguage(String? value) async {
-    if (value == null) return;
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString('shamtv_language', value);
-    appLocaleNotifier.value = Locale(value);
-    if (mounted) setState(() => language = value);
-    appSettingsRefreshNotifier.value++;
-  }
-
-  Future<void> _clearStorage() async {
-    setState(() => busy = true);
-    try {
-      PaintingBinding.instance.imageCache.clear();
-      PaintingBinding.instance.imageCache.clearLiveImages();
-      final temp = await getTemporaryDirectory();
-      if (await temp.exists()) {
-        for (final entity in temp.listSync()) {
-          try { await entity.delete(recursive: true); } catch (_) {}
-        }
-      }
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('تم مسح الملفات المؤقتة وذاكرة الصور')));
-    } catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('تعذر مسح التخزين: $e')));
-    } finally {
-      if (mounted) setState(() => busy = false);
-    }
-  }
-
-  Future<void> _clearHistory() async {
-    final confirm = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        backgroundColor: panel,
-        title: Text('مسح سجل المشاهدة بالكامل؟', style: TextStyle(color: gold)),
-        content: Text('سيتم حذف سجل المشاهدة من هذا الجهاز والحساب السحابي.', style: TextStyle(color: settingsSecondaryText)),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('إلغاء')),
-          TextButton(onPressed: () => Navigator.pop(context, true), child: const Text('مسح السجل', style: TextStyle(color: Colors.redAccent))),
-        ],
-      ),
-    );
-    if (confirm != true) return;
-    await ShamTVLocalStore.clearHistory();
-    try {
-      await ShamTVCloudService.clearCollection(profileId: ShamTVLocalStore.activeProfileId, collection: 'history');
     } catch (_) {}
-    localProfileRefreshNotifier.value++;
-    if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تم مسح سجل المشاهدة بالكامل')));
+    if (!mounted) return;
+    try {
+      await AndroidIntent(action:'android.intent.action.SEND',type:'text/plain',
+        arguments:{'android.intent.extra.TEXT':'جرّب تطبيق SHAM TV: $link'}).launch();
+    } catch (e) { if (mounted) showMessage('تعذر فتح المشاركة: $e'); }
   }
 
   int _compareVersions(String current, String latest) {
@@ -3307,19 +2869,6 @@ class _AppSettingsPageState extends State<AppSettingsPage> {
     return 0;
   }
 
-
-  Future<void> _refreshChannels() async {
-    setState(() => busy = true);
-    try {
-      await SupabaseService.getChannels();
-      channelRefreshNotifier.value++;
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تم تحديث قائمة القنوات')));
-    } catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('تعذر تحديث القنوات: $e')));
-    } finally {
-      if (mounted) setState(() => busy = false);
-    }
-  }
 
   Future<void> _downloadAndInstallUpdate(String apkUrl) async {
     if (!mounted) return;
@@ -3522,6 +3071,483 @@ class _AppSettingsPageState extends State<AppSettingsPage> {
     }
   }
 
+  Widget accountTile({
+    required IconData icon,
+    required String title,
+    String? subtitle,
+    VoidCallback? onTap,
+  }) {
+    return Card(
+      color: panel,
+      margin: const EdgeInsets.symmetric(vertical: 6),
+      child: ListTile(
+        leading: Icon(icon, color: gold),
+        title: Text(
+          title,
+          style: TextStyle(color: Colors.white),
+        ),
+        subtitle: subtitle == null
+            ? null
+            : Text(
+                subtitle,
+                style: TextStyle(color: Colors.white70),
+              ),
+        trailing: Icon(
+          Icons.chevron_left,
+          color: gold,
+        ),
+        onTap: onTap,
+      ),
+    );
+  }
+
+  Widget googleAccountTile() {
+    final linked = isGoogleLinked;
+
+    return Card(
+      color: panel,
+      margin: const EdgeInsets.symmetric(vertical: 6),
+      child: ListTile(
+        leading: Icon(
+          Icons.g_mobiledata,
+          color: gold,
+          size: 32,
+        ),
+        title: Text(
+          linked ? 'حساب Google مربوط' : 'ربط حساب Google',
+          style: TextStyle(color: Colors.white),
+        ),
+        subtitle: Text(
+          linked
+              ? 'يمكنك تسجيل الدخول باستخدام Google'
+              : 'اربط Gmail بحسابك الحالي دون إنشاء حساب جديد',
+          style: TextStyle(color: Colors.white70),
+        ),
+        trailing: linked
+            ? const Icon(
+                Icons.check_circle,
+                color: Colors.green,
+              )
+            : linkingGoogle
+                ? SizedBox(
+                    width: 20,
+                    height: 20,
+                    child: CircularProgressIndicator(
+                      color: gold,
+                      strokeWidth: 2,
+                    ),
+                  )
+                : Icon(
+                    Icons.link,
+                    color: gold,
+                  ),
+        onTap: linked || linkingGoogle
+            ? null
+            : linkGoogleAccount,
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final loggedIn = AuthService.isLoggedIn;
+
+    return ListView(
+      padding: const EdgeInsets.all(18),
+      children: [
+        const SizedBox(height: 25),
+        Icon(
+          Icons.account_circle,
+          color: gold,
+          size: 85,
+        ),
+        const SizedBox(height: 12),
+        Center(
+          child: Text(
+            appText('حسابي', 'My Account', 'Hesabım'),
+            style: TextStyle(
+              color: Colors.white,
+              fontSize: 25,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+        ),
+        const SizedBox(height: 25),
+
+        if (!loggedIn) ...[
+          Center(
+            child: Text(
+              appText('أهلاً بك في ShamTV', 'Welcome to ShamTV', 'ShamTV\'e hoş geldiniz'),
+              style: TextStyle(
+                color: Colors.white70,
+                fontSize: 16,
+              ),
+            ),
+          ),
+          const SizedBox(height: 20),
+          SizedBox(
+            height: 52,
+            child: FilledButton.icon(
+              style: FilledButton.styleFrom(
+                backgroundColor: gold,
+                foregroundColor: Colors.white,
+              ),
+              onPressed: openLogin,
+              icon: const Icon(Icons.login),
+              label: Text(
+                appText('تسجيل الدخول أو إنشاء حساب', 'Sign in or create an account', 'Giriş yap veya hesap oluştur'),
+                style: TextStyle(fontWeight: FontWeight.bold),
+              ),
+            ),
+          ),
+          const SizedBox(height: 15),
+          accountTile(icon: Icons.favorite_outline, title: appText('المفضلة', 'Favorites', 'Favoriler'), subtitle: appText('أفلامك ومسلسلاتك المحفوظة', 'Your saved movies and series', 'Kaydettiğiniz film ve diziler'),
+            onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const FavoritesPage()))),
+          accountTile(icon: Icons.history, title: appText('سجل المشاهدة', 'Watch History', 'İzleme Geçmişi'), subtitle: appText(appText('آخر ما شاهدته', 'What you watched recently', 'Son izledikleriniz'), 'What you watched recently', 'Son izledikleriniz'),
+            onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const WatchHistoryPage()))),
+          accountTile(icon: Icons.settings_outlined, title: appText('إعدادات التطبيق', 'App Settings', 'Uygulama Ayarları'), subtitle: appText('اللغة والشبكة والتخزين', 'Language, network and storage', 'Dil, ağ ve depolama'),
+            onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const AppSettingsPage()))),
+          accountTile(icon: Icons.language, title: appText('الموقع الرسمي', 'Official Website', 'Resmi Web Sitesi'), subtitle: 'app.shamtv.workers.dev',
+            onTap: () => _openPublicLink(shamWebsiteUrl)),
+          accountTile(icon: Icons.send_outlined, title: appText('قناة التلغرام', 'Telegram Channel', 'Telegram Kanalı'), subtitle: '@SHAMTVPLUS',
+            onTap: () => _openPublicLink(shamTelegramUrl)),
+          accountTile(icon: Icons.system_update_alt, title: appText('البحث عن تحديث للتطبيق', 'Check for App Updates', 'Uygulama Güncellemelerini Kontrol Et'),
+            subtitle: busy ? appText('جارٍ التحقق…','Checking…','Kontrol ediliyor…') : appText('التحقق من وجود إصدار جديد','Check whether a new version is available','Yeni sürüm olup olmadığını kontrol et'),
+            onTap: busy ? null : _checkForUpdate),
+          accountTile(icon: Icons.person_add_alt_1, title: appText('دعوة صديق', 'Invite a Friend', 'Arkadaşını Davet Et'), subtitle: appText('مشاركة رابط ShamTV', 'Share the ShamTV link', 'ShamTV bağlantısını paylaş'),
+            onTap: inviteFriend),
+          accountTile(icon: Icons.policy_outlined, title: appText('حقوق التطبيق والخصوصية', 'Copyright & Privacy', 'Telif Hakkı ve Gizlilik'),
+            onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const PrivacyPage()))),
+        ] else ...[
+          Card(
+            color: panel,
+            child: Padding(
+              padding: const EdgeInsets.all(18),
+              child: Column(
+                children: [
+                  Icon(
+                    Icons.account_circle,
+                    color: gold,
+                    size: 55,
+                  ),
+                  const SizedBox(height: 10),
+                  Text(
+                    AuthService.userEmail ?? 'مستخدم ShamTV',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontSize: 16,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 7,
+                    ),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF493B25),
+                      borderRadius: BorderRadius.circular(20),
+                    ),
+                    child: Text(
+                      AuthService.isOwner
+                          ? appText('مالك التطبيق', 'App Owner', 'Uygulama Sahibi')
+                          : AuthService.isAdmin
+                              ? appText('مدير', 'Admin', 'Yönetici')
+                              : appText('مستخدم', 'User', 'Kullanıcı'),
+                      style: TextStyle(
+                        color: gold,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+
+          googleAccountTile(),
+
+          if (AuthService.isAdmin)
+            accountTile(
+              icon: Icons.admin_panel_settings,
+              title: appText('إدارة ShamTV', 'ShamTV Admin', 'ShamTV Yönetimi'),
+              subtitle: appText('إعدادات وأدوات الإدارة', 'Administration settings and tools', 'Yönetim ayarları ve araçları'),
+              onTap: () {
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => AdminPage(
+                      onPreviewChannel: (channel) async {
+                        final channelId = valueOf(channel['id']).trim();
+                        if (channelId.isEmpty) return;
+                        try {
+                          final loaded = await SupabaseService.getPlaybackServers(
+                            contentType: 'channel',
+                            contentId: channelId,
+                          );
+                          final servers = loaded
+                              .where((server) => server['is_active'] != false &&
+                                  _isPlayableChannelVideoServer(server))
+                              .map((server) => Map<String, dynamic>.from(server))
+                              .toList();
+                          if (servers.isEmpty && valueOf(channel['stream_url']).trim().isNotEmpty) {
+                            servers.add({'server_name': 'البث الأساسي', 'stream_url': valueOf(channel['stream_url']).trim(), 'is_active': true});
+                          }
+                          if (servers.isEmpty) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(content: Text('لا يوجد رابط تشغيل فعال لهذه القناة')),
+                            );
+                            return;
+                          }
+                          var selected = servers.indexWhere((server) =>
+                            valueOf(server['stream_url']).trim().isNotEmpty &&
+                            StreamSourceDetector.isDirectMediaUrl(valueOf(server['stream_url']).trim()));
+                          if (selected < 0) selected = 0;
+                          await Navigator.of(context).push(MaterialPageRoute(
+                            builder: (_) => ShamTVPlayerPage(
+                              url: valueOf(servers[selected]['stream_url']).trim(),
+                              title: valueOf(channel['name'], 'معاينة قناة'),
+                              servers: servers,
+                              initialServerIndex: selected,
+                              progressKey: 'channel-$channelId',
+                              contentType: 'channel',
+                              contentId: channelId,
+                              channelQueue: [Map<String, dynamic>.from(channel)],
+                              channelIndex: 0,
+                            ),
+                          ));
+                        } catch (error) {
+                          if (context.mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(content: Text('تعذر فتح القناة: $error')),
+                            );
+                          }
+                        }
+                      },
+                      openImportPage: (url, title, onSourcesDetected) async {
+                        await Navigator.of(context).push(
+                          MaterialPageRoute(
+                            builder: (_) => ShamTVWebPage(
+                              url: url,
+                              title: title,
+                              onSourcesDetected: onSourcesDetected,
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                );
+              },
+            ),
+
+          accountTile(icon: Icons.favorite_outline, title: appText('المفضلة', 'Favorites', 'Favoriler'), subtitle: appText('أفلامك ومسلسلاتك المحفوظة', 'Your saved movies and series', 'Kaydettiğiniz film ve diziler'),
+            onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const FavoritesPage()))),
+          accountTile(icon: Icons.history, title: appText('سجل المشاهدة', 'Watch History', 'İzleme Geçmişi'), subtitle: appText(appText('آخر ما شاهدته', 'What you watched recently', 'Son izledikleriniz'), 'What you watched recently', 'Son izledikleriniz'),
+            onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const WatchHistoryPage()))),
+          accountTile(icon: Icons.settings_outlined, title: appText('إعدادات التطبيق', 'App Settings', 'Uygulama Ayarları'), subtitle: appText('اللغة والشبكة والتخزين', 'Language, network and storage', 'Dil, ağ ve depolama'),
+            onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const AppSettingsPage()))),
+          accountTile(icon: Icons.language, title: appText('الموقع الرسمي', 'Official Website', 'Resmi Web Sitesi'), subtitle: 'app.shamtv.workers.dev',
+            onTap: () => _openPublicLink(shamWebsiteUrl)),
+          accountTile(icon: Icons.send_outlined, title: appText('قناة التلغرام', 'Telegram Channel', 'Telegram Kanalı'), subtitle: '@SHAMTVPLUS',
+            onTap: () => _openPublicLink(shamTelegramUrl)),
+          accountTile(icon: Icons.system_update_alt, title: appText('البحث عن تحديث للتطبيق', 'Check for App Updates', 'Uygulama Güncellemelerini Kontrol Et'),
+            subtitle: busy ? appText('جارٍ التحقق…','Checking…','Kontrol ediliyor…') : appText('التحقق من وجود إصدار جديد','Check whether a new version is available','Yeni sürüm olup olmadığını kontrol et'),
+            onTap: busy ? null : _checkForUpdate),
+          accountTile(icon: Icons.person_add_alt_1, title: appText('دعوة صديق', 'Invite a Friend', 'Arkadaşını Davet Et'), subtitle: appText('مشاركة رابط ShamTV', 'Share the ShamTV link', 'ShamTV bağlantısını paylaş'),
+            onTap: inviteFriend),
+          accountTile(icon: Icons.policy_outlined, title: appText('حقوق التطبيق والخصوصية', 'Copyright & Privacy', 'Telif Hakkı ve Gizlilik'),
+            onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const PrivacyPage()))),
+
+          const SizedBox(height: 15),
+
+          SizedBox(
+            height: 50,
+            child: OutlinedButton.icon(
+              onPressed: loading ? null : logout,
+              style: OutlinedButton.styleFrom(
+                foregroundColor: gold,
+                side: BorderSide(color: gold),
+              ),
+              icon: loading
+                  ? SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(
+                        color: gold,
+                        strokeWidth: 2,
+                      ),
+                    )
+                  : const Icon(Icons.logout),
+              label: Text(appText('تسجيل الخروج', 'Sign out', 'Çıkış yap')),
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+
+class AppSettingsPage extends StatefulWidget {
+  const AppSettingsPage({super.key});
+  @override
+  State<AppSettingsPage> createState() => _AppSettingsPageState();
+}
+
+class _AppSettingsPageState extends State<AppSettingsPage> {
+  bool loading = true, wifiOnly = false, forceLandscape = false, busy = false;
+
+  Color get bg => AppTheme.sectionColor('settings', 'background');
+  Color get gold => AppTheme.sectionColor('settings', 'primary');
+  Color get panel => AppTheme.sectionColor('settings', 'panel');
+  Color get settingsText => AppTheme.sectionColor('settings', 'text');
+  Color get settingsSecondaryText => AppTheme.sectionColor('settings', 'secondaryText');
+  Color get settingsButton => AppTheme.sectionColor('settings', 'button');
+  Color get settingsBorder => AppTheme.sectionColor('settings', 'border');
+  bool swipeSidebarEnabled = true;
+  bool showEpisodeImages = true;
+  String language = 'ar';
+  double sidebarWidth = 110;
+  double sidebarButtonSize = 42;
+  double sidebarButtonX = 2;
+  double sidebarButtonY = 2;
+  double packageFontSize = 11;
+  double sectionFontSize = 12;
+  double packageIconSize = 15;
+  double packageItemHeight = 38;
+
+  @override
+  void initState() {
+    super.initState();
+    AppTheme.revision.addListener(_onThemeChanged);
+    _load();
+  }
+
+  void _onThemeChanged() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void dispose() {
+    AppTheme.revision.removeListener(_onThemeChanged);
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    final prefs = await SharedPreferences.getInstance();
+    if (!mounted) return;
+    setState(() {
+      wifiOnly = prefs.getBool('shamtv_wifi_only') ?? false;
+      forceLandscape = prefs.getBool('shamtv_force_landscape') ?? false;
+      language = prefs.getString('shamtv_language') ?? 'ar';
+      sidebarWidth = (prefs.getDouble('shamtv_catalog_sidebar_width') ?? 110).clamp(90, 160).toDouble();
+      sidebarButtonSize = (prefs.getDouble('shamtv_catalog_sidebar_button') ?? 42).clamp(34, 56).toDouble();
+      sidebarButtonX = (prefs.getDouble('shamtv_catalog_button_x') ?? 2).clamp(0, 100).toDouble();
+      sidebarButtonY = (prefs.getDouble('shamtv_catalog_button_y') ?? 2).clamp(0, 100).toDouble();
+      packageFontSize = (prefs.getDouble('shamtv_catalog_package_font') ?? 11).clamp(9, 15).toDouble();
+      sectionFontSize = (prefs.getDouble('shamtv_catalog_section_font') ?? 12).clamp(10, 16).toDouble();
+      packageIconSize = (prefs.getDouble('shamtv_catalog_package_icon') ?? 15).clamp(12, 22).toDouble();
+      packageItemHeight = (prefs.getDouble('shamtv_catalog_package_height') ?? 38).clamp(30, 60).toDouble();
+      swipeSidebarEnabled = prefs.getBool('shamtv_swipe_packages_sidebar') ?? true;
+      showEpisodeImages = prefs.getBool('shamtv_episode_images') ?? true;
+      loading = false;
+    });
+  }
+
+  Future<void> _setSwipeSidebar(bool value) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool('shamtv_swipe_packages_sidebar', value);
+    if (mounted) setState(() => swipeSidebarEnabled = value);
+    appSettingsRefreshNotifier.value++;
+  }
+
+  Future<void> _saveSidebarSetting(String key, double value) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setDouble(key, value);
+    appSettingsRefreshNotifier.value++;
+  }
+
+  Future<void> _setWifiOnly(bool value) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool('shamtv_wifi_only', value);
+    if (mounted) setState(() => wifiOnly = value);
+  }
+
+  Future<void> _setForceLandscape(bool value) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool('shamtv_force_landscape', value);
+    await applyAppOrientationPolicy(value);
+    if (mounted) setState(() => forceLandscape = value);
+  }
+
+  Future<void> _setLanguage(String? value) async {
+    if (value == null) return;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('shamtv_language', value);
+    appLocaleNotifier.value = Locale(value);
+    if (mounted) setState(() => language = value);
+    appSettingsRefreshNotifier.value++;
+  }
+
+  Future<void> _clearStorage() async {
+    setState(() => busy = true);
+    try {
+      PaintingBinding.instance.imageCache.clear();
+      PaintingBinding.instance.imageCache.clearLiveImages();
+      final temp = await getTemporaryDirectory();
+      if (await temp.exists()) {
+        for (final entity in temp.listSync()) {
+          try { await entity.delete(recursive: true); } catch (_) {}
+        }
+      }
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('تم مسح الملفات المؤقتة وذاكرة الصور')));
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('تعذر مسح التخزين: $e')));
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  Future<void> _clearHistory() async {
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        backgroundColor: panel,
+        title: Text('مسح سجل المشاهدة بالكامل؟', style: TextStyle(color: gold)),
+        content: Text('سيتم حذف سجل المشاهدة من هذا الجهاز والحساب السحابي.', style: TextStyle(color: settingsSecondaryText)),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('إلغاء')),
+          TextButton(onPressed: () => Navigator.pop(context, true), child: const Text('مسح السجل', style: TextStyle(color: Colors.redAccent))),
+        ],
+      ),
+    );
+    if (confirm != true) return;
+    await ShamTVLocalStore.clearHistory();
+    try {
+      await ShamTVCloudService.clearCollection(profileId: ShamTVLocalStore.activeProfileId, collection: 'history');
+    } catch (_) {}
+    localProfileRefreshNotifier.value++;
+    if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تم مسح سجل المشاهدة بالكامل')));
+  }
+
+
+
+  Future<void> _refreshChannels() async {
+    setState(() => busy = true);
+    try {
+      await SupabaseService.getChannels();
+      channelRefreshNotifier.value++;
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تم تحديث قائمة القنوات')));
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('تعذر تحديث القنوات: $e')));
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
   Widget _sidebarSlider({
     required String title,
     required double value,
@@ -3655,14 +3681,9 @@ class _AppSettingsPageState extends State<AppSettingsPage> {
               onChanged: _setForceLandscape,
             ),
           ),
-          _tile(Icons.ondemand_video_outlined, appText('إعدادات المشغل', 'Player Settings', 'Oynatıcı Ayarları'),
-            appText('التحكم بالصوت وشريط المعلومات والتنقل بين القنوات', 'Volume, channel information and channel navigation', 'Ses, kanal bilgisi ve kanal gezinme'), () {
-              Navigator.push(context, MaterialPageRoute(builder: (_) => const ShamTVPlayerSettingsPage()));
-            }),
           _tile(Icons.cleaning_services_outlined, appText('مسح التخزين المؤقت', 'Clear Cache', 'Önbelleği Temizle'), appText('مسح الملفات المؤقتة وذاكرة الصور فقط', 'Clear temporary files and image cache only', 'Yalnızca geçici dosyaları ve görsel önbelleğini temizle'), _clearStorage),
           _tile(Icons.history, appText('مسح السجل بالكامل', 'Clear Watch History', 'İzleme Geçmişini Temizle'), appText('حذف سجل المشاهدة من الجهاز والحساب', 'Delete watch history from this device and account', 'İzleme geçmişini cihazdan ve hesaptan sil'), _clearHistory),
           _tile(Icons.refresh, appText('تحديث قائمة القنوات', 'Refresh Channel List', 'Kanal Listesini Yenile'), appText('جلب أحدث القنوات المنشورة', 'Fetch the latest published channels', 'En yeni yayınlanan kanalları getir'), _refreshChannels),
-          _tile(Icons.system_update_alt, appText('البحث عن تحديث للتطبيق', 'Check for App Updates', 'Uygulama Güncellemelerini Kontrol Et'), appText('التحقق من وجود إصدار جديد', 'Check whether a new version is available', 'Yeni sürüm olup olmadığını kontrol et'), _checkForUpdate),
           if (busy) Padding(padding: EdgeInsets.all(16), child: Center(child: CircularProgressIndicator(color: gold))),
         ]),
       ),
@@ -4207,7 +4228,7 @@ class _DetailsPageState extends State<DetailsPage> {
       return;
     }
 
-    const selectedPlayer = 'internal';
+    final selectedPlayer = AppTheme.playerOptions['preferredPlayer'] as String;
     if (selectedPlayer == 'internal') {
       await _startPlayback(
         servers.first['stream_url'].toString(),
@@ -4407,7 +4428,7 @@ class _DetailsPageState extends State<DetailsPage> {
       }
       return;
     }
-    const selectedPlayer = 'internal';
+    final selectedPlayer = AppTheme.playerOptions['preferredPlayer'] as String;
     if (!mounted) return;
     if (selectedPlayer == 'internal') {
       Navigator.push(context, MaterialPageRoute(
@@ -4908,133 +4929,6 @@ class SeasonEpisodesPage extends StatelessWidget {
             );
           },
         ),
-      ),
-    );
-  }
-}
-
-const String _playerPreferenceKey = 'shamtv_player_preference';
-
-class ShamTVPlayerSettingsPage extends StatefulWidget {
-  const ShamTVPlayerSettingsPage({super.key});
-
-  @override
-  State<ShamTVPlayerSettingsPage> createState() => _ShamTVPlayerSettingsPageState();
-}
-
-class _ShamTVPlayerSettingsPageState extends State<ShamTVPlayerSettingsPage> {
-  String selectedPlayer = 'internal';
-  bool loading = true;
-  bool volumeGesture = true;
-  bool liveInfo = true;
-  bool liveQuickNav = true;
-  int liveInfoSeconds = 3;
-
-  Color get bg => AppTheme.sectionColor('settings', 'background');
-  Color get gold => AppTheme.sectionColor('settings', 'primary');
-  Color get panel => AppTheme.sectionColor('settings', 'panel');
-  Color get settingsText => AppTheme.sectionColor('settings', 'text');
-  Color get settingsSecondaryText => AppTheme.sectionColor('settings', 'secondaryText');
-
-  @override
-  void initState() {
-    super.initState();
-    AppTheme.revision.addListener(_onThemeChanged);
-    _load();
-  }
-
-  void _onThemeChanged() {
-    if (mounted) setState(() {});
-  }
-
-  @override
-  void dispose() {
-    AppTheme.revision.removeListener(_onThemeChanged);
-    super.dispose();
-  }
-
-  Future<void> _load() async {
-    final prefs = await SharedPreferences.getInstance();
-    if (!mounted) return;
-    setState(() {
-      selectedPlayer = prefs.getString(_playerPreferenceKey) ?? 'internal';
-      volumeGesture = prefs.getBool('shamtv_player_volume_gesture') ?? true;
-      liveInfo = prefs.getBool('shamtv_player_live_info') ?? true;
-      liveQuickNav = prefs.getBool('shamtv_player_live_quick_nav') ?? true;
-      liveInfoSeconds = (prefs.getInt('shamtv_player_live_info_seconds') ?? 3).clamp(1, 10).toInt();
-      loading = false;
-    });
-  }
-
-  Future<void> _save(String value) async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(_playerPreferenceKey, value);
-    if (!mounted) return;
-    setState(() => selectedPlayer = value);
-    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تم حفظ اختيار المشغل')));
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Directionality(
-      textDirection: appLocaleNotifier.value.languageCode == 'ar' ? TextDirection.rtl : TextDirection.ltr,
-      child: Scaffold(
-        backgroundColor: bg,
-        appBar: AppBar(backgroundColor: bg, title: Text(appText('إعدادات المشغل', 'Player Settings', 'Oynatıcı Ayarları'), style: TextStyle(color: settingsText))),
-        body: loading
-            ? Center(child: CircularProgressIndicator(color: gold))
-            : ListView(
-                padding: const EdgeInsets.all(16),
-                children: [
-                  Text(appText('اختر المشغل الافتراضي لجميع الأفلام والحلقات والقنوات', 'Choose the default player for movies, episodes and channels', 'Film, bölüm ve kanallar için varsayılan oynatıcıyı seçin'), style: TextStyle(color: settingsSecondaryText)),
-                  const SizedBox(height: 14),
-                  _playerOption('internal', 'المشغل الداخلي', 'تشغيل داخل تطبيق ShamTV', Icons.smart_display),
-                  _playerOption('vlc', 'VLC', 'يتطلب تثبيت تطبيق VLC', Icons.play_circle),
-                  _playerOption('mx', 'MX Player', 'يتطلب تثبيت تطبيق MX Player', Icons.ondemand_video),
-                  SwitchListTile(title: const Text('التحكم بالصوت بالسحب على اليمين'), value: volumeGesture,
-                    onChanged: (value) async {
-                      final prefs = await SharedPreferences.getInstance();
-                      await prefs.setBool('shamtv_player_volume_gesture', value);
-                      if (mounted) setState(() => volumeGesture = value);
-                    }),
-                  SwitchListTile(title: const Text('شريط معلومات البث المباشر'), value: liveInfo,
-                    onChanged: (value) async {
-                      final prefs = await SharedPreferences.getInstance();
-                      await prefs.setBool('shamtv_player_live_info', value);
-                      if (mounted) setState(() => liveInfo = value);
-                    }),
-                  SwitchListTile(
-                    title: Text(appText('إظهار أزرار التنقل بين القنوات', 'Show channel navigation buttons', 'Kanal gezinme düğmelerini göster'), style: TextStyle(color: settingsText)),
-                    value: liveQuickNav, activeColor: gold,
-                    onChanged: (value) async {
-                      final prefs = await SharedPreferences.getInstance();
-                      await prefs.setBool('shamtv_player_live_quick_nav', value);
-                      if (mounted) setState(() => liveQuickNav = value);
-                    }),
-                  if (liveInfo) ListTile(title: Text('مدة ظهور الشريط: $liveInfoSeconds ثانية'),
-                    subtitle: Slider(value: liveInfoSeconds.toDouble(), min: 1, max: 10, divisions: 9,
-                      onChanged: (value) => setState(() => liveInfoSeconds = value.round()),
-                      onChangeEnd: (value) async {
-                        final prefs = await SharedPreferences.getInstance();
-                        await prefs.setInt('shamtv_player_live_info_seconds', value.round());
-                      })),
-                ],
-              ),
-      ),
-    );
-  }
-
-  Widget _playerOption(String value, String title, String subtitle, IconData icon) {
-    return Card(
-      color: panel,
-      child: RadioListTile<String>(
-        value: value,
-        groupValue: selectedPlayer,
-        activeColor: gold,
-        secondary: Icon(icon, color: gold),
-        title: Text(title, style: TextStyle(color: settingsText)),
-        subtitle: Text(subtitle, style: TextStyle(color: settingsSecondaryText)),
-        onChanged: (next) { if (next != null) _save(next); },
       ),
     );
   }
@@ -6294,6 +6188,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
     _positionSubscription = player.stream.position.listen(_saveProgressAtPosition);
     _tracksSubscription = player.stream.tracks.listen(_handleDashTracks);
     unawaited(_loadPlaybackWelcome());
+    AppTheme.revision.addListener(_onPlayerThemeChanged);
     unawaited(_loadPlayerOverlayPreferences());
     unawaited(_loadChannelListSettings());
     unawaited(_loadLiveFavorites());
@@ -9209,15 +9104,19 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
 
 
   Future<void> _loadPlayerOverlayPreferences() async {
-    final prefs = await SharedPreferences.getInstance();
     if (!mounted) return;
+    final values = AppTheme.playerOptions;
     setState(() {
-      _volumeGestureEnabled = prefs.getBool('shamtv_player_volume_gesture') ?? true;
-      _liveInfoEnabled = prefs.getBool('shamtv_player_live_info') ?? true;
-      _liveQuickNavEnabled = prefs.getBool('shamtv_player_live_quick_nav') ?? true;
-      _liveInfoSeconds = (prefs.getInt('shamtv_player_live_info_seconds') ?? 3).clamp(1, 10).toInt();
+      _volumeGestureEnabled = values['volumeGesture'] == true;
+      _liveInfoEnabled = values['liveInfo'] == true;
+      _liveQuickNavEnabled = values['liveQuickNav'] == true;
+      _liveInfoSeconds = values['liveInfoSeconds'] as int;
+      if (!_volumeGestureEnabled) _volumeIndicatorVisible = false;
+      if (!_liveInfoEnabled) _liveInfoVisible = false;
+      if (!_liveQuickNavEnabled) _liveQuickNavExpanded = false;
     });
   }
+  void _onPlayerThemeChanged() { unawaited(_loadPlayerOverlayPreferences()); }
 
   void _beginVolumeDrag(DragStartDetails details) {
     _volumeDragActive = _volumeGestureEnabled && !controlsLocked && !_welcomeVisible &&
@@ -9258,14 +9157,14 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
   Widget _volumeIndicator() => IgnorePointer(
     child: Container(
       width: 42, padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 6),
-      decoration: BoxDecoration(color: const Color(0xE6141414), borderRadius: BorderRadius.circular(12)),
+      decoration: BoxDecoration(color: AppTheme.color('player_volumeBackground').withOpacity(.90), borderRadius: BorderRadius.circular(12)),
       child: Column(mainAxisSize: MainAxisSize.min, children: [
-        Icon(_gestureVolume == 0 ? Icons.volume_off : Icons.volume_up, color: Colors.white, size: 22),
+        Icon(_gestureVolume == 0 ? Icons.volume_off : Icons.volume_up, color: AppTheme.color('player_volumeIcon'), size: 22),
         const SizedBox(height: 6),
-        Text('${_gestureVolume.round()}%', style: const TextStyle(color: Colors.white, fontSize: 11)),
+        Text('${_gestureVolume.round()}%', style: TextStyle(color: AppTheme.color('player_volumeText'), fontSize: 11)),
         const SizedBox(height: 8),
         SizedBox(height: 76, width: 6, child: RotatedBox(quarterTurns: 3,
-          child: LinearProgressIndicator(value: _gestureVolume / 100, color: Colors.white, backgroundColor: Colors.white24))),
+          child: LinearProgressIndicator(value: _gestureVolume / 100, color: AppTheme.color('player_volumeProgress'), backgroundColor: AppTheme.color('player_volumeTrack').withOpacity(.24)))),
       ]),
     ),
   );
@@ -9304,7 +9203,9 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
       expanded: _liveQuickNavExpanded,
       canPrevious: neighbors.previous != null, canNext: neighbors.next != null,
       busy: opening || _failoverInProgress,
-      color: AppTheme.color('player_button'),
+      color: AppTheme.color('player_quickNavButton'),
+      backgroundColor: AppTheme.color('player_quickNavBackground').withOpacity(.85),
+      dividerColor: AppTheme.color('player_quickNavDivider').withOpacity(.24),
       toggleLabel: appText('التنقل بين القنوات', 'Channel navigation', 'Kanal gezinme'),
       previousLabel: appText('القناة السابقة', 'Previous channel', 'Önceki kanal'),
       nextLabel: appText('القناة التالية', 'Next channel', 'Sonraki kanal'),
@@ -9324,24 +9225,24 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
       : name.contains('HD') || name.contains('720') ? 'HD'
       : name.contains('SD') || name.contains('480') || name.contains('576') ? 'SD' : '';
     return IgnorePointer(child: Container(
-      decoration: BoxDecoration(color: const Color(0xED111827), borderRadius: BorderRadius.circular(12)),
+      decoration: BoxDecoration(color: AppTheme.color('player_liveInfoBackground').withOpacity(.93), borderRadius: BorderRadius.circular(12)),
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
       child: Row(children: [
         if (_currentChannelIndex >= 0) ...[
-          Text('${_currentChannelIndex + 1}', style: const TextStyle(color: Colors.white, fontSize: 21, fontWeight: FontWeight.bold)),
+          Text('${_currentChannelIndex + 1}', style: TextStyle(color: AppTheme.color('player_liveInfoNumber'), fontSize: 21, fontWeight: FontWeight.bold)),
           const SizedBox(width: 14),
         ],
         Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
           Text(_currentChannelTitle, maxLines: 1, overflow: TextOverflow.ellipsis,
-            style: const TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.bold)),
+            style: TextStyle(color: AppTheme.color('player_liveInfoTitle'), fontSize: 17, fontWeight: FontWeight.bold)),
           if (package.isNotEmpty) Text(valueOf(package.first['name']), maxLines: 1, overflow: TextOverflow.ellipsis,
-            style: const TextStyle(color: Colors.white70, fontSize: 12)),
+            style: TextStyle(color: AppTheme.color('player_liveInfoSecondary'), fontSize: 12)),
         ])),
         if (quality.isNotEmpty) Padding(padding: const EdgeInsets.symmetric(horizontal: 8),
-          child: Text(quality, style: const TextStyle(color: Colors.greenAccent, fontWeight: FontWeight.bold))),
-        if (server.isNotEmpty) Text(server, style: const TextStyle(color: Colors.white70, fontSize: 12)),
+          child: Text(quality, style: TextStyle(color: AppTheme.color('player_liveInfoQuality'), fontWeight: FontWeight.bold))),
+        if (server.isNotEmpty) Text(server, style: TextStyle(color: AppTheme.color('player_liveInfoSecondary'), fontSize: 12)),
         const SizedBox(width: 12),
-        Text(TimeOfDay.now().format(context), style: const TextStyle(color: Colors.white, fontSize: 12)),
+        Text(TimeOfDay.now().format(context), style: TextStyle(color: AppTheme.color('player_liveInfoTime'), fontSize: 12)),
       ]),
     ));
   }
@@ -9409,6 +9310,7 @@ void _toggleControlsLock() {
 
   @override
   void dispose() {
+    AppTheme.revision.removeListener(_onPlayerThemeChanged);
     controlsTimer?.cancel();
     _liveWatchdogTimer?.cancel();
     _liveCancellation?.cancel();

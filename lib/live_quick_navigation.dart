@@ -10,6 +10,8 @@ class LiveQuickNavigation extends StatefulWidget {
     required this.canNext,
     required this.busy,
     required this.color,
+    this.backgroundColor = const Color(0xD9222222),
+    this.dividerColor = Colors.white24,
     required this.toggleLabel,
     required this.previousLabel,
     required this.nextLabel,
@@ -19,7 +21,7 @@ class LiveQuickNavigation extends StatefulWidget {
   });
 
   final bool expanded, canPrevious, canNext, busy;
-  final Color color;
+  final Color color, backgroundColor, dividerColor;
   final String toggleLabel, previousLabel, nextLabel;
   final VoidCallback onToggle, onPrevious, onNext;
 
@@ -76,7 +78,7 @@ class _LiveQuickNavigationState extends State<LiveQuickNavigation> {
 
   @override
   Widget build(BuildContext context) => Material(
-    color: const Color(0xD9222222),
+    color: widget.backgroundColor,
     borderRadius: BorderRadius.circular(12),
     clipBehavior: Clip.antiAlias,
     child: Column(
@@ -87,7 +89,7 @@ class _LiveQuickNavigationState extends State<LiveQuickNavigation> {
         else ...[
           _button(Icons.keyboard_arrow_up_rounded, widget.previousLabel, _previousFocus,
             widget.canPrevious && !widget.busy ? widget.onPrevious : null),
-          SizedBox(width: 32, height: 1, child: ColoredBox(color: Colors.white24)),
+          SizedBox(width: 32, height: 1, child: ColoredBox(color: widget.dividerColor)),
           _button(Icons.keyboard_arrow_down_rounded, widget.nextLabel, _nextFocus,
             widget.canNext && !widget.busy ? widget.onNext : null),
         ],
