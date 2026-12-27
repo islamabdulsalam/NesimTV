@@ -1,6 +1,7 @@
 import 'series_metadata_repair.dart';
 import 'season_numbers.dart';
 import 'series_repair_report.dart';
+import 'import_outcomes.dart';
 import 'dart:convert';
 import 'dart:ui' show DartPluginRegistrant;
 import 'package:flutter/widgets.dart';
@@ -199,8 +200,9 @@ class ShamTVBackgroundImportService {
     required String categoryUrl,
     int pageLimit = 1,
     bool scanOnly = false,
+    bool repairOnly = false,
   }) async {
-    if ((items.isEmpty && categoryUrl.trim().isEmpty) || (!scanOnly && packageIds.isEmpty)) {
+    if ((items.isEmpty && categoryUrl.trim().isEmpty) || (!scanOnly && !repairOnly && packageIds.isEmpty)) {
       throw Exception('أدخل رابط القسم واختر باقة واحدة على الأقل');
     }
     if (pageLimit != 0 && (pageLimit < 1 || pageLimit > 100)) throw Exception('عدد الصفحات يجب أن يكون بين 1 و100، أو اختر جلب القسم بالكامل');
@@ -212,14 +214,18 @@ class ShamTVBackgroundImportService {
     final job = <String, dynamic>{
       'id': DateTime.now().microsecondsSinceEpoch.toString(),
       'status': 'queued', 'content_type': contentType,
-      'items': items, 'scan_in_background': items.isEmpty, 'scan_only': scanOnly,
+      'items': items.reversed.toList(), 'items_ordered': true,
+      'scan_in_background': items.isEmpty, 'scan_only': scanOnly,
+      'repair_only': repairOnly, 'outcome_version': 2,
       'page_limit': pageLimit, 'package_ids': packageIds, 'categories': categories,
       'publish': publish, 'monitor_series': monitorSeries, 'monitor_movies': monitorMovies,
       'series_monitor_interval': seriesMonitorInterval,
       'movie_monitor_interval': movieMonitorInterval, 'category_url': categoryUrl,
       'total': items.length, 'processed': 0, 'imported': 0, 'duplicates': 0,
-      'failed': 0, 'pending_duplicates': <Map<String, dynamic>>[], 'scan_progress': 0, 'phase': items.isEmpty ? 'scan' : 'import',
-      'message': items.isEmpty ? 'بانتظار فحص رابط القسم بالخلفية' : 'بانتظار بدء الاستيراد',
+      'failed': 0, 'updated': 0, 'skipped': 0, 'incomplete': 0,
+      'added_incomplete': 0, 'episode_failures': 0, 'episodes_without_servers': 0,
+      'incomplete_items': <Map<String,dynamic>>[], 'pending_duplicates': <Map<String, dynamic>>[], 'scan_progress': 0, 'phase': items.isEmpty ? 'scan' : 'import',
+      'message': repairOnly ? 'بانتظار استكمال حلقات العملية السابقة' : items.isEmpty ? 'بانتظار فحص رابط القسم بالخلفية' : 'بانتظار بدء الاستيراد',
       'started_at': DateTime.now().toIso8601String(),
       'work_unique_name': 'shamtv_job_${DateTime.now().microsecondsSinceEpoch}',
     };
@@ -281,6 +287,35 @@ class ShamTVBackgroundImportService {
     } catch (_) {
       // Keep local status intact if the platform query is temporarily unavailable.
     }
+  }
+
+  static Future<void> repairPreviousImport(Map<String,dynamic> original) async {
+    if (original['content_type']!='series' || original['scan_only']==true) {
+      throw const SeriesRepairIssue('هذه العملية لا تحتوي على مسلسلات مستوردة');
+    }
+    final all = await jobs();
+    if (all.any((job)=>['queued','running'].contains(job['status']))) {
+      throw const SeriesRepairIssue('انتظر انتهاء الاستيراد الجاري قبل الاستكمال');
+    }
+    final savedItems=(original['items'] as List? ?? []).whereType<Map>()
+        .map((row)=>Map<String,dynamic>.from(row)).toList();
+    final Set<int>? failedIndexes = original['outcome_version']==2
+      ? (original['incomplete_items'] as List? ?? []).whereType<Map>()
+          .map((row)=>int.tryParse(row['index'].toString()) ?? -1).where((i)=>i>=0).toSet()
+      : null;
+    final selected=<Map<String,dynamic>>[
+      for(var i=0;i<savedItems.length;i++)
+        if ((failedIndexes==null || failedIndexes.contains(i)) &&
+            (savedItems[i]['page_url']?.toString().trim() ?? '').isNotEmpty)
+          savedItems[i],
+    ];
+    if (selected.isEmpty) throw const SeriesRepairIssue('لا توجد روابط ناقصة محفوظة في سجل هذه العملية');
+    await start(items:selected,
+      packageIds:(original['package_ids'] as List? ?? []).map((v)=>v.toString()).toList(),
+      contentType:'series',categories:const [],publish:false,
+      monitorSeries:false,monitorMovies:false,
+      seriesMonitorInterval:60,movieMonitorInterval:60,
+      categoryUrl:'',repairOnly:true);
   }
 
   static Future<void> cancelJob(String id) async {
@@ -363,9 +398,19 @@ class ShamTVBackgroundImportService {
     }
     for (var offset = 0; offset < pending.length; offset += 10) {
       final batch = pending.skip(offset).take(10).toList();
-      await _retryWrite(() => AuthService.client
-          .from('playback_servers')
-          .insert(batch));
+      var attempt = 0;
+      await _retryWrite(() async {
+        var remaining = batch;
+        if (attempt++ > 0) {
+          final saved = await AuthService.client.from('playback_servers')
+              .select('stream_url').eq(parentColumn, parentId);
+          final savedUrls = saved.map((row) => row['stream_url']?.toString().trim() ?? '').toSet();
+          remaining = batch.where((row) => !savedUrls.contains(row['stream_url']?.toString().trim())).toList();
+        }
+        if (remaining.isNotEmpty) {
+          await AuthService.client.from('playback_servers').insert(remaining);
+        }
+      });
     }
   }
 
@@ -427,12 +472,13 @@ class ShamTVBackgroundImportService {
 
   static Future<T> _retryWrite<T>(Future<T> Function() operation) async {
     Object? lastError;
-    for (var attempt = 0; attempt < 4; attempt++) {
+    for (var attempt = 0; attempt < 3; attempt++) {
       try {
         return await operation().timeout(const Duration(seconds: 25));
       } catch (error) {
         lastError = error;
-        if (attempt == 3) break;
+        final permanent = RegExp(r'(42501|23502|23503|23514|22P02|row-level security)',caseSensitive:false).hasMatch(error.toString());
+        if (attempt == 2 || permanent) break;
         await Future.delayed(Duration(seconds: 1 << attempt));
       }
     }
@@ -452,7 +498,15 @@ class ShamTVBackgroundImportService {
     final type = job['content_type'] == 'series' ? 'series' : 'movie';
     final table = type == 'movie' ? 'movies' : 'series';
     var items = (job['items'] as List? ?? []).whereType<Map>()
-        .map((v) => Map<String, dynamic>.from(v)).toList().reversed.toList();
+        .map((v) => Map<String, dynamic>.from(v)).toList();
+    // New jobs persist the execution order once. A restart must not reverse
+    // a completed prefix or skip a different portion of the source list.
+    if (job['items_ordered'] != true) {
+      if (job['scan_in_background'] != true) items = items.reversed.toList();
+      job['items'] = items;
+      job['items_ordered'] = true;
+      if (!await _saveIfCurrent(job, expectedJobId)) return;
+    }
     if (job['scan_in_background'] == true && items.isEmpty) {
       job['phase'] = 'scan';
       job['message'] = 'جارٍ فحص صفحات القسم وجمع روابط المحتوى بالخلفية';
@@ -478,6 +532,7 @@ class ShamTVBackgroundImportService {
       if (latestAfterScan == null || latestAfterScan['status'] == 'cancelled') return;
       items = found.reversed.toList();
       job['items'] = items;
+      job['items_ordered'] = true;
       job['total'] = items.length;
       job['processed'] = 0;
       job['phase'] = job['scan_only'] == true ? 'scan_completed' : 'import';
@@ -504,7 +559,7 @@ class ShamTVBackgroundImportService {
     final categories = (job['categories'] as List? ?? []).map((v) => v.toString()).toList();
     final known = <Map<String,dynamic>>[];
     for (var offset=0;;) {
-      final page = await AuthService.client.from(table).select('id,title,release_year,source_page_url')
+      final page = await AuthService.client.from(table).select('id,title,release_year,source_page_url,is_published')
           .order('id').range(offset,offset+499);
       if (page.isEmpty) break;
       known.addAll(page);
@@ -519,6 +574,24 @@ class ShamTVBackgroundImportService {
         .where((value) => value.isNotEmpty)
         .toSet();
 
+    final repairOnly = job['repair_only'] == true && type == 'series';
+    // Only repair exact source identity (including registered merged seasons).
+    // Never merge a series by a similar title during recovery.
+    final monitorMatches = <String,List<Map<String,dynamic>>>{};
+    if (repairOnly) {
+      final urls = items.map((v)=>v['page_url']?.toString().trim() ?? '')
+          .where((url)=>url.isNotEmpty).toSet().toList();
+      final primaryUrls = known.map((row)=>row['source_page_url']?.toString().trim() ?? '').toSet();
+      final absent = urls.where((url)=>!primaryUrls.contains(url)).toList();
+      for (var offset=0;offset<absent.length;offset+=5) {
+        final rows = await AuthService.client.from('series_source_monitors')
+            .select('series_id,source_url,season_number')
+            .inFilter('source_url',absent.skip(offset).take(5).toList());
+        for (final row in rows) {
+          monitorMatches.putIfAbsent(row['source_url'].toString(),()=>[]).add(Map<String,dynamic>.from(row));
+        }
+      }
+    }
     job['phase'] = 'import';
     final resumeAt = ((job['processed'] as num?) ?? 0).toInt().clamp(0, items.length);
     for (var itemIndex = resumeAt; itemIndex < items.length; itemIndex++) {
@@ -528,9 +601,32 @@ class ShamTVBackgroundImportService {
       final item = items[itemIndex];
       final latest = await ShamTVBackgroundImportService.job(expectedJobId);
       if (latest == null || latest['id']?.toString() != expectedJobId || latest['status'] == 'cancelled') return;
+      final itemUrl = item['page_url']?.toString() ?? '';
+      final title = item['title']?.toString().trim() ?? '';
+      var disposition = ImportItemDisposition.failed;
+      String? contentId;
+      String? issue;
+      EpisodeImportSummary? episodeSummary;
+      final checkpoint = job['in_flight'] as Map?;
+      final resumedId = checkpoint?['index'] == itemIndex ? checkpoint?['id']?.toString() : null;
+      Future<void> markSaved(String id, {required bool created}) async {
+        contentId = id;
+        disposition = created ? ImportItemDisposition.created : ImportItemDisposition.updated;
+        if (created) {
+          job['in_flight'] = {'index':itemIndex,'id':id,'created':true};
+          // Persist before the dependent writes, using only local storage.
+          if (!await _saveIfCurrent(job, expectedJobId)) throw const SeriesRepairIssue('أُلغيت العملية');
+        }
+      }
+      Future<void> linkPackages(String id, String contentType) async {
+        if (packages.isEmpty) return;
+        try {
+          await _retryWrite(() => AuthService.client.from('content_package_items').upsert([
+            for(final packageId in packages) {'package_id':packageId,'content_type':contentType,'content_id':id},
+          ],onConflict:'package_id,content_type,content_id',ignoreDuplicates:true));
+        } catch(error) { issue=repairErrorDescription(error); }
+      }
       try {
-        final itemUrl = item['page_url']?.toString() ?? '';
-        final title = item['title']?.toString().trim() ?? '';
         if (ContentPageImportService.isRejectedContentPage(itemUrl, title: title)) {
           throw const ContentPageNotImportableException(
             'تم تخطي صفحة تسجيل الدخول أو الصفحة الرئيسية أثناء الاستيراد بالخلفية.',
@@ -546,7 +642,7 @@ class ShamTVBackgroundImportService {
         );
         final detectedSeason = _extractSeasonNumber('$title $itemUrl');
         final baseTitle = _comparisonTitle(title);
-        final exactTitleMatches = baseTitle.isEmpty
+        final exactTitleMatches = repairOnly || baseTitle.isEmpty
             ? <Map<String, dynamic>>[]
             : known.where((record) {
                 final oldYear = record['release_year']?.toString() ?? '';
@@ -582,17 +678,44 @@ class ShamTVBackgroundImportService {
               (_extractSeasonNumber('${record['title'] ?? ''} ${record['source_page_url'] ?? ''}') ?? 1) == detectedSeason);
           }
         }
-        if (sourceAlreadyExists) {
+        if (repairOnly) {
+          Map<String,dynamic>? existing;
+          var season = detectedSeason ?? 1;
+          if (sourceAlreadyExists) {
+            final matches = known.where((row)=>row['source_page_url']?.toString().trim()==itemUrl.trim()).toList();
+            if (matches.length == 1) existing=matches.single;
+          } else {
+            final monitors=monitorMatches[itemUrl.trim()] ?? const <Map<String,dynamic>>[];
+            if (monitors.length == 1) {
+              final rows=known.where((row)=>row['id'].toString()==monitors.single['series_id'].toString()).toList();
+              if (rows.length == 1) {
+                existing=rows.single;
+                season=int.tryParse(monitors.single['season_number'].toString()) ?? season;
+              }
+            }
+          }
+          if (existing == null) {
+            disposition=ImportItemDisposition.skipped;
+          } else {
+            await markSaved(existing['id'].toString(),created:false);
+            episodeSummary=await _saveAkwamEpisodes(contentId!,itemUrl,existing['is_published']==true,seasonNumber:season,missingOnly:true);
+          }
+        } else if (sourceAlreadyExists) {
           final existing = known.firstWhere(
             (record) => record['source_page_url']?.toString().trim() == itemUrl.trim(),
           );
           final existingId = existing['id'].toString();
+          await markSaved(existingId, created: resumedId == existingId && checkpoint?['created'] == true);
           if (type == 'movie') {
             final sources = (item['stream_sources'] as List? ?? [])
                 .whereType<Map>()
                 .map((v) => Map<String, dynamic>.from(v))
                 .where((v) => (v['url']?.toString() ?? '').trim().isNotEmpty)
                 .toList();
+            if (sources.isEmpty) {
+              final present = await AuthService.client.from('playback_servers').select('id').eq('movie_id',existingId).limit(1);
+              if (present.isEmpty) issue='لم تظهر سيرفرات للفيلم';
+            }
             await _replacePlaybackServerRows([
               for (var i = 0; i < sources.length; i++)
                 {
@@ -605,55 +728,36 @@ class ShamTVBackgroundImportService {
             ], parentColumn: 'movie_id', parentId: existingId);
           } else {
             final seasonNumber = detectedSeason ?? 1;
-            await _ensureSeriesSeason(existingId, seasonNumber);
-            await _saveAkwamEpisodes(
-              existingId, itemUrl, job['publish'] == true,
-              seasonNumber: seasonNumber,
+            episodeSummary=await _saveAkwamEpisodes(
+              existingId, itemUrl, existing['is_published'] == true,
+              seasonNumber: seasonNumber, missingOnly: true,
             );
           }
-          for (final packageId in packages) {
-            final found = await AuthService.client.from('content_package_items')
-                .select('id').eq('package_id', packageId)
-                .eq('content_type', type).eq('content_id', existingId).limit(1);
-            if (found.isEmpty) {
-              await AuthService.client.from('content_package_items').insert({
-                'package_id': packageId, 'content_type': type, 'content_id': existingId,
-              });
-            }
-          }
-          job['imported'] = (job['imported'] as int) + 1;
+          await linkPackages(existingId,type);
         } else if (autoMergeSeries != null) {
           final existingId = autoMergeSeries['id'].toString();
+          await markSaved(existingId,created:false);
           final seasonNumber = detectedSeason!;
-          await _ensureSeriesSeason(existingId, seasonNumber);
-          await _saveAkwamEpisodes(
-            existingId, itemUrl, job['publish'] == true,
+          episodeSummary=await _saveAkwamEpisodes(
+            existingId, itemUrl, autoMergeSeries['is_published'] == true,
             seasonNumber: seasonNumber, missingOnly:true,
           );
           if (job['monitor_series'] == true) {
             final uri = Uri.tryParse(itemUrl);
             if (uri != null && (uri.scheme == 'http' || uri.scheme == 'https') && uri.host.isNotEmpty) {
-              await AuthService.client.from('series_source_monitors').upsert({
-                'series_id': existingId, 'source_url': uri.toString(), 'source_host': uri.host,
-                'season_number': seasonNumber,
-                'check_interval_minutes': job['series_monitor_interval'] ?? 60,
-                'is_active': true,
-              }, onConflict: 'series_id,source_url');
+              try {
+                await _retryWrite(()=>AuthService.client.from('series_source_monitors').upsert({
+                  'series_id': existingId, 'source_url': uri.toString(), 'source_host': uri.host,
+                  'season_number': seasonNumber,
+                  'check_interval_minutes': job['series_monitor_interval'] ?? 60,
+                  'is_active': true,
+                }, onConflict: 'series_id,source_url'));
+              }catch(error){issue=repairErrorDescription(error);}
             }
           }
-          for (final packageId in packages) {
-            final found = await AuthService.client.from('content_package_items')
-                .select('id').eq('package_id', packageId)
-                .eq('content_type', 'series').eq('content_id', existingId).limit(1);
-            if (found.isEmpty) {
-              await AuthService.client.from('content_package_items').insert({
-                'package_id': packageId, 'content_type': 'series', 'content_id': existingId,
-              });
-            }
-          }
-          job['imported'] = (job['imported'] as int) + 1;
+          await linkPackages(existingId,'series');
         } else if (sameVariantAlreadyImported) {
-          job['duplicates'] = (job['duplicates'] as int) + 1;
+          disposition=ImportItemDisposition.duplicate;
         } else {
           final data = <String, dynamic>{
             'title': title,
@@ -680,20 +784,15 @@ class ShamTVBackgroundImportService {
           if (type == 'series') await SeriesMetadataRepair.enrichNew(data);
           final saved = await AuthService.client.from(table).insert(data).select('id').single();
           final id = saved['id'].toString();
-          for (final packageId in packages) {
-            final found = await AuthService.client.from('content_package_items')
-                .select('id').eq('package_id', packageId)
-                .eq('content_type', type).eq('content_id', id).limit(1);
-            if (found.isEmpty) {
-              await AuthService.client.from('content_package_items').insert({
-                'package_id': packageId, 'content_type': type, 'content_id': id,
-              });
-            }
-          }
+          // Parent row is already saved, even if every later operation fails.
+          known.add({'id':id,'title':title,'release_year':year,'source_page_url':sourcePageUrl,'is_published':job['publish']==true});
+          await markSaved(id,created:true);
+          await linkPackages(id,type);
           if (type == 'movie') {
             final sources = (item['stream_sources'] as List? ?? []).whereType<Map>()
                 .map((v) => Map<String, dynamic>.from(v))
                 .where((v) => (v['url']?.toString() ?? '').trim().isNotEmpty).toList();
+            if (sources.isEmpty) issue='لم تظهر سيرفرات للفيلم';
             if (sources.isNotEmpty) {
               await _insertPlaybackServerRows([
                 for (var i = 0; i < sources.length; i++)
@@ -706,44 +805,30 @@ class ShamTVBackgroundImportService {
                   }
               ], parentColumn: 'movie_id', parentId: id);
             }
-            if (job['monitor_movies'] == true) {
-              final uri = Uri.tryParse(job['category_url']?.toString() ?? '');
-              if (uri != null && (uri.scheme == 'http' || uri.scheme == 'https') && uri.host.isNotEmpty) {
-                for (final packageId in packages) {
-                  await AuthService.client.from('movie_source_monitors').upsert({
-                    'package_id': packageId, 'source_url': uri.toString(),
-                    'source_host': uri.host,
-                    'category': categories.isEmpty ? null : categories.join('، '),
-                    'check_interval_minutes': job['movie_monitor_interval'] ?? 60,
-                    'is_active': true,
-                  }, onConflict: 'package_id,source_url');
-                }
-              }
-            }
+
           } else {
+            final seasonNumber = detectedSeason ?? 1;
+            episodeSummary=await _saveAkwamEpisodes(
+              id, item['page_url']?.toString() ?? '', job['publish'] == true,
+              seasonNumber: seasonNumber, missingOnly:true,
+            );
+            // Monitoring is a separate operation; a monitor-registration
+            // problem must never prevent the saved series' episodes.
             if (job['monitor_series'] == true) {
-              final uri = Uri.tryParse(item['page_url']?.toString() ?? '');
+              final uri = Uri.tryParse(itemUrl);
               if (uri != null && (uri.scheme == 'http' || uri.scheme == 'https') && uri.host.isNotEmpty) {
-                await AuthService.client.from('series_source_monitors').upsert({
-                  'series_id': id, 'source_url': uri.toString(), 'source_host': uri.host,
-                  'season_number': detectedSeason ?? 1,
-                  'check_interval_minutes': job['series_monitor_interval'] ?? 60,
-                  'is_active': true,
-                }, onConflict: 'series_id,source_url');
+                try {
+                  await _retryWrite(() => AuthService.client.from('series_source_monitors').upsert({
+                    'series_id': id, 'source_url': uri.toString(), 'source_host': uri.host,
+                    'season_number': seasonNumber,
+                    'check_interval_minutes': job['series_monitor_interval'] ?? 60,
+                    'is_active': true,
+                  }, onConflict: 'series_id,source_url'));
+                } catch(error) { issue=repairErrorDescription(error); }
               }
             }
-            final seasonNumber = detectedSeason ?? 1;
-            await _ensureSeriesSeason(id, seasonNumber);
-            await _saveAkwamEpisodes(
-              id, item['page_url']?.toString() ?? '', job['publish'] == true,
-              seasonNumber: seasonNumber,
-            );
           }
-          known.add({
-            'id': id, 'title': title, 'release_year': year,
-            'source_page_url': sourcePageUrl,
-          });
-          job['imported'] = (job['imported'] as int) + 1;
+
         }
       } catch (e) {
         final transientConnectionFailure = RegExp(
@@ -755,15 +840,16 @@ class ShamTVBackgroundImportService {
           // and resumes from the last successfully checkpointed item.
           throw Exception('انقطع الاتصال مؤقتاً أثناء معالجة المحتوى: $e');
         }
-        if (e.toString().contains('SHAMFLIX_BLOCKED_TITLE') ||
-            e.toString().contains('قائمة الحظر')) {
-          job['duplicates'] = (job['duplicates'] as int) + 1;
-        } else if (e.toString().contains('23505') ||
+        if (contentId != null) {
+          // A late error affects completeness, not whether the title exists.
+          issue=repairErrorDescription(e);
+        } else if (e.toString().contains('SHAMFLIX_BLOCKED_TITLE') ||
+            e.toString().contains('قائمة الحظر') || e.toString().contains('23505') ||
             e.toString().contains('source_page_url_unique')) {
-          job['duplicates'] = (job['duplicates'] as int) + 1;
+          disposition=ImportItemDisposition.duplicate;
         } else {
-          job['failed'] = (job['failed'] as int) + 1;
-          job['last_error'] = e.toString();
+          disposition=ImportItemDisposition.failed;
+          issue=repairErrorDescription(e);
         }
       }
       // لا تسمح لنسخة المهمة المحلية بالكتابة فوق طلب إلغاء وصل أثناء معالجة العنصر.
@@ -771,8 +857,8 @@ class ShamTVBackgroundImportService {
       if (latestAfterItem == null || latestAfterItem['id']?.toString() != expectedJobId || latestAfterItem['status'] == 'cancelled') {
         return;
       }
-      job['processed'] = (job['processed'] as int) + 1;
-      job['message'] = 'تمت معالجة ' + job['processed'].toString() + ' من ' + job['total'].toString();
+      recordImportOutcome(job, disposition, index:itemIndex, title:title, contentId:contentId, issue:issue, episodes:episodeSummary);
+      job['message'] = (repairOnly ? 'تم فحص ' : 'تمت معالجة ') + job['processed'].toString() + ' من ' + job['total'].toString();
       job['updated_at'] = DateTime.now().toIso8601String();
       if (!await _saveIfCurrent(job, expectedJobId)) return;
       await Workmanager().reportProgress({
@@ -781,24 +867,43 @@ class ShamTVBackgroundImportService {
         'imported': job['imported'],
         'duplicates': job['duplicates'],
         'failed': job['failed'],
+        'updated': job['updated'] ?? 0,
+        'incomplete': job['incomplete'] ?? 0,
       });
+    }
+    // Register the section only once, after the titles have been processed.
+    // Monitoring errors do not change the saved-title outcome.
+    if (!repairOnly && type=='movie' && job['monitor_movies']==true) {
+      final uri=Uri.tryParse(job['category_url']?.toString()??'');
+      if(uri!=null && ['http','https'].contains(uri.scheme) && uri.host.isNotEmpty && packages.isNotEmpty){
+        try {
+          await _retryWrite(()=>AuthService.client.from('movie_source_monitors').upsert([
+            for(final id in packages) {
+              'package_id':id,'source_url':uri.toString(),'source_host':uri.host,
+              'category':categories.isEmpty?null:categories.join('، '),
+              'check_interval_minutes':job['movie_monitor_interval']??60,'is_active':true,
+            },
+          ],onConflict:'package_id,source_url'));
+        }catch(error){job['monitor_error']=repairErrorDescription(error);}
+      }
     }
     // Keep the category URL monitored separately from each imported series page.
     // The individual series_source_monitors above remain responsible for episode updates.
-    if (type == 'series' && job['monitor_series'] == true) {
+    if (!repairOnly && type == 'series' && job['monitor_series'] == true) {
       final categoryUri = Uri.tryParse(job['category_url']?.toString() ?? '');
       if (categoryUri != null &&
           (categoryUri.scheme == 'http' || categoryUri.scheme == 'https') &&
           categoryUri.host.isNotEmpty && categoryUri.userInfo.isEmpty) {
-        for (final packageId in packages) {
-          await AuthService.client.from('series_section_monitors').upsert({
-            'package_id': packageId,
-            'source_url': categoryUri.toString(),
-            'source_host': categoryUri.host,
-            'category': categories.isEmpty ? null : categories.join('، '),
-            'check_interval_minutes': job['series_monitor_interval'] ?? 60,
-            'is_active': true,
-          }, onConflict: 'package_id,source_url');
+        if(packages.isNotEmpty){
+          try {
+            await _retryWrite(()=>AuthService.client.from('series_section_monitors').upsert([
+              for(final id in packages) {
+                'package_id':id,'source_url':categoryUri.toString(),'source_host':categoryUri.host,
+                'category':categories.isEmpty?null:categories.join('، '),
+                'check_interval_minutes':job['series_monitor_interval']??60,'is_active':true,
+              },
+            ],onConflict:'package_id,source_url'));
+          }catch(error){job['monitor_error']=repairErrorDescription(error);}
         }
       }
     }
@@ -806,7 +911,10 @@ class ShamTVBackgroundImportService {
     final latestBeforeComplete = await ShamTVBackgroundImportService.job(expectedJobId);
     if (latestBeforeComplete == null || latestBeforeComplete['id']?.toString() != expectedJobId || latestBeforeComplete['status'] == 'cancelled') return;
     job['status'] = 'completed';
-    job['message'] = 'اكتمل الاستيراد';
+    job['message'] = importCount(job,'incomplete') > 0
+        ? 'انتهت المعالجة؛ يمكن استكمال العناصر الناقصة من سجل الاستيراد'
+        : repairOnly ? 'اكتمل فحص استكمال المسلسلات' : 'اكتمل الاستيراد';
+    if(job['monitor_error']!=null) job['message']='${job['message']} • تعذر تفعيل المراقبة';
     job['completed_at'] = DateTime.now().toIso8601String();
     if (!await _saveIfCurrent(job, expectedJobId)) return;
   }
@@ -962,6 +1070,10 @@ class ShamTVBackgroundImportService {
         : 'انتهى الفحص'));
   }
 
+  static Future<EpisodeImportSummary> saveSeriesEpisodes(
+    String seriesId,String pageUrl,bool publish,{int seasonNumber=1}
+  ) => _saveAkwamEpisodes(seriesId,pageUrl,publish,seasonNumber:seasonNumber,missingOnly:true);
+
   static Future<RepairEpisodeOutcome> _saveMissingAkwamEpisode(
     String seasonId, int number, Map<String, dynamic> episode,
     List<Map<String, dynamic>> servers, bool publish,
@@ -991,28 +1103,34 @@ class ShamTVBackgroundImportService {
       return false;
     }
     if (old != null && await preserveExisting(old)) return RepairEpisodeOutcome.existing;
-    if (servers.isEmpty) {
+    final firstUrl = servers.isEmpty ? null : servers.first['url'].toString().trim();
+    var inserted = false;
+    if (old == null) {
+      // Conflict-ignore is idempotent even if a successful insert response is lost.
+      old = await _retryWrite(() async {
+        final rows=await AuthService.client.from('episodes').upsert({
+          'season_id': seasonId, 'episode_number': number,
+          'source_page_url': _nullIfEmpty(source), 'title': 'الحلقة $number',
+          'is_published': publish, 'description': null, 'stream_url': firstUrl,
+        },onConflict:'season_id,episode_number',ignoreDuplicates:true)
+          .select('id,source_page_url,stream_url');
+        if (rows.isNotEmpty) {
+          inserted=true;
+          return Map<String,dynamic>.from(rows.first);
+        }
+        final found = await findEpisode();
+        if (found == null) throw const SeriesRepairIssue('تعذر التأكد من حفظ الحلقة');
+        return found;
+      });
+      if (!inserted && old != null && await preserveExisting(old)) return RepairEpisodeOutcome.existing;
+    }
+    if (servers.isEmpty || firstUrl == null) {
+      // Keep a genuine discovered episode's row, while reporting its missing
+      // playback servers. Later repair can fill it without a duplicate.
       throw SeriesRepairIssue(episode['server_error']?.toString() ??
           'لم تظهر سيرفرات صالحة للحلقة');
     }
 
-    final firstUrl = servers.first['url'].toString().trim();
-    var inserted = false;
-    if (old == null) {
-      try {
-        old = await AuthService.client.from('episodes').insert({
-          'season_id': seasonId, 'episode_number': number,
-          'source_page_url': _nullIfEmpty(source), 'title': 'الحلقة $number',
-          'is_published': publish, 'description': null, 'stream_url': firstUrl,
-        }).select('id,source_page_url,stream_url').single();
-        inserted = true;
-      } catch (_) {
-        // A concurrent import or an interrupted response may have created it.
-        old = await _retryWrite(findEpisode);
-        if (old == null) rethrow;
-        if (await preserveExisting(old)) return RepairEpisodeOutcome.existing;
-      }
-    }
     final savedEpisode = old;
     if (savedEpisode == null) throw const SeriesRepairIssue('تعذر التأكد من حفظ الحلقة');
     final episodeId = savedEpisode['id'].toString();
@@ -1023,13 +1141,13 @@ class ShamTVBackgroundImportService {
       final saved = await savedServers(episodeId);
       final known = saved.map((r) => r['stream_url']?.toString().trim() ?? '').toSet();
       final orders = saved.map((r) => (r['sort_order'] as num?)?.toInt() ?? -1);
-      var order = orders.fold<int>(-1, (max, n) => n > max ? n : max) + 1;
+      var order = orders.fold<int>(0, (max, n) => n > max ? n : max) + 1;
       final pending = <Map<String,dynamic>>[];
       for (final url in urls) {
         if (!known.add(url)) continue;
         pending.add({
           'episode_id': episodeId, 'source_page_url': _nullIfEmpty(source),
-          'server_name': 'S${order + 1}', 'stream_url': url,
+          'server_name': 'S$order', 'stream_url': url,
           'sort_order': order++, 'is_active': true,
         });
       }
@@ -1045,25 +1163,31 @@ class ShamTVBackgroundImportService {
     }
     if ((savedEpisode['stream_url']?.toString().trim() ?? '').isEmpty) {
       // This is only a fallback field; don't overwrite an existing stream.
-      final update = AuthService.client.from('episodes')
-          .update({'stream_url': firstUrl}).eq('id', episodeId);
-      if (savedEpisode['stream_url'] == null) {
-        await update.isFilter('stream_url', null);
-      } else {
-        await update.eq('stream_url', savedEpisode['stream_url'].toString());
-      }
+      await _retryWrite(() async {
+        final update = AuthService.client.from('episodes')
+            .update({'stream_url': firstUrl}).eq('id', episodeId);
+        if (savedEpisode['stream_url'] == null) {
+          await update.isFilter('stream_url', null);
+        } else {
+          await update.eq('stream_url', savedEpisode['stream_url'].toString());
+        }
+      });
     }
     return inserted ? RepairEpisodeOutcome.added : RepairEpisodeOutcome.repaired;
   }
 
-  static Future<void> _saveAkwamEpisodes(String seriesId, String pageUrl, bool publish, {
+  static Future<EpisodeImportSummary> _saveAkwamEpisodes(String seriesId, String pageUrl, bool publish, {
     int seasonNumber = 1, bool missingOnly=false,
     SeriesRepairReport? repair, String repairLabel = '',
     void Function()? onRepairProgress,
   }) async {
+    final summary = EpisodeImportSummary();
     final uri = Uri.tryParse(pageUrl);
     if (uri == null || (uri.host.toLowerCase() != 'akwam.ss' &&
-        !uri.host.toLowerCase().endsWith('.akwam.ss'))) return;
+        !uri.host.toLowerCase().endsWith('.akwam.ss'))) {
+      summary.sourceIssue='المصدر غير مدعوم لاستيراد الحلقات التلقائي';
+      return summary;
+    }
     String episodeKey(int number) => '$seriesId|$seasonNumber|$number';
     String episodeLabel(int number) => '$repairLabel • الحلقة $number';
     String? storedSeasonId;
@@ -1104,15 +1228,22 @@ class ShamTVBackgroundImportService {
     }
     final episodes = await ContentPageImportService.inspectAkwamSeries(pageUrl,
       existingEpisodeNumbers: existingNumbers, existingEpisodeUrls: existingUrls,
-      onEpisodeInspectionFailed: repair == null ? null : (number, error) {
-        repair.failEpisode(episodeKey(number), episodeLabel(number), error);
+      onListingPageFailed: (page,error) {
+        summary.sourceIssue='تعذر فحص صفحة الحلقات رقم $page: ${repairErrorDescription(error)}';
+        repair?.failEpisode(episodeKey(-page),'$repairLabel • صفحة الحلقات $page',error);
+        onRepairProgress?.call();
+      },
+      onEpisodeInspectionFailed: (number, error) {
+        summary.fail(number,error);
+        repair?.failEpisode(episodeKey(number), episodeLabel(number), error);
         onRepairProgress?.call();
       });
-    if (episodes.isEmpty) return;
+    if (episodes.isEmpty) return summary;
     final seasonId = storedSeasonId ?? await _ensureSeriesSeason(seriesId, seasonNumber);
     var episodeIndex = 0;
     for (final episode in episodes) {
-      if (episodeIndex++ > 0 && episodeIndex % 5 == 0) await Future<void>.delayed(const Duration(seconds: 1));
+      if (episodeIndex > 0 && episodeIndex % 5 == 0) await Future<void>.delayed(const Duration(seconds: 1));
+      episodeIndex++;
       final number = int.tryParse(episode['episode_number']?.toString() ?? '');
       if (number == null || number < 1) continue;
       final servers = (episode['servers'] as List? ?? []).whereType<Map>()
@@ -1131,51 +1262,17 @@ class ShamTVBackgroundImportService {
             final isAkwamHost = host == 'akwam.ss' || host.endsWith('.akwam.ss');
             return !isAkwamHost || StreamSourceDetector.isDirectMediaUrl(rawUrl);
           }).toList();
-      if (missingOnly) {
-        Future<RepairEpisodeOutcome> save() =>
-            _saveMissingAkwamEpisode(seasonId, number, episode, servers, publish);
-        if (repair != null) {
-          await repair.runEpisode(episodeKey(number), episodeLabel(number), save);
-          onRepairProgress?.call();
-        } else if (servers.isNotEmpty) {
-          await save();
-        }
-        continue;
+      // Every episode is independent. An insert/server error on episode N
+      // must not abandon N+1 or the rest of the series.
+      final outcome=await summary.runEpisode(number,servers.length,
+        ()=>_saveMissingAkwamEpisode(seasonId,number,episode,servers,publish),
+        noServers:servers.isEmpty,
+        onFailure:(error)=>repair?.failEpisode(episodeKey(number),episodeLabel(number),error));
+      if (outcome!=null && repair!=null) {
+        await repair.runEpisode(episodeKey(number),episodeLabel(number),() async => outcome);
       }
-      final firstUrl = servers.isEmpty ? '' : servers.first['url'].toString();
-      final oldEpisode = await AuthService.client.from('episodes')
-          .select('id').eq('season_id', seasonId)
-          .eq('episode_number', number).maybeSingle();
-      final episodeData = <String,dynamic>{
-        'source_page_url': episode['source_page_url'],
-        'title': 'الحلقة ' + number.toString(),
-        'is_published': publish,
-        'description': null,
-      };
-      if (firstUrl.isNotEmpty) episodeData['stream_url'] = firstUrl;
-      final episodeId = oldEpisode == null
-          ? (await AuthService.client.from('episodes').insert({
-              'season_id': seasonId,
-              'episode_number': number,
-              ...episodeData,
-            }).select('id').single())['id'].toString()
-          : oldEpisode['id'].toString();
-      if (oldEpisode != null && firstUrl.isNotEmpty) {
-        final current = await AuthService.client.from('episodes').select('stream_url').eq('id', episodeId).maybeSingle();
-        if ((current?['stream_url']?.toString() ?? '').trim().isEmpty) {
-          await AuthService.client.from('episodes').update({'stream_url':firstUrl}).eq('id', episodeId);
-        }
-      }
-      await _replacePlaybackServerRows([
-        for (var i = 0; i < servers.length; i++)
-          {
-            'episode_id': episodeId,
-            'source_page_url': _nullIfEmpty(episode['source_page_url']),
-            'server_name': 'S' + (i + 1).toString(),
-            'stream_url': servers[i]['url'].toString().trim(),
-            'sort_order': i, 'is_active': true,
-          }
-      ], parentColumn: 'episode_id', parentId: episodeId);
+      onRepairProgress?.call();
     }
+    return summary;
   }
 }

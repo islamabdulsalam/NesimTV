@@ -37,7 +37,7 @@ class _ContentImportPageState extends State<ContentImportPage> {
   int movieMonitorFailures = 0;
   int monitorsCreated = 0;
   int monitorFailures = 0;
-  int imported = 0, duplicates = 0, failed = 0;
+  int imported = 0, updated = 0, incomplete = 0, duplicates = 0, failed = 0;
   final List<Map<String, dynamic>> manualDuplicates = [];
   String? error;
   Timer? _backgroundJobTimer;
@@ -658,184 +658,14 @@ class _ContentImportPageState extends State<ContentImportPage> {
     await _ensureContentInPackages('series', seriesId);
   }
 
-  Future<Map<String, int>> _saveAkwamSeriesEpisodes(
-    String seriesId,
-    String pageUrl, {
-    int seasonNumber = 1, bool missingOnly=false,
-  }) async {
-    final importedEpisodes =
-        await ContentPageImportService.inspectAkwamSeries(
-          pageUrl,
-          dynamicServerResolver: _dynamicScanner.inspect,
-        );
-    final seasons = await AuthService.client
-        .from('seasons')
-        .select('id,season_number')
-        .eq('series_id', seriesId);
-    String? seasonId;
-    for (final season in seasons) {
-      if (int.tryParse(season['season_number']?.toString() ?? '') == seasonNumber) {
-        seasonId = season['id']?.toString();
-        break;
-      }
-    }
-    if (seasonId == null) {
-      final seasonName = seasonNumber == 1
-          ? 'الموسم الأول'
-          : seasonNumber == 2
-              ? 'الموسم الثاني'
-              : seasonNumber == 3
-                  ? 'الموسم الثالث'
-                  : 'الموسم ' + seasonNumber.toString();
-      final savedSeason = await AuthService.client.from('seasons').insert({
-        'series_id': seriesId,
-        'season_number': seasonNumber,
-        'name': seasonName,
-      }).select('id').single();
-      seasonId = savedSeason['id']?.toString();
-    }
-    if (seasonId == null || seasonId.isEmpty) {
-      throw Exception('تعذر إنشاء الموسم الأول');
-    }
-
-    final existingRows = await AuthService.client
-        .from('episodes')
-        .select('id,episode_number,title,stream_url')
-        .eq('season_id', seasonId);
-    final existingByNumber = <int, Map<String, dynamic>>{};
-    for (final row in existingRows) {
-      final number = int.tryParse(row['episode_number']?.toString() ?? '');
-      if (number != null) {
-        existingByNumber[number] = Map<String, dynamic>.from(row);
-      }
-    }
-
-    var savedEpisodes = 0;
-    var savedServers = 0;
-    var failedEpisodes = 0;
-    var episodesWithoutServers = 0;
-    for (final episode in importedEpisodes) {
-      final number = int.tryParse(episode['episode_number']?.toString() ?? '');
-      if (number == null || number < 1) continue;
-      try {
-        final servers = (episode['servers'] as List? ?? [])
-            .whereType<Map>()
-            .map((server) => Map<String, dynamic>.from(server))
-            .where((server) =>
-                (server['url']?.toString() ?? '').trim().isNotEmpty &&
-                !_isAkwamPlaybackPage(server['url']))
-            .toList();
-        final firstUrl = servers.isEmpty ? '' : servers.first['url'].toString();
-        final existing = existingByNumber[number];
-        if(missingOnly && existing!=null)continue;
-        String episodeId;
-        final episodeData = <String, dynamic>{
-          'title': 'الحلقة $number',
-          'is_published': publish,
-          'source_page_url': emptyNull(episode['source_page_url']),
-          'source_monitor_enabled': monitorSeries,
-          'source_monitor_interval_minutes': monitorInterval,
-        };
-        if (firstUrl.isNotEmpty) episodeData['stream_url'] = firstUrl;
-        if (existing == null) {
-          final saved = await AuthService.client.from('episodes').insert({
-            'season_id': seasonId,
-            'episode_number': number,
-            ...episodeData,
-            'stream_url': firstUrl,
-            'description': null,
-          }).select('id').single();
-          episodeId = saved['id'].toString();
-          existingByNumber[number] = {'id': episodeId, 'episode_number': number};
-        } else {
-          episodeId = existing['id'].toString();
-          await AuthService.client.from('episodes')
-              .update(episodeData).eq('id', episodeId);
-        }
-
-        final currentServers = await AuthService.client
-            .from('playback_servers')
-            .select('id,stream_url,sort_order,source_page_url')
-            .eq('episode_id', episodeId)
-            .order('sort_order');
-        if (servers.isNotEmpty) {
-          final keepUrls = servers
-              .map((server) => server['url']?.toString().trim() ?? '')
-              .where((url) => url.isNotEmpty)
-              .toSet();
-          final currentUrls = currentServers
-              .map((server) => server['stream_url']?.toString() ?? '')
-              .toSet();
-          final seenUrls = <String>{...currentUrls};
-          final newRows = <Map<String, dynamic>>[];
-          final sourcePageUrl = emptyNull(episode['source_page_url'])?.toString() ?? '';
-          for (var serverIndex = 0; serverIndex < servers.length; serverIndex++) {
-            final server = servers[serverIndex];
-            final serverUrl = server['url'].toString().trim();
-            if (serverUrl.isEmpty) continue;
-            Map<String, dynamic>? existingSourceRow;
-            for (final currentRow in currentServers) {
-              if ((currentRow['stream_url']?.toString().trim() ?? '') == serverUrl &&
-                  (currentRow['source_page_url']?.toString().trim() ?? '') == sourcePageUrl) {
-                existingSourceRow = Map<String, dynamic>.from(currentRow);
-                break;
-              }
-            }
-            if (existingSourceRow != null) {
-              await AuthService.client.from('playback_servers').update({
-                'server_name': 'S' + (serverIndex + 1).toString(),
-                'sort_order': serverIndex,
-                'is_active': true,
-              }).eq('id', existingSourceRow['id']);
-              continue;
-            }
-            if (!seenUrls.add(serverUrl)) continue;
-            newRows.add({
-              'episode_id': episodeId,
-              'source_page_url': emptyNull(episode['source_page_url']),
-              'server_name': 'S' + (serverIndex + 1).toString(),
-              'stream_url': serverUrl,
-              'sort_order': serverIndex,
-              'is_active': true,
-            });
-          }
-          if (newRows.isNotEmpty) {
-            await AuthService.client.from('playback_servers').insert(newRows);
-          }
-          final savedRows = await AuthService.client.from('playback_servers')
-              .select('id,stream_url').eq('episode_id', episodeId);
-          final savedUrls = savedRows
-              .map((row) => row['stream_url']?.toString() ?? '')
-              .toSet();
-          if (!keepUrls.every(savedUrls.contains)) {
-            throw Exception('تعذّر التأكد من حفظ السيرفرات الجديدة؛ احتُفظ بالروابط القديمة');
-          }
-          if (sourcePageUrl.isNotEmpty) {
-            for (final old in currentServers) {
-              final oldSource = old['source_page_url']?.toString().trim() ?? '';
-              if (oldSource == sourcePageUrl &&
-                  !keepUrls.contains(old['stream_url']?.toString() ?? '')) {
-                await AuthService.client.from('playback_servers')
-                    .delete().eq('id', old['id']);
-              }
-            }
-          }
-          savedServers += newRows.length;
-        }
-        if (servers.isEmpty && currentServers.isEmpty) {
-          episodesWithoutServers++;
-        }
-        savedEpisodes++;
-      } catch (_) {
-        failedEpisodes++;
-      }
-    }
-    return {
-      'episodes': savedEpisodes,
-      'servers': savedServers,
-      'failed': failedEpisodes,
-      'without_servers': episodesWithoutServers,
-    };
+  Future<Map<String,int>> _saveAkwamSeriesEpisodes(
+    String seriesId,String pageUrl,{int seasonNumber=1,bool missingOnly=false}
+  ) async {
+    // Use the same missing-only, independently retryable saver as the worker.
+    // Existing valid servers/episode rows are never replaced by a re-import.
+    final result=await ShamTVBackgroundImportService.saveSeriesEpisodes(
+      seriesId,pageUrl,publish,seasonNumber:seasonNumber);
+    return result.toStats();
   }
 
   Future<void> _reviewManualDuplicates() async {
@@ -914,7 +744,7 @@ class _ContentImportPageState extends State<ContentImportPage> {
       message(packageIds.isEmpty ? 'اختر باقة واحدة على الأقل قبل الحفظ' : 'حدد العناصر التي تريد استيرادها', true);
       return;
     }
-    setState(() { importing = true; imported = 0; duplicates = 0; failed = 0; manualDuplicates.clear(); monitorsCreated = 0; monitorFailures = 0; movieMonitorCreated = 0; movieMonitorFailures = 0; });
+    setState(() { importing = true; imported = 0; updated = 0; incomplete = 0; duplicates = 0; failed = 0; manualDuplicates.clear(); monitorsCreated = 0; monitorFailures = 0; movieMonitorCreated = 0; movieMonitorFailures = 0; });
     try {
       final table = type == 'movie' ? 'movies' : 'series';
       final rows = await AuthService.client.from(table).select();
@@ -963,10 +793,12 @@ class _ContentImportPageState extends State<ContentImportPage> {
           final stats=await _saveAkwamSeriesEpisodes(match['id'].toString(),sourceUrl,seasonNumber:titledSeason(title)??1,missingOnly:true);
           episodeCount+=stats['episodes']??0;
           episodeServerCount+=stats['servers']??0;
+          episodeImportFailures+=stats['failed']??0;
+          episodesWithoutServers+=stats['without_servers']??0;
           await _ensureSeriesInPackage(match['id'].toString());
-          if(mounted)setState(()=>imported++);
+          if(mounted)setState((){updated++;if((stats['incomplete']??0)>0)incomplete++;});
           akwamSeriesCount++;
-          } catch(_){if(mounted)setState(()=>failed++);}
+          } catch(_){if(mounted)setState((){updated++;incomplete++;});}
           continue;
         }
         if (sourceAlreadyExists) {
@@ -992,10 +824,12 @@ class _ContentImportPageState extends State<ContentImportPage> {
           final stats=await _saveAkwamSeriesEpisodes(id,sourceUrl,seasonNumber:detectedVariantNumber,missingOnly:true);
           episodeCount+=stats['episodes']??0;
           episodeServerCount+=stats['servers']??0;
+          episodeImportFailures+=stats['failed']??0;
+          episodesWithoutServers+=stats['without_servers']??0;
           await _ensureSeriesInPackage(id);
-          if(mounted)setState(()=>imported++);
+          if(mounted)setState((){updated++;if((stats['incomplete']??0)>0)incomplete++;});
           akwamSeriesCount++;
-          } catch(_){if(mounted)setState(()=>failed++);}
+          } catch(_){if(mounted)setState((){updated++;incomplete++;});}
           continue;
         }
         var sameVariantAlreadyImported = false;
@@ -1022,6 +856,8 @@ class _ContentImportPageState extends State<ContentImportPage> {
           setState(() => duplicates++);
           continue;
         }
+        var parentSaved=false;
+        var itemIncomplete=false;
         try {
           final data = <String, dynamic>{
             'title': title,
@@ -1044,8 +880,10 @@ class _ContentImportPageState extends State<ContentImportPage> {
           if (type == 'series') await SeriesMetadataRepair.enrichNew(data);
           final saved = await AuthService.client.from(table).insert(data).select('id').single();
           final id = saved['id'].toString();
+          parentSaved=true;
           existingRecords.add({'id': id, 'title': title, 'release_year': year, 'source_page_url': emptyNull(item['page_url'])});
-          await _ensureContentInPackages(type, id);
+          try { await _ensureContentInPackages(type,id); }
+          catch (_) { itemIncomplete=true; }
 
           if (type == 'series' && _isAkwamPage(item['page_url'])) {
             akwamSeriesCount++;
@@ -1058,11 +896,14 @@ class _ContentImportPageState extends State<ContentImportPage> {
               episodeServerCount += stats['servers'] ?? 0;
               episodeImportFailures += stats['failed'] ?? 0;
               episodesWithoutServers += stats['without_servers'] ?? 0;
+              if ((stats['incomplete']??0)>0) itemIncomplete=true;
             } catch (_) {
+              itemIncomplete=true;
               episodeImportFailures++;
             }
           }
 
+          if (type=='series' && !_isAkwamPage(item['page_url'])) itemIncomplete=true;
           if (type == 'series' && monitorSeries) {
             final sourceUrl = item['page_url']?.toString().trim() ?? '';
             final sourceUri = Uri.tryParse(sourceUrl);
@@ -1080,15 +921,18 @@ class _ContentImportPageState extends State<ContentImportPage> {
                 }, onConflict: 'series_id,source_url');
                 monitorsCreated++;
               } catch (_) {
+                itemIncomplete=true;
                 monitorFailures++;
               }
             } else {
+              itemIncomplete=true;
               monitorFailures++;
             }
           }
           final sources = (item['stream_sources'] as List? ?? [])
               .whereType<Map>().map((e) => Map<String, dynamic>.from(e))
               .where((e) => (e['url']?.toString() ?? '').trim().isNotEmpty).toList();
+          if (type=='movie' && sources.isEmpty) itemIncomplete=true;
           if (type == 'movie' && sources.isNotEmpty) {
             final serverRows = <Map<String, dynamic>>[];
             for (var i = 0; i < sources.length; i++) {
@@ -1102,9 +946,11 @@ class _ContentImportPageState extends State<ContentImportPage> {
             }
             await AuthService.client.from('playback_servers').insert(serverRows);
           }
-          setState(() => imported++);
+          setState(() {imported++;if(itemIncomplete)incomplete++;});
         } catch (e) {
-          if (e.toString().contains('23505') ||
+          if(parentSaved){
+            setState((){imported++;incomplete++;});
+          } else if (e.toString().contains('23505') ||
               e.toString().contains('movies_source_page_url_unique') ||
               e.toString().contains('series_source_page_url_unique')) {
             setState(() => duplicates++);
@@ -1160,7 +1006,7 @@ class _ContentImportPageState extends State<ContentImportPage> {
           monitorFailures = 1;
         }
       }
-      message('اكتمل الاستيراد: $imported جديد • $duplicates مكرر • $failed تعذر استيراده' +
+      message('انتهت المعالجة: $imported أضيف فعلياً • $updated موجود/تم استكماله • $incomplete ناقص من المحفوظ • $duplicates مكرر • $failed فشل قبل الحفظ' +
           (type == 'series' && akwamSeriesCount > 0
               ? ' • أكوام: تمت معالجة $akwamSeriesCount مسلسل، وحُفظت $episodeCount حلقة و$episodeServerCount سيرفر'
                   + (episodeImportFailures > 0 ? ' • تعذر استيراد/حفظ $episodeImportFailures' : '')
@@ -1569,10 +1415,10 @@ class _ContentImportPageState extends State<ContentImportPage> {
               ),
             if (manualDuplicates.any((v) => v['resolved'] != true))
               Align(alignment: Alignment.centerLeft, child: TextButton.icon(onPressed: importing ? null : _reviewManualDuplicates, icon: const Icon(Icons.content_copy_outlined), label: Text('مراجعة المكررات (' + manualDuplicates.where((v) => v['resolved'] != true).length.toString() + ')'))),
-            if (imported + duplicates + failed > 0)
+            if (imported + updated + duplicates + failed > 0)
               Card(color: panel, child: Padding(
                 padding: const EdgeInsets.all(12),
-                child: Text('تمت الإضافة: $imported • المكرر: $duplicates • تعذر: $failed'),
+                child: Text('أضيف فعلياً: $imported • استكمال: $updated • ناقص من المحفوظ: $incomplete • المكرر: $duplicates • فشل الحفظ: $failed'),
               )),
           ],
           ]),

@@ -59,8 +59,8 @@ jobs:
       - name: Analyze Dart code
         run: flutter analyze --no-fatal-warnings --no-fatal-infos
 
-      - name: Run metadata, channel normalization and navigation tests
-        run: flutter test test/dec27_metadata_and_channel_names_test.dart test/live_quick_navigation_test.dart
+      - name: Run import recovery, metadata and navigation tests
+        run: flutter test test/dec27_metadata_and_channel_names_test.dart test/live_quick_navigation_test.dart test/import_outcomes_test.dart test/akwam_test.dart
 
       - name: Configure Android release signing
         env:
@@ -91,9 +91,9 @@ jobs:
           VERSION_NAME="${VERSION%%+*}"
           case "${GITHUB_REF_NAME}" in
             work/shamtv-dec27-nav-regular)
-              APP=SHAM-TV; PACKAGE_ID=com.shamtv.app; BUILD_NUMBER=314 ;;
+              APP=SHAM-TV; PACKAGE_ID=com.shamtv.app; BUILD_NUMBER=315 ;;
             work/shamtv-dec27-nav-plus)
-              APP=SHAM-TV-Plus; PACKAGE_ID=com.shamtv.landscape; BUILD_NUMBER=484 ;;
+              APP=SHAM-TV-Plus; PACKAGE_ID=com.shamtv.landscape; BUILD_NUMBER=485 ;;
             *) echo "Refusing to build an unexpected branch"; exit 1 ;;
           esac
           test -n "$VERSION_NAME"
