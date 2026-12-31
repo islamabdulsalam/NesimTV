@@ -561,6 +561,12 @@ Future<void> openWatchRecord(BuildContext context, Map<String, dynamic> record) 
       return;
     }
     final isDirectMedia = RegExp(r'\.(mp4|m4v|mkv|mov|webm|avi|wmv|flv|mpg|mpeg|3gp|ts|m3u8|mpd|mp3|aac|m4a|ogg|wav)$', caseSensitive: false).hasMatch(uri.path);
+    if ((type=='movie'||type=='episode') && VodPagePolicy.isPage(url)) {
+      if(!context.mounted) return;
+      await Navigator.push(context,MaterialPageRoute(builder:(_)=>ShamTVPlayerPage(
+        url:url,title:title,servers:servers,progressKey:progressKey,contentType:type,contentId:id)));
+      return;
+    }
     if (!isDirectMedia) {
       if (uri.scheme == 'http' || uri.scheme == 'https') {
         if (!context.mounted) return;
@@ -8371,10 +8377,27 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
         if (payload is Map && payload['success'] == true && newServers.isNotEmpty) {
           // The Edge Function saves and verifies replacements before deleting
           // stale rows owned by this same source page.
-          _runtimeServers = newServers;
+          final updated=<Map<String,dynamic>>[...newServers];
+          final seen=updated.map((row)=>valueOf(row['stream_url']).trim()).toSet();
+          final ids=updated.map((row)=>valueOf(row['id'])).where((id)=>id.isNotEmpty).toSet();
+          try {
+            final saved=await SupabaseService.getPlaybackServers(
+              contentType:widget.contentType,contentId:widget.contentId);
+            for(final row in saved){
+              if(!ids.contains(valueOf(row['id'])) && seen.add(valueOf(row['stream_url']).trim())) updated.add(row);
+            }
+          } catch (_) {
+            // Retain stable provider pages if the post-refresh read fails.
+            for(final row in _runtimeServers){
+              final url=valueOf(row['stream_url']).trim();
+              if(VodPagePolicy.isPage(url) && !ids.contains(valueOf(row['id'])) && seen.add(url)) updated.add(row);
+            }
+          }
+          if(!mounted) return;
+          _runtimeServers = updated;
           _failedServers.clear();
           currentServerIndex = 0;
-          for (var index = 0; index < _runtimeServers.length; index++) {
+          for (var index = 0; index < newServers.length; index++) {
             if (await _tryMovieServer(index)) {
               _failedServers.clear();
               _failoverInProgress = false;
