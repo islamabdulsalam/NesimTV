@@ -1,3 +1,4 @@
+import 'shoof.dart';
 import 'series_metadata_repair.dart';
 import 'network_protection.dart';
 import 'poster_badge.dart';
@@ -2693,6 +2694,9 @@ final result = await showDialog<Map<String, dynamic>>(
                             setDialogState(() => pageImportLoading = true);
                             try {
                               final data = await _inspectContentPage(pageUrlController.text, 'series');
+                              if(Shoof.site(Uri.tryParse(pageUrlController.text.trim()))){
+                                pageUrlController.text=data['page_url'].toString();
+                              }
                               final pageHost = Uri.tryParse(pageUrlController.text.trim())?.host.toLowerCase() ?? '';
                               if (pageHost == 'akwam.ss' || pageHost.endsWith('.akwam.ss')) {
                                 try {
@@ -2974,6 +2978,17 @@ final result = await showDialog<Map<String, dynamic>>(
           'packages':{targetPackage,...selectedPackageIds}.toList(),'item':result});
         if(id==null)throw StateError('تعذر إنشاء القناة');
         showMessage('تم إنشاء القناة وإضافتها للباقة');
+        return;
+      }
+      if (isSeries && existing==null && Shoof.site(Uri.tryParse(result['source_page_url'].toString()))) {
+        final info=await _inspectContentPage(result['source_page_url'].toString(),'series');
+        await ShamTVBackgroundImportService.start(
+          items:[{...info,...result,'page_url':info['page_url'],'title':info['title']}],
+          packageIds:selectedPackageIds.toList(),contentType:'series',categories:[],
+          publish:result['is_published']==true,monitorSeries:false,monitorMovies:false,
+          seriesMonitorInterval:60,movieMonitorInterval:60,categoryUrl:'',
+        );
+        showMessage('بدأ فحص التكرار وجلب الحلقات بالخلفية. تابع النتيجة من سجل الاستيراد');
         return;
       }
       if (isSeries && existing == null) await SeriesMetadataRepair.enrichNew(result);
