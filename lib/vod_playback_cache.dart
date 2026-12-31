@@ -13,12 +13,38 @@ class VodPlaybackLink {
 
 class VodPlaybackCache {
   static const _prefix = 'shamtv_vod_link_v1_';
-  static const _limit = 128;
+  static const _limit = 512;
   final DateTime Function() now;
   VodPlaybackCache({DateTime Function()? now}) : now = now ?? DateTime.now;
 
   static String key(String account, String content, String source) =>
       _prefix + base64Url.encode(utf8.encode(jsonEncode([account, content, source])));
+
+  static bool isMediaPrefix(String url,List<int> bytes){
+    final path=Uri.parse(url).path.toLowerCase();
+    final body=utf8.decode(bytes,allowMalformed:true).trimLeft();
+    if(path.endsWith('.m3u8'))return body.startsWith('#EXTM3U') &&
+      (body.contains('#EXT-X-STREAM-INF')||body.contains('#EXTINF:'));
+    if(path.endsWith('.mp4')||path.endsWith('.m4v'))return bytes.length>=12 &&
+      String.fromCharCodes(bytes.sublist(4,8))=='ftyp';
+    return false;
+  }
+
+  static bool shareable(String url){
+    final u=Uri.tryParse(url);
+    return u!=null && u.scheme=='https' && u.port==443 && u.userInfo.isEmpty &&
+      !u.hasQuery && !u.hasFragment && VodPagePolicy.choose([url]).isNotEmpty &&
+      !RegExp(r'(token|session|signature|auth|expire|/\d{10}/)',caseSensitive:false).hasMatch(u.path);
+  }
+
+  VodPlaybackLink? sharedLink(dynamic value,String source) {
+    if(value is! Map || value['source']!=source || !VodPagePolicy.isPage(source))return null;
+    final url=value['url'];
+    final expires=value['expires'];
+    if(url is! String || expires is! int || expires<=_seconds || expires>_seconds+43200 ||
+      !shareable(url)) return null;
+    return VodPlaybackLink(url,{});
+  }
 
   static int? expiresAt(String url, int issued) {
     final uri = Uri.tryParse(url);
@@ -70,7 +96,7 @@ class VodPlaybackCache {
     } catch (_) { return null; }
   }
 
-  /// Call only once native playback has positively started.
+  /// Store only after playback or a successful media probe.
   Future<void> remember(String cacheKey, VodPlaybackLink link, int issued) async {
     try {
       final expires = expiresAt(link.url, issued);
@@ -112,8 +138,9 @@ class VodPlaybackCache {
     required Future<bool> Function(VodPlaybackLink, bool) open,
     required bool Function() active,
     bool allowCache = true,
+    VodPlaybackLink? prepared,
   }) async {
-    final previous = allowCache ? await read(cacheKey) : null;
+    final previous = allowCache ? ((await read(cacheKey)) ?? prepared) : null;
     if (!active()) return null;
     if (previous != null) {
       if (await open(previous,true)) return previous;
