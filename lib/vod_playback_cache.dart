@@ -1,0 +1,131 @@
+import 'dart:convert';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'vod_page_policy.dart';
+
+/// A locally scoped, short-lived copy of a playback URL that already worked.
+/// The original source remains authoritative. This never modifies a signature,
+/// sends a URL to another device, or caches cookies/authorization headers.
+class VodPlaybackLink {
+  final String url;
+  final Map<String, String> headers;
+  const VodPlaybackLink(this.url, this.headers);
+}
+
+class VodPlaybackCache {
+  static const _prefix = 'shamtv_vod_link_v1_';
+  static const _limit = 128;
+  final DateTime Function() now;
+  VodPlaybackCache({DateTime Function()? now}) : now = now ?? DateTime.now;
+
+  static String key(String account, String content, String source) =>
+      _prefix + base64Url.encode(utf8.encode(jsonEncode([account, content, source])));
+
+  static int? expiresAt(String url, int issued) {
+    final uri = Uri.tryParse(url);
+    if (uri == null || uri.scheme != 'https' || uri.userInfo.isNotEmpty ||
+        VodPagePolicy.choose([url]).isEmpty) return null;
+    final q = uri.queryParameters;
+    // Default for providers which do not supply an explicit expiration.
+    var deadline = issued + 30 * 60;
+    final absolute = int.tryParse(q['expires'] ?? q['exp'] ?? '');
+    final s = int.tryParse(q['s'] ?? '');
+    final e = int.tryParse(q['e'] ?? '');
+    if (absolute != null) {
+      if (absolute < 946684800) return null;
+      deadline = absolute;
+    } else if (s != null && e != null) {
+      if (s < 946684800 || e <= 0 || e > 7 * 86400) return null;
+      deadline = s + e;
+    }
+    final cap = issued + 12 * 3600;
+    if (deadline > cap) deadline = cap;
+    // Leave a small margin; never extend the original lifetime.
+    return deadline - 60 > issued ? deadline - 60 : null;
+  }
+
+  static bool canStoreHeaders(Map<String, String> headers) =>
+      headers.entries.every((e) =>
+        const {'referer','user-agent','origin','accept'}.contains(e.key.toLowerCase()) &&
+        !e.value.contains('\r') && !e.value.contains('\n'));
+
+  int get _seconds => now().millisecondsSinceEpoch ~/ 1000;
+
+  Future<VodPlaybackLink?> read(String cacheKey) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(cacheKey);
+      if (raw == null) return null;
+      final data = jsonDecode(raw) as Map;
+      final expires = data['expires'] as int;
+      final saved = data['saved'] as int;
+      final url = data['url'] as String;
+      final headers = Map<String, String>.from(data['headers'] as Map);
+      final allowed = expiresAt(url, saved);
+      if (saved > _seconds || expires <= _seconds || allowed == null ||
+          expires > allowed || !canStoreHeaders(headers)) {
+        await prefs.remove(cacheKey);
+        return null;
+      }
+      return VodPlaybackLink(url, headers);
+    } catch (_) { return null; }
+  }
+
+  /// Call only once native playback has positively started.
+  Future<void> remember(String cacheKey, VodPlaybackLink link, int issued) async {
+    try {
+      final expires = expiresAt(link.url, issued);
+      if (expires == null || expires <= _seconds || !canStoreHeaders(link.headers)) return;
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(cacheKey, jsonEncode({
+        'url':link.url,'headers':link.headers,'expires':expires,'saved':issued,
+      }));
+      final entries = <MapEntry<String,int>>[];
+      for (final k in prefs.getKeys().where((k)=>k.startsWith(_prefix))) {
+        try {
+          final d = jsonDecode(prefs.getString(k) ?? '') as Map;
+          if ((d['expires'] as int) <= _seconds) { await prefs.remove(k); }
+          else { entries.add(MapEntry(k,d['saved'] as int)); }
+        } catch (_) { await prefs.remove(k); }
+      }
+      entries.sort((a,b)=>b.value.compareTo(a.value));
+      for (final entry in entries.skip(_limit)) { await prefs.remove(entry.key); }
+    } catch (_) { /* Playback still works if local storage is unavailable. */ }
+  }
+
+  Future<void> forget(String cacheKey, {String? expectedUrl}) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (expectedUrl != null) {
+        final raw = prefs.getString(cacheKey);
+        if (raw == null) return;
+        final data = jsonDecode(raw) as Map;
+        if (data['url'] != expectedUrl) return;
+      }
+      await prefs.remove(cacheKey);
+    } catch (_) {}
+  }
+
+  /// Try the saved URL first. A failed cached attempt gets one fresh resolution.
+  /// A canceled or failed fresh attempt never populates the cache.
+  Future<VodPlaybackLink?> play(String cacheKey, {
+    required Future<VodPlaybackLink?> Function() resolve,
+    required Future<bool> Function(VodPlaybackLink, bool) open,
+    required bool Function() active,
+    bool allowCache = true,
+  }) async {
+    final previous = allowCache ? await read(cacheKey) : null;
+    if (!active()) return null;
+    if (previous != null) {
+      if (await open(previous,true)) return previous;
+      if (!active()) return null;
+      await forget(cacheKey,expectedUrl:previous.url);
+    }
+    if (!active()) return null;
+    final fresh = await resolve();
+    if (fresh == null || !active()) return null;
+    final issued = _seconds;
+    if (!await open(fresh,false) || !active()) return null;
+    if (allowCache) await remember(cacheKey,fresh,issued);
+    return fresh;
+  }
+}

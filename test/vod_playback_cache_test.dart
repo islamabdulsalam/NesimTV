@@ -1,0 +1,111 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import '../lib/vod_playback_cache.dart';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  const source = 'https://provider.example/play/video?server=1';
+  const other = 'https://provider.example/play/video?server=2';
+  const good = VodPlaybackLink('https://media.example/a.m3u8',
+    {'Referer':'https://provider.example/'});
+  const next = VodPlaybackLink('https://media.example/b.m3u8', {});
+  late DateTime clock;
+  late VodPlaybackCache cache;
+  late String key;
+  int getSeconds(DateTime t) => t.millisecondsSinceEpoch ~/ 1000;
+
+  setUp(() {
+    SharedPreferences.setMockInitialValues({});
+    clock = DateTime.utc(2027,1,1);
+    cache = VodPlaybackCache(now:()=>clock);
+    key = VodPlaybackCache.key('guest','episode:1',source);
+  });
+
+  test('first verified play is saved; next open never calls resolver', () async {
+    var resolutions=0;
+    var opened=0;
+    Future<VodPlaybackLink?> resolve() async {resolutions++;return good;}
+    Future<bool> open(VodPlaybackLink link,bool cached) async {
+      expect(link.headers,good.headers);
+      expect(cached,opened>0);
+      opened++;
+      return true;
+    }
+    expect((await cache.play(key,resolve:resolve,open:open,active:()=>true))?.url,good.url);
+    final reopened = VodPlaybackCache(now:()=>clock);
+    expect((await reopened.play(key,resolve:resolve,open:open,active:()=>true))?.url,good.url);
+    expect(resolutions,1);
+    expect(opened,2);
+  });
+
+  test('a cached playback failure resolves the same source once and replaces it', () async {
+    await cache.remember(key,good,getSeconds(clock));
+    final attempts=<String>[];
+    var resolutions=0;
+    final result=await cache.play(key,active:()=>true,
+      resolve:()async {resolutions++;return next;},
+      open:(link,saved)async {attempts.add(link.url);return !saved;});
+    expect(result?.url,next.url);
+    expect(attempts,[good.url,next.url]);
+    expect(resolutions,1);
+    expect((await cache.read(key))?.url,next.url);
+  });
+
+  test('expired link is never opened and valid link is used until its expiry', () async {
+    final start=getSeconds(clock);
+    final signed=VodPlaybackLink('https://media.example/a.m3u8?s=$start&e=7200',{});
+    await cache.remember(key,signed,start);
+    clock=clock.add(const Duration(hours:1));
+    expect((await cache.read(key))?.url,signed.url);
+    clock=clock.add(const Duration(minutes:59,seconds:1));
+    expect(await cache.read(key),isNull);
+    final attempts=<String>[];
+    await cache.play(key,active:()=>true,resolve:()async=>next,
+      open:(link,saved)async {expect(saved,false);attempts.add(link.url);return true;});
+    expect(attempts,[next.url]);
+  });
+
+  test('unknown expiry is limited and successful cache reuse does not extend it', () async {
+    await cache.remember(key,good,getSeconds(clock));
+    clock=clock.add(const Duration(minutes:25));
+    await cache.play(key,active:()=>true,resolve:()async=>throw StateError('unexpected resolver'),
+      open:(link,saved) async=>true);
+    clock=clock.add(const Duration(minutes:5));
+    expect(await cache.read(key),isNull);
+  });
+
+  test('different users, episodes and server URLs cannot share cached URLs', () async {
+    await cache.remember(key,good,getSeconds(clock));
+    for(final k in [
+      VodPlaybackCache.key('guest','episode:1',other),
+      VodPlaybackCache.key('guest','episode:2',source),
+      VodPlaybackCache.key('another','episode:1',source),
+    ]) {expect(await cache.read(k),isNull);}
+  });
+
+  test('fresh failure, cancellation and secret headers never enter storage', () async {
+    expect(await cache.play(key,active:()=>true,resolve:()async=>good,
+      open:(link,saved)async=>false),isNull);
+    expect(await cache.read(key),isNull);
+    expect(await cache.play(key,active:()=>true,resolve:()async=>null,
+      open:(link,saved)async=>throw StateError('unexpected open')),isNull);
+    const private = VodPlaybackLink('https://media.example/v.mp4',{'Cookie':'private'});
+    await cache.remember(key,private,getSeconds(clock));
+    expect(await cache.read(key),isNull);
+    await cache.remember(key,good,getSeconds(clock));
+    await cache.forget(key,expectedUrl:next.url);
+    expect((await cache.read(key))?.url,good.url);
+    await cache.forget(key,expectedUrl:good.url);
+    expect(await cache.read(key),isNull);
+  });
+
+  test('expired or non-media URLs cannot be cached', () async {
+    final seconds=getSeconds(clock);
+    for(final url in [
+      'https://media.example/v.m3u8?exp='+ (seconds-5).toString(),
+      'https://media.example/v.m3u8?s='+ (seconds-500).toString()+'&e=100',
+      'https://provider.example/player',
+      'https://name:pass@media.example/v.m3u8',
+    ]) {expect(VodPlaybackCache.expiresAt(url,seconds),isNull);}
+  });
+}

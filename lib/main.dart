@@ -41,6 +41,7 @@ import 'shamtv_presence_service.dart';
 import 'shamtv_background_import_service.dart';
 import 'stream_source_detector.dart';
 import 'vod_page_policy.dart';
+import 'vod_playback_cache.dart';
 import 'tv_channel_overlay.dart';
 import 'live_failover.dart';
 import 'live_catalogue.dart';
@@ -539,7 +540,8 @@ Future<void> openWatchRecord(BuildContext context, Map<String, dynamic> record) 
         // Rotate away from the previously saved server on every movie/episode
         // watch attempt. The resolver removes it only after a healthy replacement
         // has been found and saved; otherwise this saved row remains as fallback.
-        if (type == 'movie' || type == 'episode') {
+        if ((type == 'movie' || type == 'episode') &&
+            !servers.any((s)=>VodPagePolicy.isPage(valueOf(s['stream_url'])))) {
           // Start refreshing Akwam-managed sources in the background. Never
           // delay opening a server that is already saved and playable.
           unawaited(refreshManagedPlaybackSource(
@@ -4190,7 +4192,8 @@ class _DetailsPageState extends State<DetailsPage> {
           servers.addAll(extra.where((s)=>seen.add(s['stream_url'])));
         }
       }
-      if (contentType == 'movie' || contentType == 'episode') {
+      if ((contentType == 'movie' || contentType == 'episode') &&
+          !servers.any((s)=>VodPagePolicy.isPage(valueOf(s['stream_url'])))) {
         // Refresh in the background; the player receives the complete cached
         // server list immediately and performs fresh resolution only on failure.
         unawaited(refreshManagedPlaybackSource(
@@ -6844,6 +6847,83 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
       !StreamSourceDetector.isDirectMediaUrl(url) &&
       (VodPagePolicy.isPage(url) || ShamTVVideoProviders.detect(url) != null);
 
+  final _vodCache = VodPlaybackCache();
+  bool _vodAttemptInProgress = false;
+  String? _activeVodCacheKey;
+  String? _activeVodCacheUrl;
+  final _vodRetriedDuringPlayback = <String>{};
+
+  String get _vodCacheAccount => AuthService.isInitialized
+      ? AuthService.client.auth.currentUser?.id ?? 'guest' : 'guest';
+
+  void _clearActiveVodCache() {
+    _activeVodCacheKey = null;
+    _activeVodCacheUrl = null;
+  }
+
+  /// Resolves and opens a known public provider page. Only a URL whose
+  /// native playback actually starts is eligible for the local cache.
+  Future<String?> _openCachedVod(String page, int index) async {
+    if (!mounted || _vodAttemptInProgress) return null;
+    _vodAttemptInProgress = true;
+    _clearActiveVodCache();
+    final account = _vodCacheAccount;
+    final key = VodPlaybackCache.key(account,
+      widget.contentType + ':' + widget.contentId, page);
+    bool active() => mounted && account == _vodCacheAccount;
+    bool canceled = false;
+    try {
+      if (_runtimeServers.isEmpty) {
+        _runtimeServers = [{'server_name':'S1','stream_url':page}];
+        index = 0;
+      }
+      currentServerIndex = index;
+      if (_youtubeId != null && mounted) setState(_clearYoutube);
+      final link = await _vodCache.play(key,
+        active: active,
+        allowCache: VodPlaybackCache.canStoreHeaders(_headersForServer(null,page)),
+        resolve: () async {
+          if (!active()) return null;
+          await WidgetsBinding.instance.endOfFrame;
+          if (!active()) return null;
+          final url = await _resolveVodPage(page,index);
+          canceled = url == null;
+          if (url == null || url.isEmpty || !active()) return null;
+          return VodPlaybackLink(url,_headersForServer(null,url));
+        },
+        open: (candidate,cached) async {
+          if (!active()) return false;
+          try {
+            // Stop the previous stream so its position cannot be mistaken
+            // for the first video packet of the replacement.
+            await player.stop().timeout(const Duration(seconds: 3));
+            if (!active()) return false;
+            _currentPlaybackUrl = candidate.url;
+            _qualityMasterUrl = candidate.url;
+            _qualityMasterServerIndex = index;
+            _selectedQualityVariant = null;
+            _qualityVariants = const [];
+            _preferredServerSavedForPlayback = false;
+            await player.open(Media(candidate.url,httpHeaders:candidate.headers))
+              .timeout(Duration(seconds:cached ? 8 : 20));
+            await _waitForPlaybackStart(timeout:Duration(seconds:cached ? 8 : 15));
+            return active();
+          } catch (_) { return false; }
+        },
+      );
+      if (!active() || canceled) return null;
+      if (link == null) return '';
+      if (index >= 0 && index < _runtimeServers.length) {
+        _runtimeServers[index]['request_headers'] = link.headers;
+      }
+      _activeVodCacheKey = key;
+      _activeVodCacheUrl = link.url;
+      return link.url;
+    } finally {
+      _vodAttemptInProgress = false;
+    }
+  }
+
   Future<String?> _resolveVodPage(String page, int index) async {
     if (!mounted || ModalRoute.of(context)?.isCurrent != true) return null;
     final result = await Navigator.push<Map<String, dynamic>>(context,
@@ -6869,7 +6949,21 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
     }
     try {
       var raw=url??widget.url;
-      if (_isVodPage(raw)) {
+      _clearActiveVodCache();
+      final usesVodCache = _isVodPage(raw) && VodPagePolicy.isPage(raw);
+      if (usesVodCache) {
+        final direct = await _openCachedVod(raw,currentServerIndex);
+        if (!mounted) return;
+        if (direct == null) {
+          setState(() { opening = false; error = 'لم يتم اختيار رابط تشغيل'; });
+          return;
+        }
+        if (direct.isEmpty) {
+          await _handlePlaybackError('تعذر تجهيز السيرفر',immediate:true);
+          return;
+        }
+        raw = direct;
+      } else if (_isVodPage(raw)) {
         await WidgetsBinding.instance.endOfFrame;
         if (!mounted) return;
         final direct = await _resolveVodPage(raw, currentServerIndex);
@@ -6890,7 +6984,8 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
         return;
       }
       if(_youtubeId!=null&&mounted)setState(_clearYoutube);
-      _currentPlaybackUrl = raw;
+      if (!usesVodCache) {
+        _currentPlaybackUrl = raw;
       _qualityMasterUrl = _currentPlaybackUrl;
       _qualityMasterServerIndex = currentServerIndex;
       _selectedQualityVariant = null;
@@ -6899,6 +6994,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
       await player.open(Media(_currentPlaybackUrl!, httpHeaders: _headersForServer(null, _currentPlaybackUrl))).timeout(const Duration(seconds: 20));
       if (widget.contentType == 'movie' || widget.contentType == 'episode' || widget.contentType == 'channel') {
         await _waitForPlaybackStart();
+      }
       }
       if (!mounted) return;
       await _savePreferredServer();
@@ -6919,7 +7015,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
       if (mounted) _showControls();
       unawaited(_loadHlsQualityVariants());
     } catch (e) {
-      _handlePlaybackError('تعذر تشغيل هذا الرابط: $e');
+      _handlePlaybackError('تعذر تشغيل هذا الرابط');
     }
   }
 
@@ -7230,7 +7326,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
   }
 
   Future<void> _saveProgressAtPosition(Duration position) async {
-    if (widget.contentType == 'channel') return;
+    if (widget.contentType == 'channel' || _vodAttemptInProgress) return;
     if (position > Duration.zero && !_preferredServerSavedForPlayback) {
       _preferredServerSavedForPlayback = true;
       unawaited(_savePreferredServer());
@@ -7279,12 +7375,14 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
       // Keep the next episode ready immediately from its cached servers.
       // Source refresh runs in the background and failover can request fresh
       // candidates if every cached server fails.
-      unawaited(refreshManagedPlaybackSource(
-        contentType: 'episode',
-        contentId: id,
-        failedServerId: savedServers.isNotEmpty ? valueOf(savedServers.first['id']).trim() : '',
-        rotateOnly: true,
-      ).then<void>((_) {}));
+      if (!savedServers.any((s)=>VodPagePolicy.isPage(valueOf(s['stream_url'])))) {
+        unawaited(refreshManagedPlaybackSource(
+          contentType: 'episode',
+          contentId: id,
+          failedServerId: savedServers.isNotEmpty ? valueOf(savedServers.first['id']).trim() : '',
+          rotateOnly: true,
+        ).then<void>((_) {}));
+      }
       final servers = savedServers;
       final directServers = servers.where((server) =>
         StreamSourceDetector.isDirectMediaUrl(valueOf(server['stream_url']).trim())).toList();
@@ -8170,7 +8268,9 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
     if (index < 0 || index >= _runtimeServers.length || !mounted) return false;
     final server = _runtimeServers[index];
     var nextUrl = valueOf(server['stream_url']).trim();
-    if (_isVodPage(nextUrl)) {
+    _clearActiveVodCache();
+    final usesVodCache = _isVodPage(nextUrl) && VodPagePolicy.isPage(nextUrl);
+    if (!usesVodCache && _isVodPage(nextUrl)) {
       final direct = await _resolveVodPage(nextUrl, index);
       if (!mounted || direct == null) return false;
       nextUrl = direct;
@@ -8192,7 +8292,11 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
       controlsVisible = true;
     });
     try {
-      _currentPlaybackUrl = nextUrl;
+      if (usesVodCache) {
+        final direct = await _openCachedVod(nextUrl,index);
+        if (direct == null || direct.isEmpty || !mounted) return false;
+      } else {
+        _currentPlaybackUrl = nextUrl;
       _qualityMasterUrl = nextUrl;
       _qualityMasterServerIndex = index;
       _selectedQualityVariant = null;
@@ -8201,6 +8305,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
         Media(nextUrl, httpHeaders: _headersForServer(index, nextUrl)),
       ).timeout(const Duration(seconds: 12));
       await _waitForPlaybackStart();
+      }
       if (!mounted) return false;
       final prefs = await SharedPreferences.getInstance();
       await _restoreTrackPreferences(prefs);
@@ -8224,8 +8329,10 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
       await _handleLivePlaybackError();
       return;
     }
-    if (!mounted || _failoverInProgress || _playbackErrorPending) return;
+    if (!mounted || _failoverInProgress || _playbackErrorPending || _vodAttemptInProgress) return;
     _playbackErrorPending = true;
+    final vodKey = _activeVodCacheKey;
+    final vodUrl = _activeVodCacheUrl;
     final liveError=widget.contentType=='channel';
     final initialPosition=player.state.position;
     final initialChannel=_currentChannelId;
@@ -8236,11 +8343,11 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
     // player a short grace period and trust its actual playback state before
     // marking the server as failed or showing the error overlay.
     if(!immediate) await Future.delayed(Duration(seconds:liveError?4:10));
-    if (!mounted || _failoverInProgress || initialChannel!=_currentChannelId || initialServer!=currentServerIndex) {
+    if (!mounted || _failoverInProgress || _vodAttemptInProgress || initialChannel!=_currentChannelId || initialServer!=currentServerIndex || vodKey!=_activeVodCacheKey || vodUrl!=_activeVodCacheUrl) {
       _playbackErrorPending = false;
       return;
     }
-    if (liveError ? player.state.position > initialPosition && !player.state.buffering : player.state.position > Duration.zero) {
+    if (!immediate && ((liveError || vodKey != null) ? player.state.position > initialPosition && !player.state.buffering : player.state.position > Duration.zero)) {
       _playbackErrorPending = false;
       if (mounted) {
         setState(() {
@@ -8313,6 +8420,22 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
     // Movies and episodes: try every stored server before requesting a refresh.
     if (isMovieOrEpisode && widget.contentId.isNotEmpty) {
       _failoverInProgress = true;
+      if (vodKey != null && vodUrl != null) {
+        await _vodCache.forget(vodKey,expectedUrl:vodUrl);
+        if (!mounted) { _failoverInProgress = false; return; }
+        if (_vodRetriedDuringPlayback.add(vodKey)) {
+          final position = player.state.position;
+          if (await _tryMovieServer(currentServerIndex)) {
+            if (position > Duration.zero && mounted) {
+              try { await player.seek(position); } catch (_) {}
+            }
+            _failedServers.clear();
+            _failoverInProgress = false;
+            return;
+          }
+        }
+      }
+      if (!mounted) { _failoverInProgress = false; return; }
       _failedServers.add(currentServerIndex);
       setState(() {
         opening = true;
@@ -8871,7 +8994,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
   }
 
   Future<void> _switchServer(int index) async {
-    if (index < 0 || index >= _runtimeServers.length ||
+    if (_vodAttemptInProgress || (widget.contentType!='channel' && _failoverInProgress) || index < 0 || index >= _runtimeServers.length ||
         (index == currentServerIndex && error == null)) return;
     if (widget.contentType == 'channel') {
       if (!_failoverInProgress && !opening) await _startLivePlayback(serverIndex: index);
@@ -8888,6 +9011,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
       if(!(await _tryMovieServer(index))&&mounted)setState((){opening=false;error='تعذر تشغيل السيرفر';});
       return;
     }
+    _vodRetriedDuringPlayback.clear();
     var url = rawUrl;
     if (widget.contentType == 'channel') {
       final prepared = await _prepareChannelServerUrl(rawUrl, index);
@@ -8897,10 +9021,12 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
       }
       url = prepared;
     } else if (_isVodPage(url)) {
+      if (!VodPagePolicy.isPage(url)) {
       final direct = await _resolveVodPage(url, index);
       if (!mounted || direct == null) return;
       if(direct.isEmpty){ _message('تعذر تجهيز السيرفر، جرّب سيرفر آخر'); return; }
       url = direct;
+      }
     } else if (!StreamSourceDetector.isDirectMediaUrl(url)) {
       await _setLandscape(true);
       await Navigator.push(context, MaterialPageRoute(
