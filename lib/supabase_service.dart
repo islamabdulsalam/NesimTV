@@ -200,7 +200,21 @@ class SupabaseService {
     int? limit,
   }) async {
     final records = await _getData(table, limit: limit);
-    final groups = (await _getSimilarContentGroups())
+    return groupForSearch(records, contentType, limit: limit, fetchMissing: true);
+  }
+
+  static Iterable<Map<String, dynamic>> searchMembers(Map<String, dynamic> item) sync* {
+    yield item;
+    final members = item['_similarGroupMembers'];
+    if (members is List) yield* members.whereType<Map<String, dynamic>>();
+  }
+
+  static Future<List<Map<String, dynamic>>> groupForSearch(
+    List<Map<String, dynamic>> records, String contentType, {
+    int? limit, bool fetchMissing = false, List<Map<String, dynamic>>? groupData,
+  }) async {
+    final table = contentType == 'movie' ? 'movies' : 'series';
+    final groups = (groupData ?? await _getSimilarContentGroups())
         .where((group) => group['content_type']?.toString() == contentType)
         .toList();
     if (groups.isEmpty) return records;
@@ -221,7 +235,7 @@ class SupabaseService {
           .where((id) => id.isNotEmpty).toList();
       if (ids.length < 2) continue;
       final missing = ids.where((id) => !byId.containsKey(id)).toList();
-      if (missing.isNotEmpty) {
+      if (fetchMissing && missing.isNotEmpty) {
         try {
           final fetched = await _getRows(table, {
             'id': 'in.(${missing.join(',')})',
