@@ -160,7 +160,7 @@ class _VodPreparationState extends State<VodPreparation> with WidgetsBindingObse
       await _collect();
       if(!active)return;
       setState((){});
-      if(rows.isEmpty)message='ما في سيرفرات شوف لايف قابلة للتجهيز';
+      if(rows.isEmpty)message='ما في سيرفرات شوف لايف أو ماي سيد قابلة للتجهيز';
       for(final row in rows){
         if(!active)return;
         try{await _prepare(row);}catch(_){failed++;}

@@ -1,3 +1,4 @@
+import 'myseed.dart';
 import 'shoof.dart';
 import 'series_metadata_repair.dart';
 import 'network_protection.dart';
@@ -2694,7 +2695,7 @@ final result = await showDialog<Map<String, dynamic>>(
                             setDialogState(() => pageImportLoading = true);
                             try {
                               final data = await _inspectContentPage(pageUrlController.text, 'series');
-                              if(Shoof.site(Uri.tryParse(pageUrlController.text.trim()))){
+                              if(Shoof.site(Uri.tryParse(pageUrlController.text.trim())) || MySeed.site(Uri.tryParse(pageUrlController.text.trim()))){
                                 pageUrlController.text=data['page_url'].toString();
                               }
                               final pageHost = Uri.tryParse(pageUrlController.text.trim())?.host.toLowerCase() ?? '';
@@ -2980,7 +2981,7 @@ final result = await showDialog<Map<String, dynamic>>(
         showMessage('تم إنشاء القناة وإضافتها للباقة');
         return;
       }
-      if (isSeries && existing==null && Shoof.site(Uri.tryParse(result['source_page_url'].toString()))) {
+      if (isSeries && existing==null && (Shoof.site(Uri.tryParse(result['source_page_url'].toString())) || MySeed.site(Uri.tryParse(result['source_page_url'].toString())))) {
         final info=await _inspectContentPage(result['source_page_url'].toString(),'series');
         await ShamTVBackgroundImportService.start(
           items:[{...info,...result,'page_url':info['page_url'],'title':info['title']}],
