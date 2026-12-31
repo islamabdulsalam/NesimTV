@@ -40,6 +40,7 @@ import 'shamtv_cloud_service.dart';
 import 'shamtv_presence_service.dart';
 import 'shamtv_background_import_service.dart';
 import 'stream_source_detector.dart';
+import 'vod_page_policy.dart';
 import 'tv_channel_overlay.dart';
 import 'live_failover.dart';
 import 'live_catalogue.dart';
@@ -4580,7 +4581,8 @@ class _DetailsPageState extends State<DetailsPage> {
         : await StreamSourceDetector.probeHlsPlaylistUrl(
             url, headers: _playbackProbeHeaders(servers, initialServerIndex));
     if (detectedHlsUrl != null) url = detectedHlsUrl;
-    if (youtubeVideoId(url)==null && !_isDirectMediaUrl(url) && detectedHlsUrl == null && !isMovieOrEpisode) {
+    if (youtubeVideoId(url)==null && !_isDirectMediaUrl(url) && detectedHlsUrl == null &&
+        (!isMovieOrEpisode || VodPagePolicy.isPage(url) || ShamTVVideoProviders.detect(url) != null)) {
       if ((contentType == 'movie' || contentType == 'episode') &&
           (uri.scheme == 'http' || uri.scheme == 'https')) {
         // First resolve public player/embed pages automatically. If extraction
@@ -4594,10 +4596,14 @@ class _DetailsPageState extends State<DetailsPage> {
         if (!mounted || resolved == null) return;
         final resolvedUrl = resolved['url']?.toString().trim() ?? '';
         if (resolvedUrl.isEmpty || !_isDirectMediaUrl(resolvedUrl)) return;
+        final session = servers.map((s) => Map<String, dynamic>.from(s)).toList();
+        if (initialServerIndex >= 0 && initialServerIndex < session.length) {
+          session[initialServerIndex]['request_headers'] = resolved['headers'];
+        }
         await _startPlayback(
           resolvedUrl,
           title,
-          servers: servers,
+          servers: session,
           initialServerIndex: initialServerIndex,
           progressKey: progressKey,
           contentType: contentType,
@@ -7126,6 +7132,24 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
     return resolved;
   }
 
+  bool _isVodPage(String url) =>
+      (widget.contentType == 'episode' || widget.contentType == 'movie') &&
+      !StreamSourceDetector.isDirectMediaUrl(url) &&
+      (VodPagePolicy.isPage(url) || ShamTVVideoProviders.detect(url) != null);
+
+  Future<String?> _resolveVodPage(String page, int index) async {
+    if (!mounted || ModalRoute.of(context)?.isCurrent != true) return null;
+    final result = await Navigator.push<Map<String, dynamic>>(context,
+      MaterialPageRoute(builder: (_) => ShamTVServerResolverPage(url: page, title: widget.title)));
+    if (!mounted || result == null) return null;
+    final direct = VodPagePolicy.choose([result['url']]);
+    if (direct.isEmpty) return null;
+    if (index >= 0 && index < _runtimeServers.length) {
+      _runtimeServers[index]['request_headers'] = result['headers'];
+    }
+    return direct;
+  }
+
   Future<void> _open([String? url]) async {
     if (widget.contentType == 'channel') {
       unawaited(_loadInitialLiveSettings());
@@ -7136,7 +7160,18 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
       return;
     }
     try {
-      final raw=url??widget.url;
+      var raw=url??widget.url;
+      if (_isVodPage(raw)) {
+        await WidgetsBinding.instance.endOfFrame;
+        if (!mounted) return;
+        final direct = await _resolveVodPage(raw, currentServerIndex);
+        if (!mounted) return;
+        if (direct == null) {
+          setState(() { opening = false; error = 'لم يتم اختيار رابط تشغيل'; });
+          return;
+        }
+        raw = direct;
+      }
       if(youtubeVideoId(raw)!=null){
         if(await _openYoutube(raw,currentServerIndex))return;
         if(mounted)await _fallbackFromYoutube(currentServerIndex);
@@ -8422,7 +8457,12 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
   Future<bool> _tryMovieServer(int index) async {
     if (index < 0 || index >= _runtimeServers.length || !mounted) return false;
     final server = _runtimeServers[index];
-    final nextUrl = valueOf(server['stream_url']).trim();
+    var nextUrl = valueOf(server['stream_url']).trim();
+    if (_isVodPage(nextUrl)) {
+      final direct = await _resolveVodPage(nextUrl, index);
+      if (!mounted || direct == null) return false;
+      nextUrl = direct;
+    }
     if (nextUrl.isEmpty) return false;
     if(youtubeVideoId(nextUrl)!=null){
       if(_youtubeFailedIndices.contains(index))return false;
@@ -9127,6 +9167,10 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
         return;
       }
       url = prepared;
+    } else if (_isVodPage(url)) {
+      final direct = await _resolveVodPage(url, index);
+      if (!mounted || direct == null) return;
+      url = direct;
     } else if (!StreamSourceDetector.isDirectMediaUrl(url)) {
       await _setLandscape(true);
       await Navigator.push(context, MaterialPageRoute(
@@ -10508,14 +10552,11 @@ class _ShamTVServerResolverPageState extends State<ShamTVServerResolverPage> {
         return;
       }
       final media = decoded['media'] is List ? decoded['media'] as List : const [];
-      final direct = media.map((item) => item.toString()).firstWhere(
-        (url) => StreamSourceDetector.isDirectMediaUrl(url),
-        orElse: () => '',
-      );
+      final direct = VodPagePolicy.choose(media);
       if (direct.isNotEmpty) {
         final playbackHeaders = _safeHeaders(referer: currentUrl);
         timeoutTimer?.cancel();
-        if (mounted) Navigator.pop<Map<String, dynamic>>(context, {
+        if (mounted && ModalRoute.of(context)?.isCurrent == true) Navigator.pop<Map<String, dynamic>>(context, {
           'url': direct,
           'headers': playbackHeaders,
         });
