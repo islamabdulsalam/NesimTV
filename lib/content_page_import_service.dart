@@ -1,3 +1,4 @@
+import 'shoof.dart';
 import 'dart:convert';
 
 import 'package:http/http.dart' as http;
@@ -65,7 +66,7 @@ class ContentPageImportService {
     if (looksLikeHome) return true;
 
     // Akwam's SEO landing title can appear on arbitrary detail paths.
-    if (_isAkwamHost(uri.host) &&
+    if (isAkwamHost(uri.host) &&
         normalizedTitle.contains('أكوام') &&
         (normalizedTitle.contains('أحدث الأفلام') ||
          normalizedTitle.contains('أحدث المسلسلات'))) {
@@ -82,7 +83,7 @@ class ContentPageImportService {
     return isRejectedContentPage(rawUrl, title: title);
   }
 
-  static bool _isAkwamHost(String host) {
+  static bool isAkwamHost(String host) {
     final value = host.toLowerCase();
     return value == 'akwam.ss' || value.endsWith('.akwam.ss') ||
         RegExp(r'(^|\.)akwam\.[a-z]{2,}$').hasMatch(value);
@@ -150,7 +151,32 @@ class ContentPageImportService {
           'الصفحة التي أعادها الموقع هي تسجيل دخول أو صفحة رئيسية وليست صفحة فيلم أو مسلسل.',
         );
       }
-      if (metadataOnly) {
+      if (Shoof.site(uri)) {
+        if(uri.path.endsWith('/servers/')) uri=Uri.https(uri.host,uri.pathSegments.take(2).join('/')+'/');
+        final kind = Shoof.kind(uri);
+        if (kind=='episode') {
+          return inspect(Shoof.parent(uri,html).toString(),metadataOnly:metadataOnly);
+        }
+        if(kind!='series' && kind!='movie') throw const FormatException('رابط العمل غير صالح');
+        metadata['media_type']=kind;
+        final heading = RegExp(r'<h1\b[^>]*>([\s\S]*?)</h1>',caseSensitive:false).firstMatch(html);
+        metadata['title']=Shoof.label(_clean(heading?[1] ?? metadata['title']));
+        if (heading!=null) {
+          final info=html.substring(heading.end);
+          final block=info.substring(0,info.length>2400?2400:info.length);
+          final year=RegExp(r'>\s*((?:19|20)\d\d)\s*<').firstMatch(block)?[1];
+          if(year!=null) metadata['release_year']=year;
+        }
+        if(!metadataOnly && kind=='series') {
+          final listing=Shoof.listing(uri,html);
+          if(listing.isEmpty) throw const FormatException('لم يتم تحديد حلقات لهذا المسلسل');
+          metadata['edition']=Shoof.edition(listing.map((e)=>Uri.parse(e['source_page_url']).pathSegments[1]).join(' '));
+        }
+        if(!metadataOnly && kind=='movie') {
+          metadata['stream_sources']=(await Shoof.servers(uri,html,_fetchPublicHtml)).take(3).toList();
+        }
+      }
+      if (metadataOnly || Shoof.site(uri)) {
         metadata['poster_url'] = _resolveImage(uri, metadata['poster_url']?.toString() ?? '');
         metadata['backdrop_url'] = _resolveImage(uri, metadata['backdrop_url']?.toString() ?? '');
         metadata['page_url'] = uri.toString();
@@ -642,6 +668,12 @@ class ContentPageImportService {
     }
     return unique.values.toList();
   }
+
+  static Future<List<Map<String,dynamic>>> shoofEpisodes(Uri uri) async =>
+      Shoof.listing(uri,await _fetchPublicHtml(uri));
+
+  static Future<List<Map<String,dynamic>>> shoofServers(Uri uri) =>
+      Shoof.servers(uri,'',_fetchPublicHtml);
 
   static Future<String> _fetchPublicHtml(Uri initial) async {
     final client = http.Client();

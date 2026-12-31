@@ -561,6 +561,12 @@ Future<void> openWatchRecord(BuildContext context, Map<String, dynamic> record) 
       return;
     }
     final isDirectMedia = RegExp(r'\.(mp4|m4v|mkv|mov|webm|avi|wmv|flv|mpg|mpeg|3gp|ts|m3u8|mpd|mp3|aac|m4a|ogg|wav)$', caseSensitive: false).hasMatch(uri.path);
+    if ((type=='movie'||type=='episode') && VodPagePolicy.isPage(url)) {
+      if(!context.mounted) return;
+      await Navigator.push(context,MaterialPageRoute(builder:(_)=>ShamTVPlayerPage(
+        url:url,title:title,servers:servers,progressKey:progressKey,contentType:type,contentId:id)));
+      return;
+    }
     if (!isDirectMedia) {
       if (uri.scheme == 'http' || uri.scheme == 'https') {
         if (!context.mounted) return;
@@ -4395,7 +4401,7 @@ class _DetailsPageState extends State<DetailsPage> {
             url, headers: _playbackProbeHeaders(servers, initialServerIndex));
     if (detectedHlsUrl != null) url = detectedHlsUrl;
     if (youtubeVideoId(url)==null && !_isDirectMediaUrl(url) && detectedHlsUrl == null &&
-        (!isMovieOrEpisode || VodPagePolicy.isPage(url) || ShamTVVideoProviders.detect(url) != null)) {
+        (!isMovieOrEpisode || (!VodPagePolicy.isPage(url) && ShamTVVideoProviders.detect(url) != null))) {
       if ((contentType == 'movie' || contentType == 'episode') &&
           (uri.scheme == 'http' || uri.scheme == 'https')) {
         // First resolve public player/embed pages automatically. If extraction
@@ -4437,7 +4443,7 @@ class _DetailsPageState extends State<DetailsPage> {
     }
     final selectedPlayer = AppTheme.playerOptions['preferredPlayer'] as String;
     if (!mounted) return;
-    if (selectedPlayer == 'internal') {
+    if (selectedPlayer == 'internal' || (isMovieOrEpisode && VodPagePolicy.isPage(url))) {
       Navigator.push(context, MaterialPageRoute(
         builder: (_) => ShamTVPlayerPage(
           url: url,
@@ -6843,6 +6849,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
     final result = await Navigator.push<Map<String, dynamic>>(context,
       MaterialPageRoute(builder: (_) => ShamTVServerResolverPage(url: page, title: widget.title)));
     if (!mounted || result == null) return null;
+    if(result['failed']==true) return '';
     final direct = VodPagePolicy.choose([result['url']]);
     if (direct.isEmpty) return null;
     if (index >= 0 && index < _runtimeServers.length) {
@@ -6869,6 +6876,10 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
         if (!mounted) return;
         if (direct == null) {
           setState(() { opening = false; error = 'لم يتم اختيار رابط تشغيل'; });
+          return;
+        }
+        if(direct.isEmpty){
+          await _handlePlaybackError('تعذر تجهيز السيرفر', immediate:true);
           return;
         }
         raw = direct;
@@ -8207,7 +8218,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
     }
   }
 
-  Future<void> _handlePlaybackError(String message) async {
+  Future<void> _handlePlaybackError(String message,{bool immediate=false}) async {
     if(_youtubeId!=null)return;
     if (widget.contentType == 'channel') {
       await _handleLivePlaybackError();
@@ -8224,7 +8235,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
     // after the first video/audio packets have started playing. Give the
     // player a short grace period and trust its actual playback state before
     // marking the server as failed or showing the error overlay.
-    await Future.delayed(Duration(seconds:liveError?4:10));
+    if(!immediate) await Future.delayed(Duration(seconds:liveError?4:10));
     if (!mounted || _failoverInProgress || initialChannel!=_currentChannelId || initialServer!=currentServerIndex) {
       _playbackErrorPending = false;
       return;
@@ -8366,10 +8377,27 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
         if (payload is Map && payload['success'] == true && newServers.isNotEmpty) {
           // The Edge Function saves and verifies replacements before deleting
           // stale rows owned by this same source page.
-          _runtimeServers = newServers;
+          final updated=<Map<String,dynamic>>[...newServers];
+          final seen=updated.map((row)=>valueOf(row['stream_url']).trim()).toSet();
+          final ids=updated.map((row)=>valueOf(row['id'])).where((id)=>id.isNotEmpty).toSet();
+          try {
+            final saved=await SupabaseService.getPlaybackServers(
+              contentType:widget.contentType,contentId:widget.contentId);
+            for(final row in saved){
+              if(!ids.contains(valueOf(row['id'])) && seen.add(valueOf(row['stream_url']).trim())) updated.add(row);
+            }
+          } catch (_) {
+            // Retain stable provider pages if the post-refresh read fails.
+            for(final row in _runtimeServers){
+              final url=valueOf(row['stream_url']).trim();
+              if(VodPagePolicy.isPage(url) && !ids.contains(valueOf(row['id'])) && seen.add(url)) updated.add(row);
+            }
+          }
+          if(!mounted) return;
+          _runtimeServers = updated;
           _failedServers.clear();
           currentServerIndex = 0;
-          for (var index = 0; index < _runtimeServers.length; index++) {
+          for (var index = 0; index < newServers.length; index++) {
             if (await _tryMovieServer(index)) {
               _failedServers.clear();
               _failoverInProgress = false;
@@ -8871,6 +8899,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
     } else if (_isVodPage(url)) {
       final direct = await _resolveVodPage(url, index);
       if (!mounted || direct == null) return;
+      if(direct.isEmpty){ _message('تعذر تجهيز السيرفر، جرّب سيرفر آخر'); return; }
       url = direct;
     } else if (!StreamSourceDetector.isDirectMediaUrl(url)) {
       await _setLandscape(true);
@@ -10054,6 +10083,7 @@ class _ShamTVServerResolverPageState extends State<ShamTVServerResolverPage> {
   Timer? timeoutTimer;
   String currentUrl = '';
   String get providerName => ShamTVVideoProviders.detect(widget.url) ?? 'مشغّل الفيديو';
+  bool get internal => VodPagePolicy.isPage(widget.url);
   bool checking = false;
   bool fallbackVisible = false;
   int navigationDepth = 0;
@@ -10216,14 +10246,15 @@ class _ShamTVServerResolverPageState extends State<ShamTVServerResolverPage> {
         },
       ))
       ..loadRequest(Uri.parse(widget.url), headers: _safeHeaders());
-    timeoutTimer = Timer(const Duration(seconds: 90), _showFallback);
+    timeoutTimer = Timer(Duration(seconds: internal ? 18 : 90), _showFallback);
   }
 
   Future<void> _inspectPage() async {
-    if (!mounted || checking) return;
+    if (!mounted || checking || ModalRoute.of(context)?.isCurrent != true) return;
     checking = true;
     try {
       final raw = await controller.runJavaScriptReturningResult(_scanScript);
+      if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
       dynamic decoded = raw;
       if (decoded is String) {
         decoded = jsonDecode(decoded);
@@ -10278,6 +10309,13 @@ class _ShamTVServerResolverPageState extends State<ShamTVServerResolverPage> {
 
   void _showFallback() {
     if (!mounted || fallbackVisible) return;
+    if(internal) {
+      if(ModalRoute.of(context)?.isCurrent==true) {
+        timeoutTimer?.cancel();
+        Navigator.pop<Map<String,dynamic>>(context,{'failed':true});
+      }
+      return;
+    }
     setState(() => fallbackVisible = true);
   }
 
@@ -10299,6 +10337,16 @@ class _ShamTVServerResolverPageState extends State<ShamTVServerResolverPage> {
 
   @override
   Widget build(BuildContext context) {
+    if(internal) {
+      return Scaffold(backgroundColor:Colors.black,body:Stack(fit:StackFit.expand,children:[
+        Offstage(offstage:true,child:WebViewWidget(controller:controller)),
+        const Center(child:Column(mainAxisSize:MainAxisSize.min,children:[
+          CircularProgressIndicator(),SizedBox(height:16),
+          Text('جارٍ تجهيز السيرفر…',style:TextStyle(color:Colors.white)),
+        ])),
+        const SafeArea(child:Align(alignment:Alignment.topLeft,child:BackButton(color:Colors.white))),
+      ]));
+    }
     return Scaffold(
       backgroundColor: Colors.black,
       body: Stack(
