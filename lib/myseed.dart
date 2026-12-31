@@ -1,0 +1,92 @@
+import 'season_numbers.dart';
+import 'shoof.dart';
+
+class MySeed {
+  static bool site(Uri? u)=>u!=null && u.scheme=='https' && u.host=='myseed.sbs' &&
+      u.port==443 && u.userInfo.isEmpty;
+  static List<String> parts(Uri u)=>u.pathSegments.where((s)=>s.isNotEmpty).toList();
+  static String kind(Uri u){
+    if(!site(u))return '';
+    final p=parts(u);
+    if(p.any((s)=>s.contains('/')))return '';
+    if(p.length==2 && p.first=='selary')return 'series';
+    if(p.length!=1)return '';
+    if(p.first.startsWith('فيلم-'))return 'movie';
+    if(p.first.startsWith('مسلسل-'))return 'episode';
+    return '';
+  }
+  static Uri detail(Uri u){
+    final p=parts(u);
+    if(p.length==2 && {'watch','download'}.contains(p.last))p.removeLast();
+    return Uri.https(u.host,'/'+p.join('/')+'/');
+  }
+  static Iterable<MapEntry<Uri,String>> anchors(Uri base,String html) sync* {
+    for(final m in RegExp(r'<a\b([^>]*)>',caseSensitive:false).allMatches(html)){
+      final tag=m[1]!;
+      final href=RegExp(r'''(?:^|\s)href\s*=\s*["']([^"']+)["']''',caseSensitive:false).firstMatch(tag)?[1];
+      if(href==null)continue;
+      final target=Uri.tryParse(href);
+      if(target==null)continue;
+      final u=base.resolveUri(target);
+      if(site(u))yield MapEntry(u,tag);
+    }
+  }
+  static final ep=RegExp(r'(?:^|-)(?:s(\d+)-)?(?:eps?|الحلقة)-?(\d+)(?:-|$)',caseSensitive:false);
+  static Uri parent(Uri base,String html){
+    final slug=parts(base).first;
+    final prefix=slug.split(ep).first;
+    final candidates=anchors(base,html).where((a)=>kind(a.key)=='series')
+      .map((a)=>detail(a.key)).where((u){
+        final name=parts(u).last;
+        return name==prefix || name.startsWith('$prefix-') ||
+          Shoof.key(name)==Shoof.key(prefix);
+      }).toSet();
+    final roots=candidates.where((u)=>titledSeason(Shoof.clean(parts(u).last))==null).toList();
+    if(roots.length==1)return roots.single;
+    if(candidates.length==1)return candidates.single;
+    throw const FormatException('استخدم رابط المسلسل الرئيسي من ماي سيد');
+  }
+  static List<Map<String,dynamic>> listing(Uri base,String html){
+    final result=<String,Map<String,dynamic>>{};
+    for(final block in RegExp(r'<ul\b[^>]*episodes__list[^>]*>([\s\S]*?)</ul>',caseSensitive:false).allMatches(html)){
+      for(final a in anchors(base,block[1]!)){
+        if(kind(a.key)!='episode')continue;
+        final slug=parts(a.key).first;
+        final match=ep.firstMatch(slug);
+        final n=int.tryParse(match?[2]??'')??0;
+        if(n<=0)continue;
+        final season=int.tryParse(match?[1]??'')??titledSeason(Shoof.clean(slug))??titledSeason(Shoof.clean(parts(base).last))??1;
+        final key='$season/$n';
+        final url=detail(a.key).toString();
+        if(result[key]!=null && result[key]!['source_page_url']!=url)throw const FormatException('تعارض في أرقام الحلقات');
+        result[key]={'episode_number':n,'season_number':season,'source_page_url':url};
+      }
+    }
+    return result.values.toList();
+  }
+  static Future<List<Map<String,dynamic>>> episodes(Uri base,Future<String> Function(Uri) read)async{
+    final html=await read(base);
+    final rows=listing(base,html);
+    final seasons=anchors(base,html).where((a)=>kind(a.key)=='series' &&
+        a.value.contains('season__btn')).map((a)=>detail(a.key)).toSet()..remove(detail(base));
+    for(final season in seasons){
+      final other=listing(season,await read(season));
+      for(final row in other){
+        if(rows.any((r)=>r['source_page_url']==row['source_page_url']))continue;
+        if(rows.any((r)=>r['episode_number']==row['episode_number']&&r['season_number']==row['season_number'])){
+          throw const FormatException('تعارض أرقام المواسم');
+        }
+        rows.add(row);
+      }
+    }
+    return rows..sort((a,b){
+      final c=(a['season_number'] as int).compareTo(b['season_number'] as int);
+      return c!=0?c:(a['episode_number'] as int).compareTo(b['episode_number'] as int);
+    });
+  }
+  static List<Map<String,dynamic>> watch(Uri u,String html){
+    final watch=detail(u).resolve('watch/');
+    if(!anchors(u,html).any((a)=>a.key.path==watch.path))return [];
+    return [{'url':watch.toString()}];
+  }
+}

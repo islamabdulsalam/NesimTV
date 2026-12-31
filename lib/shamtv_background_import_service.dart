@@ -1,3 +1,4 @@
+import 'myseed.dart';
 import 'shoof.dart';
 import 'series_metadata_repair.dart';
 import 'season_numbers.dart';
@@ -14,6 +15,7 @@ import 'content_category_import_service.dart';
 import 'content_page_import_service.dart';
 import 'stream_source_detector.dart';
 
+bool _catalogueHost(Uri? u)=>Shoof.site(u)||MySeed.site(u);
 const _jobKey = 'shamtv_background_import_job';
 const _workName = 'shamtv_content_import';
 const _scanWorkName = 'shamtv_content_scan';
@@ -567,7 +569,7 @@ class ShamTVBackgroundImportService {
       offset+=page.length;
     }
     final packageNames=<String,String>{};
-    if (type=='series' && items.any((e)=>Shoof.site(Uri.tryParse(e['page_url'].toString())))) {
+    if (type=='series' && items.any((e)=>_catalogueHost(Uri.tryParse(e['page_url'].toString())))) {
       final rows=await AuthService.client.from('content_packages').select('id,name').eq('content_type','series');
       for(final r in rows){packageNames[r['id'].toString()]=r['name'].toString();}
     }
@@ -648,8 +650,8 @@ class ShamTVBackgroundImportService {
           (record) => record['source_page_url']?.toString().trim() == itemUrl.trim(),
         );
         final incoming=Uri.tryParse(itemUrl);
-        final shoof=Shoof.site(incoming);
-        if(shoof && Shoof.kind(incoming!)!=type) throw const FormatException('نوع الرابط لا يطابق القسم');
+        final shoof=_catalogueHost(incoming);
+        if(shoof && (MySeed.site(incoming)?MySeed.kind(incoming!):Shoof.kind(incoming!))!=type) throw const FormatException('نوع الرابط لا يطابق القسم');
         if(shoof && type=='movie' && (item['stream_sources'] as List? ?? []).isEmpty) {
           throw const FormatException('لم تظهر سيرفرات للفيلم');
         }
@@ -680,7 +682,7 @@ class ShamTVBackgroundImportService {
             final oldEdition=Shoof.edition('${row['title']} $names ${oldUri?.pathSegments.join(" ")}');
             if(oldEdition.isNotEmpty && edition.isNotEmpty && oldEdition!=edition && oldEdition!='mixed') continue;
             if(oldEdition=='mixed' || oldEdition!=edition || oldUri==null ||
-                !ContentPageImportService.isAkwamHost(oldUri.host)) {
+                !(ContentPageImportService.isAkwamHost(oldUri.host) || (MySeed.site(incoming)&&Shoof.site(oldUri)) || (Shoof.site(incoming)&&MySeed.site(oldUri)))) {
               throw const FormatException('يلزم مراجعة تطابق المصدر والنسخة قبل الدمج');
             }
             candidates.add(row);
@@ -891,6 +893,11 @@ class ShamTVBackgroundImportService {
       final latestAfterItem = await ShamTVBackgroundImportService.job(expectedJobId);
       if (latestAfterItem == null || latestAfterItem['id']?.toString() != expectedJobId || latestAfterItem['status'] == 'cancelled') {
         return;
+      }
+      if(contentId!=null && _catalogueHost(Uri.tryParse(itemUrl)) && !repairOnly){
+        final targets=(job['vod_targets'] as List? ?? []).map((id)=>id.toString()).toSet();
+        targets.add(contentId!);
+        job['vod_targets']=targets.toList();
       }
       recordImportOutcome(job, disposition, index:itemIndex, title:title, contentId:contentId, issue:issue, episodes:episodeSummary);
       job['message'] = (repairOnly ? 'تم فحص ' : 'تمت معالجة ') + job['processed'].toString() + ' من ' + job['total'].toString();
@@ -1130,9 +1137,9 @@ class ShamTVBackgroundImportService {
     }
     Future<bool> preserveExisting(Map<String,dynamic> existing) async {
       final saved = await _retryWrite(() => savedServers(existing['id'].toString()));
-      if(Shoof.site(Uri.tryParse(source)) && servers.isNotEmpty) {
+      if(_catalogueHost(Uri.tryParse(source)) && servers.isNotEmpty) {
         final previous=Uri.tryParse(existing['source_page_url']?.toString()??'');
-        if(previous!=null && (ContentPageImportService.isAkwamHost(previous.host) ||
+        if(previous!=null && (ContentPageImportService.isAkwamHost(previous.host) || previous.toString()==source || (MySeed.site(previous)&&Shoof.site(Uri.tryParse(source))) || (Shoof.site(previous)&&MySeed.site(Uri.tryParse(source))) ||
             Shoof.canFill(previous.toString(),source,validUrl(existing['stream_url']) || saved.isNotEmpty))) return false;
       }
       // Never replace working rows or turn a deliberately disabled row back on.
@@ -1177,7 +1184,7 @@ class ShamTVBackgroundImportService {
     final urls = servers.map((s) => s['url'].toString().trim()).toSet().toList();
     // A single insert keeps all rows for this episode together. On a response
     // failure re-read the saved rows before retrying, avoiding duplicate URLs.
-    final before=Shoof.site(Uri.tryParse(source)) ? await savedServers(episodeId) : <Map<String,dynamic>>[];
+    final before=_catalogueHost(Uri.tryParse(source)) ? await savedServers(episodeId) : <Map<String,dynamic>>[];
     await _retryWrite(() async {
       final saved = await savedServers(episodeId);
       final known = saved.map((r) => r['stream_url']?.toString().trim() ?? '').toSet();
@@ -1202,7 +1209,7 @@ class ShamTVBackgroundImportService {
     if (!activeUrls.containsAll(urls)) {
       throw const SeriesRepairIssue('لم يتم التأكد من حفظ جميع سيرفرات الحلقة');
     }
-    if(before.isEmpty && savedEpisode['source_page_url']==null && Shoof.site(Uri.tryParse(source))){
+    if(before.isEmpty && savedEpisode['source_page_url']==null && _catalogueHost(Uri.tryParse(source))){
       await AuthService.client.from('episodes').update({'source_page_url':source})
         .eq('id',episodeId).isFilter('source_page_url',null);
     }
@@ -1237,7 +1244,7 @@ class ShamTVBackgroundImportService {
   }) async {
     final summary = EpisodeImportSummary();
     final uri = Uri.tryParse(pageUrl);
-    if(uri!=null && Shoof.kind(uri)=='series') {
+    if(uri!=null && (Shoof.kind(uri)=='series'||MySeed.kind(uri)=='series')) {
       final rows=await ContentPageImportService.shoofEpisodes(uri);
       if(rows.isEmpty) summary.sourceIssue='لم تظهر حلقات مطابقة';
       final seasons=<int,String>{};

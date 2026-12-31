@@ -4,8 +4,8 @@ import '../lib/vod_playback_cache.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
-  const source = 'https://provider.example/play/video?server=1';
-  const other = 'https://provider.example/play/video?server=2';
+  const source = 'https://shooof.online/play/demo?serv=1';
+  const other = 'https://shooof.online/play/demo?serv=2';
   const good = VodPlaybackLink('https://media.example/a.m3u8',
     {'Referer':'https://provider.example/'});
   const next = VodPlaybackLink('https://media.example/b.m3u8', {});
@@ -21,6 +21,26 @@ void main() {
     key = VodPlaybackCache.key('guest','episode:1',source);
   });
 
+  test('prepared server starts on the first tap without visiting the provider',()async{
+    final seconds=getSeconds(clock);
+    final row={'source':source,'url':good.url,'expires':seconds+100};
+    expect(cache.sharedLink(row,other),isNull);
+    expect(cache.sharedLink({...row,'source':'https://other.example/play/demo'},'https://other.example/play/demo'),isNull);
+    expect(cache.sharedLink({...row,'expires':seconds},source),isNull);
+    expect(cache.sharedLink({...row,'url':good.url+'?token=private'},source),isNull);
+    final result=await cache.play(key,active:()=>true,prepared:cache.sharedLink(row,source),
+      resolve:()async=>throw StateError('unexpected resolution'),
+      open:(link,saved)async=>saved);
+    expect(result?.url,good.url);
+    final retry=await cache.play(key,active:()=>true,prepared:cache.sharedLink(row,source),
+      resolve:()async=>next,open:(link,saved)async=>!saved);
+    expect(retry?.url,next.url);
+  });
+  test('verify actual playlist and reject error html and segments',(){
+    expect(VodPlaybackCache.isMediaPrefix(good.url,'#EXTM3U\\n#EXTINF:5,'.codeUnits),true);
+    expect(VodPlaybackCache.isMediaPrefix(good.url,'<html>error</html>'.codeUnits),false);
+    expect(VodPlaybackCache.isMediaPrefix('https://media.example/v.ts',[0,1]),false);
+  });
   test('first verified play is saved; next open never calls resolver', () async {
     var resolutions=0;
     var opened=0;

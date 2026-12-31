@@ -4,6 +4,11 @@ class VodPagePolicy {
     final uri = Uri.tryParse(raw.trim());
     if (uri == null || uri.scheme != 'https' || uri.userInfo.isNotEmpty) return false;
     final host = uri.host.toLowerCase();
+    if(host=='myseed.sbs' && uri.port==443){
+      final p=uri.pathSegments.where((s)=>s.isNotEmpty).toList();
+      return p.length==2 && p.last=='watch' && !p.first.contains('/') &&
+        (p.first.startsWith('فيلم-')||p.first.startsWith('مسلسل-'));
+    }
     return (host == 'shooof.online' &&
             (uri.path.startsWith('/play/') || uri.path.startsWith('/albaplayer/'))) ||
         (host == 'shooflive.vip' && uri.path.startsWith('/episode/') &&

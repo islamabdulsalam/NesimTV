@@ -1,3 +1,4 @@
+import 'myseed.dart';
 import 'shoof.dart';
 import 'dart:convert';
 
@@ -26,6 +27,9 @@ class ContentCategoryImportService {
       throw const ContentPageNotImportableException(
         'رابط تسجيل الدخول أو الصفحة الرئيسية ليس رابط قسم محتوى. أدخل رابط قسم الأفلام أو المسلسلات.',
       );
+    }
+    if(MySeed.site(current) && MySeed.kind(MySeed.detail(current)).isNotEmpty){
+      return [await ContentPageImportService.inspect(current.toString())];
     }
     if (Shoof.site(current)) {
       if(current.path.endsWith('/servers/')) current=Uri.https(current.host,current.pathSegments.take(2).join('/')+'/');
@@ -118,7 +122,7 @@ class ContentCategoryImportService {
           return <String, dynamic>{
             ...candidate,
             ...details,
-            'page_url': candidate['page_url'],
+            'page_url': details['page_url']??candidate['page_url'],
             'title': _first(details['title'], candidate['title']),
             'poster_url': _first(details['poster_url'], candidate['poster_url']),
             'category': _first(details['category'], candidate['category']),
@@ -126,6 +130,7 @@ class ContentCategoryImportService {
         } on ContentPageNotImportableException {
           return null;
         } catch (_) {
+          if(MySeed.site(Uri.tryParse(candidate['page_url'].toString())))return null;
           if(Shoof.site(Uri.tryParse(candidate['page_url'].toString()))) return null;
           final candidateTitle = candidate['title']?.toString() ?? '';
           if (candidateTitle.trim().isEmpty ||
@@ -163,6 +168,7 @@ class ContentCategoryImportService {
         item['_scan_incomplete'] = true;
       }
     }
+    if(MySeed.site(current))return {for(final r in results) r['page_url'].toString():r}.values.toList();
     return results;
   }
 
@@ -265,6 +271,13 @@ class ContentCategoryImportService {
       if (href.isEmpty || href.startsWith('#') || href.toLowerCase().startsWith('javascript:')) continue;
       final resolved = _validatedCandidate(base, href);
       if (resolved == null || resolved.host != base.host) continue;
+      if(MySeed.site(base)){
+        if(!opening.contains('movie__block') || MySeed.kind(resolved).isEmpty) continue;
+        final canonical=MySeed.detail(resolved).toString();
+        found[canonical]={'page_url':canonical,'title':MySeed.parts(resolved).last};
+        if(found.length>=itemLimit)break;
+        continue;
+      }
       if(Shoof.site(base) && !{'series','movie'}.contains(Shoof.kind(resolved))) continue;
       final path = resolved.path.toLowerCase();
       if (ContentPageImportService.isRejectedContentPage(resolved.toString())) continue;
@@ -357,7 +370,7 @@ class ContentCategoryImportService {
       final label = _clean(attrs['aria-label'] ?? attrs['title'] ?? '');
       final href = attrs['href'] ?? '';
       if (href.isEmpty) continue;
-      final isNext = rel.split(RegExp(r'\s+')).contains('next') ||
+      final isNext = (MySeed.site(base) && (attrs['class']??'').split(' ').contains('next')) || rel.split(RegExp(r'\s+')).contains('next') ||
           RegExp(r'^(next|التالي|التالية|›|»|→)$', caseSensitive: false).hasMatch(label);
       if (!isNext) continue;
       final uri = _validatedCandidate(base, href);
