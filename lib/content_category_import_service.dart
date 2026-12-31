@@ -1,3 +1,4 @@
+import 'shoof.dart';
 import 'dart:convert';
 
 import 'package:http/http.dart' as http;
@@ -25,6 +26,10 @@ class ContentCategoryImportService {
       throw const ContentPageNotImportableException(
         'رابط تسجيل الدخول أو الصفحة الرئيسية ليس رابط قسم محتوى. أدخل رابط قسم الأفلام أو المسلسلات.',
       );
+    }
+    if (Shoof.site(current)) {
+      if(current.path.endsWith('/servers/')) current=Uri.https(current.host,current.pathSegments.take(2).join('/')+'/');
+      if (Shoof.kind(current).isNotEmpty) return [await ContentPageImportService.inspect(current.toString())];
     }
     final visitedPages = <String>{};
     final candidates = <String, Map<String, dynamic>>{};
@@ -121,6 +126,7 @@ class ContentCategoryImportService {
         } on ContentPageNotImportableException {
           return null;
         } catch (_) {
+          if(Shoof.site(Uri.tryParse(candidate['page_url'].toString()))) return null;
           final candidateTitle = candidate['title']?.toString() ?? '';
           if (candidateTitle.trim().isEmpty ||
               ContentPageImportService.isRejectedContentPage(
@@ -259,6 +265,7 @@ class ContentCategoryImportService {
       if (href.isEmpty || href.startsWith('#') || href.toLowerCase().startsWith('javascript:')) continue;
       final resolved = _validatedCandidate(base, href);
       if (resolved == null || resolved.host != base.host) continue;
+      if(Shoof.site(base) && !{'series','movie'}.contains(Shoof.kind(resolved))) continue;
       final path = resolved.path.toLowerCase();
       if (ContentPageImportService.isRejectedContentPage(resolved.toString())) continue;
       if (path.isEmpty || path == '/' || RegExp(r'\.(jpg|jpeg|png|webp|gif|css|js|pdf|zip)$').hasMatch(path)) continue;
@@ -279,7 +286,7 @@ class ContentCategoryImportService {
           ContentPageImportService.isRejectedContentPage(resolved.toString(), title: title) ||
           (!pathLooksLikeContent && poster.isEmpty && !hasDescriptiveSlug)) continue;
 
-      final url = resolved.replace(fragment: '').toString();
+      final url = resolved.removeFragment().toString();
       final category = _extractAkwamCategories(html, match.start, match.end);
       found[url] = {
         'page_url': url,
