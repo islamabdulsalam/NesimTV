@@ -1,4 +1,4 @@
-// Keep provider pages stable. Never persist a transient playback URL.
+// Keep provider pages stable in the catalogue. Temporary URLs are device-local.
 class VodPagePolicy {
   static bool isPage(String raw) {
     final uri = Uri.tryParse(raw.trim());
