@@ -1,3 +1,4 @@
+import 'shoof.dart';
 import 'series_metadata_repair.dart';
 import 'season_numbers.dart';
 import 'series_repair_report.dart';
@@ -565,6 +566,11 @@ class ShamTVBackgroundImportService {
       known.addAll(page);
       offset+=page.length;
     }
+    final packageNames=<String,String>{};
+    if (type=='series' && items.any((e)=>Shoof.site(Uri.tryParse(e['page_url'].toString())))) {
+      final rows=await AuthService.client.from('content_packages').select('id,name').eq('content_type','series');
+      for(final r in rows){packageNames[r['id'].toString()]=r['name'].toString();}
+    }
     final blockedRows = await AuthService.client
         .from('blocked_content_titles')
         .select('normalized_title')
@@ -641,9 +647,15 @@ class ShamTVBackgroundImportService {
         final sourceAlreadyExists = itemUrl.trim().isNotEmpty && known.any(
           (record) => record['source_page_url']?.toString().trim() == itemUrl.trim(),
         );
+        final incoming=Uri.tryParse(itemUrl);
+        final shoof=Shoof.site(incoming);
+        if(shoof && Shoof.kind(incoming!)!=type) throw const FormatException('نوع الرابط لا يطابق القسم');
+        if(shoof && type=='movie' && (item['stream_sources'] as List? ?? []).isEmpty) {
+          throw const FormatException('لم تظهر سيرفرات للفيلم');
+        }
         final detectedSeason = _extractSeasonNumber('$title $itemUrl');
         final baseTitle = _comparisonTitle(title);
-        final exactTitleMatches = repairOnly || baseTitle.isEmpty
+        var exactTitleMatches = repairOnly || baseTitle.isEmpty
             ? <Map<String, dynamic>>[]
             : known.where((record) {
                 final oldYear = record['release_year']?.toString() ?? '';
@@ -654,7 +666,29 @@ class ShamTVBackgroundImportService {
               }).toList();
         var sameVariantAlreadyImported = false;
         Map<String, dynamic>? autoMergeSeries;
-        if (exactTitleMatches.isNotEmpty) {
+        if(shoof && type=='series' && !sourceAlreadyExists && !repairOnly) {
+          final edition=Shoof.edition([title,...packages.map((id)=>packageNames[id]??''),
+            if(item['edition']=='sub') 'مترجم', if(item['edition']=='dub') 'مدبلج'].join(' '));
+          if(edition=='mixed'||item['edition']=='mixed') throw const FormatException('تعارض بين النسخة المدبلجة والمترجمة');
+          final candidates=<Map<String,dynamic>>[];
+          for(final row in known) {
+            if(!Shoof.matchesTitle(title,year,row)) continue;
+            final memberships=await AuthService.client.from('content_package_items').select('package_id')
+                .eq('content_type','series').eq('content_id',row['id'].toString());
+            final names=memberships.map((m)=>packageNames[m['package_id'].toString()]??'').join(' ');
+            final oldUri=Uri.tryParse(row['source_page_url'].toString());
+            final oldEdition=Shoof.edition('${row['title']} $names ${oldUri?.pathSegments.join(" ")}');
+            if(oldEdition.isNotEmpty && edition.isNotEmpty && oldEdition!=edition && oldEdition!='mixed') continue;
+            if(oldEdition=='mixed' || oldEdition!=edition || oldUri==null ||
+                !ContentPageImportService.isAkwamHost(oldUri.host)) {
+              throw const FormatException('يلزم مراجعة تطابق المصدر والنسخة قبل الدمج');
+            }
+            candidates.add(row);
+          }
+          exactTitleMatches=candidates;
+          if(candidates.length==1) autoMergeSeries=candidates.single;
+          if(candidates.length>1) throw const FormatException('أكثر من مسلسل مطابق. راجع الدمج يدوياً');
+        } else if (exactTitleMatches.isNotEmpty) {
           if (detectedSeason == null) {
             sameVariantAlreadyImported = true;
           } else if (type == 'series') {
@@ -738,7 +772,7 @@ class ShamTVBackgroundImportService {
         } else if (autoMergeSeries != null) {
           final existingId = autoMergeSeries['id'].toString();
           await markSaved(existingId,created:false);
-          final seasonNumber = detectedSeason!;
+          final seasonNumber = detectedSeason ?? 1;
           episodeSummary=await _saveAkwamEpisodes(
             existingId, itemUrl, autoMergeSeries['is_published'] == true,
             seasonNumber: seasonNumber, missingOnly:true,
@@ -1088,7 +1122,7 @@ class ShamTVBackgroundImportService {
     final source = episode['source_page_url']?.toString().trim() ?? '';
     Future<List<Map<String, dynamic>>> savedServers(String id) async =>
         await AuthService.client.from('playback_servers')
-            .select('stream_url,is_active,sort_order').eq('episode_id', id);
+            .select('id,source_page_url,stream_url,is_active,sort_order').eq('episode_id', id);
     bool validUrl(dynamic value) {
       final uri = Uri.tryParse(value?.toString().trim() ?? '');
       return uri != null && uri.host.isNotEmpty &&
@@ -1096,6 +1130,11 @@ class ShamTVBackgroundImportService {
     }
     Future<bool> preserveExisting(Map<String,dynamic> existing) async {
       final saved = await _retryWrite(() => savedServers(existing['id'].toString()));
+      if(Shoof.site(Uri.tryParse(source)) && servers.isNotEmpty) {
+        final previous=Uri.tryParse(existing['source_page_url']?.toString()??'');
+        if(previous!=null && (ContentPageImportService.isAkwamHost(previous.host) ||
+            Shoof.canFill(previous.toString(),source,validUrl(existing['stream_url']) || saved.isNotEmpty))) return false;
+      }
       // Never replace working rows or turn a deliberately disabled row back on.
       if (saved.any((row) => validUrl(row['stream_url']))) return true;
       final oldSource = existing['source_page_url']?.toString().trim() ?? '';
@@ -1138,6 +1177,7 @@ class ShamTVBackgroundImportService {
     final urls = servers.map((s) => s['url'].toString().trim()).toSet().toList();
     // A single insert keeps all rows for this episode together. On a response
     // failure re-read the saved rows before retrying, avoiding duplicate URLs.
+    final before=Shoof.site(Uri.tryParse(source)) ? await savedServers(episodeId) : <Map<String,dynamic>>[];
     await _retryWrite(() async {
       final saved = await savedServers(episodeId);
       final known = saved.map((r) => r['stream_url']?.toString().trim() ?? '').toSet();
@@ -1162,6 +1202,19 @@ class ShamTVBackgroundImportService {
     if (!activeUrls.containsAll(urls)) {
       throw const SeriesRepairIssue('لم يتم التأكد من حفظ جميع سيرفرات الحلقة');
     }
+    if(before.isEmpty && savedEpisode['source_page_url']==null && Shoof.site(Uri.tryParse(source))){
+      await AuthService.client.from('episodes').update({'source_page_url':source})
+        .eq('id',episodeId).isFilter('source_page_url',null);
+    }
+    final stale=before.where((r)=>Shoof.stale(r,source,urls.toSet())).toList();
+    if(stale.any((r)=>r['stream_url']==savedEpisode['stream_url'])) {
+      await AuthService.client.from('episodes').update({'stream_url':firstUrl})
+          .eq('id',episodeId).eq('stream_url',savedEpisode['stream_url'].toString());
+    }
+    for(final row in stale){
+      await AuthService.client.from('playback_servers').delete().eq('id',row['id'])
+        .eq('episode_id',episodeId).eq('source_page_url',row['source_page_url']).eq('stream_url',row['stream_url']);
+    }
     if ((savedEpisode['stream_url']?.toString().trim() ?? '').isEmpty) {
       // This is only a fallback field; don't overwrite an existing stream.
       await _retryWrite(() async {
@@ -1184,6 +1237,26 @@ class ShamTVBackgroundImportService {
   }) async {
     final summary = EpisodeImportSummary();
     final uri = Uri.tryParse(pageUrl);
+    if(uri!=null && Shoof.kind(uri)=='series') {
+      final rows=await ContentPageImportService.shoofEpisodes(uri);
+      if(rows.isEmpty) summary.sourceIssue='لم تظهر حلقات مطابقة';
+      final seasons=<int,String>{};
+      for(final row in rows) {
+        final n=row['episode_number'] as int;
+        final sn=row['season_number'] as int;
+        try {
+          final servers=await ContentPageImportService.shoofServers(Uri.parse(row['source_page_url']));
+          if(servers.isEmpty) throw const SeriesRepairIssue('لم تظهر سيرفرات للحلقة');
+          final sid=seasons[sn]??=await _ensureSeriesSeason(seriesId,sn);
+          await summary.runEpisode(n,servers.length,
+            ()=>_saveMissingAkwamEpisode(sid,n,row,servers,publish),noServers:false,
+            onFailure:(error)=>repair?.failEpisode('$seriesId|$sn|$n','الحلقة $n',error));
+        } catch(error) { summary.fail(n,error); }
+        onRepairProgress?.call();
+        await Future<void>.delayed(const Duration(milliseconds:250));
+      }
+      return summary;
+    }
     if (uri == null || (uri.host.toLowerCase() != 'akwam.ss' &&
         !uri.host.toLowerCase().endsWith('.akwam.ss'))) {
       summary.sourceIssue='المصدر غير مدعوم لاستيراد الحلقات التلقائي';
