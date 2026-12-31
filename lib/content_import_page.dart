@@ -1,3 +1,4 @@
+import 'vod_preparation.dart';
 import 'series_metadata_repair.dart';
 import 'season_numbers.dart';
 import 'dart:async';
@@ -41,6 +42,7 @@ class _ContentImportPageState extends State<ContentImportPage> {
   final List<Map<String, dynamic>> manualDuplicates = [];
   String? error;
   Timer? _backgroundJobTimer;
+  String? _pendingVodJob;
   Map<String, dynamic>? backgroundJob;
   Map<String, dynamic>? scanJob;
   String? _restoredScanJobId;
@@ -156,6 +158,13 @@ class _ContentImportPageState extends State<ContentImportPage> {
     final import = pickJob(imports);
     final scan = pickJob(scans);
     final importStatus = import?['status']?.toString();
+    if(importStatus=='running'||importStatus=='queued') _pendingVodJob=import?['id']?.toString();
+    if(importStatus=='completed' && _pendingVodJob!=null && import?['id']?.toString()==_pendingVodJob &&
+        ModalRoute.of(context)?.isCurrent==true) {
+      _pendingVodJob=null;
+      final ids=(import?['vod_targets'] as List? ?? []).map((id)=>id.toString()).toList();
+      if(ids.isNotEmpty) unawaited(VodPreparation.show(context,import?['content_type'].toString()??'series',ids));
+    }
     final scanStatus = scan?['status']?.toString();
     final hasActiveJob = [importStatus, scanStatus]
         .any((status) => status == 'queued' || status == 'running');
