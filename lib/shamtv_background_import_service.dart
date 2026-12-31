@@ -892,6 +892,11 @@ class ShamTVBackgroundImportService {
       if (latestAfterItem == null || latestAfterItem['id']?.toString() != expectedJobId || latestAfterItem['status'] == 'cancelled') {
         return;
       }
+      if(contentId!=null && Shoof.site(Uri.tryParse(itemUrl)) && !repairOnly){
+        final targets=(job['vod_targets'] as List? ?? []).map((id)=>id.toString()).toSet();
+        targets.add(contentId!);
+        job['vod_targets']=targets.toList();
+      }
       recordImportOutcome(job, disposition, index:itemIndex, title:title, contentId:contentId, issue:issue, episodes:episodeSummary);
       job['message'] = (repairOnly ? 'تم فحص ' : 'تمت معالجة ') + job['processed'].toString() + ' من ' + job['total'].toString();
       job['updated_at'] = DateTime.now().toIso8601String();

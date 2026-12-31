@@ -1,3 +1,4 @@
+import 'vod_preparation.dart';
 import 'network_protection.dart';
 import 'poster_badge.dart';
 import 'sham_depth.dart';
@@ -4937,6 +4938,12 @@ class _DetailsPageState extends State<DetailsPage> {
       child: Scaffold(
         backgroundColor: bg,
         appBar: AppBar(backgroundColor: bg, title: Text(title), actions: [
+          if (!isChannel)
+            IconButton(tooltip:'تجهيز السيرفرات',icon:Icon(Icons.offline_bolt_outlined,color:gold),
+              onPressed:(){
+                final ids={valueOf(item['id']),for(final row in (item['_similarGroupMembers'] as List? ?? []).whereType<Map>()) valueOf(row['id'])}..remove('');
+                VodPreparation.show(context,isSeries?'series':'movie',ids.toList());
+              }),
           if (!isChannel && AuthService.isAdmin)
             IconButton(tooltip: 'إدارة المحتوى', icon: Icon(Icons.settings_outlined, color: gold),
               onPressed: _openFocusedAdmin),
@@ -7182,6 +7189,8 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
       final link = await _vodCache.play(key,
         active: active,
         allowCache: VodPlaybackCache.canStoreHeaders(_headersForServer(null,page)),
+        prepared: index>=0 && index<_runtimeServers.length
+          ? _vodCache.sharedLink(_runtimeServers[index]['prepared_vod'],page) : null,
         resolve: () async {
           if (!active()) return null;
           await WidgetsBinding.instance.endOfFrame;
@@ -10508,12 +10517,14 @@ class ShamTVVideoProviders {
   }
 }
 class ShamTVServerResolverPage extends StatefulWidget {
+  final ValueChanged<Map<String,dynamic>>? onPrepared;
   final String url;
   final String title;
   final Map<String, String> headers;
 
   const ShamTVServerResolverPage({
     super.key,
+    this.onPrepared,
     required this.url,
     required this.title,
     this.headers = const {},
@@ -10670,7 +10681,7 @@ class _ShamTVServerResolverPageState extends State<ShamTVServerResolverPage> {
     // Allow HTML5 players (including providers that rely on MSE) to start
     // playback after the user's tap without requiring a second native gesture.
     final webPlatform = controller.platform;
-    if (webPlatform is AndroidWebViewController) {
+    if (widget.onPrepared==null && webPlatform is AndroidWebViewController) {
       unawaited(webPlatform.setMediaPlaybackRequiresUserGesture(false));
     }
     controller
@@ -10714,6 +10725,10 @@ class _ShamTVServerResolverPageState extends State<ShamTVServerResolverPage> {
       if (direct.isNotEmpty) {
         final playbackHeaders = _safeHeaders(referer: currentUrl);
         timeoutTimer?.cancel();
+        if(widget.onPrepared!=null) {
+          widget.onPrepared!({'url':direct,'headers':playbackHeaders});
+          return;
+        }
         if (mounted && ModalRoute.of(context)?.isCurrent == true) Navigator.pop<Map<String, dynamic>>(context, {
           'url': direct,
           'headers': playbackHeaders,
@@ -10754,6 +10769,7 @@ class _ShamTVServerResolverPageState extends State<ShamTVServerResolverPage> {
 
   void _showFallback() {
     if (!mounted || fallbackVisible) return;
+    if(widget.onPrepared!=null){widget.onPrepared!({});return;}
     if(internal) {
       if(ModalRoute.of(context)?.isCurrent==true) {
         timeoutTimer?.cancel();
