@@ -1,3 +1,4 @@
+import 'myseed.dart';
 import 'shoof.dart';
 import 'dart:convert';
 
@@ -99,7 +100,8 @@ class ContentPageImportService {
         'تم تجاهل صفحة تسجيل الدخول أو الصفحة الرئيسية؛ أدخل رابط صفحة الفيلم أو المسلسل نفسه.',
       );
     }
-    final initial = _validatedUri(rawUrl);
+    final input = _validatedUri(rawUrl);
+    final initial = MySeed.site(input)?MySeed.detail(input):input;
     final client = http.Client();
     try {
       var uri = initial;
@@ -151,6 +153,21 @@ class ContentPageImportService {
           'الصفحة التي أعادها الموقع هي تسجيل دخول أو صفحة رئيسية وليست صفحة فيلم أو مسلسل.',
         );
       }
+      if(MySeed.site(uri)){
+        final kind=MySeed.kind(uri);
+        if(kind=='episode')return inspect(MySeed.parent(uri,html).toString(),metadataOnly:metadataOnly);
+        if(!{'movie','series'}.contains(kind))throw const FormatException('رابط ماي سيد غير مدعوم');
+        metadata['media_type']=kind;
+        final heading=RegExp(r'<h1\b[^>]*>([\s\S]*?)</h1>',caseSensitive:false).firstMatch(html);
+        final title=_clean(heading?[1]??metadata['title']).split('|').first.trim();
+        metadata['title']=title;
+        metadata['edition']=Shoof.edition(title);
+        metadata['release_year']=RegExp(r'\b(?:19|20)\d{2}\b').firstMatch(title)?[0]??'';
+        if(!metadataOnly && kind=='series' && MySeed.listing(uri,html).isEmpty && !html.contains('season__btn')){
+          throw const FormatException('لا توجد حلقات مؤكدة');
+        }
+        if(!metadataOnly && kind=='movie')metadata['stream_sources']=MySeed.watch(uri,html);
+      }
       if (Shoof.site(uri)) {
         if(uri.path.endsWith('/servers/')) uri=Uri.https(uri.host,uri.pathSegments.take(2).join('/')+'/');
         final kind = Shoof.kind(uri);
@@ -176,7 +193,7 @@ class ContentPageImportService {
           metadata['stream_sources']=(await Shoof.servers(uri,html,_fetchPublicHtml)).take(3).toList();
         }
       }
-      if (metadataOnly || Shoof.site(uri)) {
+      if (metadataOnly || Shoof.site(uri) || MySeed.site(uri)) {
         metadata['poster_url'] = _resolveImage(uri, metadata['poster_url']?.toString() ?? '');
         metadata['backdrop_url'] = _resolveImage(uri, metadata['backdrop_url']?.toString() ?? '');
         metadata['page_url'] = uri.toString();
@@ -670,10 +687,10 @@ class ContentPageImportService {
   }
 
   static Future<List<Map<String,dynamic>>> shoofEpisodes(Uri uri) async =>
-      Shoof.listing(uri,await _fetchPublicHtml(uri));
+      MySeed.site(uri)?await MySeed.episodes(uri,_fetchPublicHtml):Shoof.listing(uri,await _fetchPublicHtml(uri));
 
-  static Future<List<Map<String,dynamic>>> shoofServers(Uri uri) =>
-      Shoof.servers(uri,'',_fetchPublicHtml);
+  static Future<List<Map<String,dynamic>>> shoofServers(Uri uri) async =>
+      MySeed.site(uri)?MySeed.watch(uri,await _fetchPublicHtml(uri)):await Shoof.servers(uri,'',_fetchPublicHtml);
 
   static Future<String> _fetchPublicHtml(Uri initial) async {
     final client = http.Client();

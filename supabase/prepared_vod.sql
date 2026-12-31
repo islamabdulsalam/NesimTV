@@ -1,0 +1,1 @@
+alter table public.playback_servers add column if not exists prepared_vod jsonb;
