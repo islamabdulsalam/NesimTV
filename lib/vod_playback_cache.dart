@@ -154,7 +154,16 @@ class VodPlaybackCache {
     final pending=previous==null && allowCache ? preparing?.call() : null;
     final candidate=pending==null ? null : await pending;
     if(!active())return null;
-    final fresh = candidate ?? await resolve();
+    if(candidate!=null){
+      final started=_seconds;
+      if(await open(candidate,true)){
+        if(!active())return null;
+        await remember(cacheKey,candidate,started);
+        return candidate;
+      }
+      if(!active())return null;
+    }
+    final fresh = await resolve();
     if (fresh == null || !active()) return null;
     final issued = _seconds;
     if (!await open(fresh,false) || !active()) return null;
@@ -219,4 +228,38 @@ class FirstServerSlot<T extends Object> {
     reset();
     return item;
   }
+}
+
+class VodLinkBatch {
+  final requested=<String>{};
+  final _claimed=<String>{};
+  final _links=<String,({VodPlaybackLink link,int until})>{};
+  final int Function() clock;
+  bool stopped=false;
+  VodLinkBatch({int Function()? now}):clock=now??(()=>DateTime.now().millisecondsSinceEpoch~/1000);
+
+  Future<void> run(Iterable<String> keys,Future<VodPlaybackLink?> Function(String) fetch) async {
+    final queue=keys.iterator;
+    Future<void> worker() async {
+      while(!stopped&&queue.moveNext()){
+        final key=queue.current;
+        if(!_claimed.add(key))continue;
+        try{
+          final link=await fetch(key);
+          if(stopped||requested.contains(key)||link==null||!VodPlaybackCache.canStoreHeaders(link.headers))continue;
+          final now=clock();
+          final expires=VodPlaybackCache.expiresAt(link.url,now);
+          if(expires!=null)_links[key]=(link:link,until:expires<now+180?expires:now+180);
+        }catch(_){/* A failed option never prevents the next lookup. */}
+      }
+    }
+    await Future.wait([worker(),worker()]);
+  }
+  VodPlaybackLink? take(String key){
+    requested.add(key);
+    _claimed.add(key);
+    final item=_links.remove(key);
+    return !stopped&&item!=null&&item.until>clock()?item.link:null;
+  }
+  void stop(){stopped=true;_links.clear();}
 }
