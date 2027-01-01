@@ -1,3 +1,5 @@
+import 'shamtv_background_import_service.dart';
+import 'package:media_kit/media_kit.dart' show Player, Media;
 import 'dart:async';
 import 'dart:io';
 import 'package:flutter/material.dart';
@@ -6,47 +8,136 @@ import 'main.dart' show ShamTVServerResolverPage;
 import 'vod_page_policy.dart';
 import 'vod_playback_cache.dart';
 
+class VodAutoHost extends StatefulWidget {
+  final Widget child;
+  const VodAutoHost({super.key,required this.child});
+  @override
+  State<VodAutoHost> createState()=>_VodAutoHostState();
+}
+class _VodAutoHostState extends State<VodAutoHost> with WidgetsBindingObserver {
+  final queue=<VodPreparation>[];
+  final jobs=<String>{};
+  Timer? timer;
+  bool running=true,reading=false;
+  String get account=>AuthService.isInitialized ? (AuthService.client.auth.currentUser?.id??'guest') : 'offline';
+  late String owner;
+  @override
+  void initState(){
+    super.initState();
+    owner=account;
+    WidgetsBinding.instance.addObserver(this);
+    VodPreparation.host=this;
+    timer=Timer.periodic(const Duration(seconds:30),(_)=>_check());
+    WidgetsBinding.instance.addPostFrameCallback((_)=>_check());
+  }
+  void add(String type,List<String> ids,{bool priority=false,String? job}){
+    if(!mounted||!AuthService.isInitialized||ids.isEmpty)return;
+    if(owner!=account){owner=account;queue.clear();jobs.clear();}
+    if(job!=null && !jobs.add(job))return;
+    final unique=ids.where((e)=>e.isNotEmpty).toSet().toList();
+    if(unique.isEmpty)return;
+    if(queue.any((e)=>e.type==type && e.ids.join(',')==unique.join(',')))return;
+    late final VodPreparation task;
+    task=VodPreparation(key:UniqueKey(),type:type,ids:unique,onDone:(){
+      if(!mounted||!queue.contains(task))return;
+      setState(()=>queue.remove(task));
+    });
+    setState(()=>queue.insert(priority?0:queue.length,task));
+  }
+  Future<void> _check() async {
+    if(!mounted||reading||!running)return;
+    if(owner!=account)setState((){owner=account;queue.clear();jobs.clear();});
+    if(!AuthService.isInitialized||!AuthService.isAdmin)return;
+    reading=true;
+    final user=account;
+    try{
+      final list=await ShamTVBackgroundImportService.jobs();
+      if(!mounted||!running||user!=account||!AuthService.isAdmin)return;
+      for(final entry in list){
+        if(entry['status']!='completed'||entry['vod_targets'] is! List)continue;
+        final date=DateTime.tryParse(entry['completed_at']?.toString()??entry['updated_at']?.toString()??'');
+        if(date==null||DateTime.now().difference(date)>const Duration(hours:12))continue;
+        add(entry['content_type']?.toString()??'series',
+          (entry['vod_targets'] as List).map((e)=>e.toString()).toList(),job:entry['id'].toString());
+      }
+    }catch(_){/* Retry on the next foreground check. */}
+    finally{reading=false;}
+  }
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state){
+    if(!mounted)return;
+    setState(()=>running=state==AppLifecycleState.resumed);
+    if(running)unawaited(_check());
+  }
+  @override
+  void dispose(){
+    if(VodPreparation.host==this)VodPreparation.host=null;
+    timer?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+  @override
+  Widget build(BuildContext context)=>Stack(fit:StackFit.expand,children:[
+    widget.child,
+    if(running&&queue.isNotEmpty&&owner==account)
+      ExcludeFocus(child:Offstage(child:queue.first)),
+  ]);
+}
 class VodPreparation extends StatefulWidget {
+  static _VodAutoHostState? host;
   final String type;
   final List<String> ids;
-  const VodPreparation({super.key,required this.type,required this.ids});
+  final VoidCallback onDone;
+  const VodPreparation({super.key,required this.type,required this.ids,required this.onDone});
+  static void warm(String type,List<String> ids)=>host?.add(type,ids,priority:true);
   static Future<void> show(BuildContext context,String type,List<String> ids) async {
-    if(ids.isEmpty) return;
-    await Navigator.push<void>(context, MaterialPageRoute(
-      builder:(_)=>VodPreparation(type:type,ids:ids)));
+    await host?._check();
   }
   @override
   State<VodPreparation> createState()=>_VodPreparationState();
 }
 
-class _VodPreparationState extends State<VodPreparation> with WidgetsBindingObserver {
+class _VodPreparationState extends State<VodPreparation> {
   final cache=VodPlaybackCache();
   final rows=<Map<String,dynamic>>[];
   int done=0, local=0, shared=0, failed=0;
-  bool finished=false;
-  String? message;
+
+  final reasons=<String,int>{};
+  String probeReason='تعذّر التحقق من الفيديو';
+  void _fail(String reason) {
+    failed++;
+    reasons[reason]=(reasons[reason]??0)+1;
+  }
+  // Some HLS origins reject partial GETs or return a redirect. Let the
+  // native player load metadata without playing or saving an unverified URL.
+  Future<bool> _nativeCheck(VodPlaybackLink link) async {
+    if(!active)return false;
+    final player=Player();
+    try {
+      await player.open(Media(link.url,httpHeaders:link.headers),play:false)
+          .timeout(const Duration(seconds:7));
+      for(int i=0;i<24 && active;i++){
+        if(player.state.duration>Duration.zero) return true;
+        await Future<void>.delayed(const Duration(milliseconds:200));
+      }
+      return false;
+    }catch(_){return false;}
+    finally{try{await player.dispose();}catch(_){}}
+  }
+
   String? page;
   Completer<Map<String,dynamic>>? pending;
   late final String account;
-  String get user=>AuthService.client.auth.currentUser?.id??'guest';
-  bool get active=>mounted && user==account && ModalRoute.of(context)?.isCurrent==true;
+  String get user=>AuthService.isInitialized ? (AuthService.client.auth.currentUser?.id??'guest') : 'offline';
+  bool get active=>mounted && user==account && VodPreparation.host?.running==true;
   @override
   void initState(){
     super.initState();
     account=user;
-    WidgetsBinding.instance.addObserver(this);
-    WidgetsBinding.instance.addPostFrameCallback((_)=>_run());
-  }
-  @override
-  void didChangeAppLifecycleState(AppLifecycleState state){
-    if(state==AppLifecycleState.paused && mounted) {
-      _finish({'failed':true});
-      if(active) Navigator.pop(context);
-    }
+    WidgetsBinding.instance.addPostFrameCallback((_){if(mounted)unawaited(_run());});
   }
   @override
   void dispose(){
-    WidgetsBinding.instance.removeObserver(this);
     _finish({'failed':true});
     super.dispose();
   }
@@ -96,6 +187,7 @@ class _VodPreparationState extends State<VodPreparation> with WidgetsBindingObse
   }
 
   Future<bool> _verify(VodPlaybackLink link) async {
+    probeReason='رابط غير صالح للفحص';
     final uri=Uri.tryParse(link.url);
     if(uri==null || uri.scheme!='https'||uri.port!=443||uri.userInfo.isNotEmpty||
       !uri.host.contains('.')||InternetAddress.tryParse(uri.host)!=null||
@@ -105,16 +197,20 @@ class _VodPreparationState extends State<VodPreparation> with WidgetsBindingObse
       final req=await client.getUrl(uri).timeout(const Duration(seconds:6));
       req.followRedirects=false;
       link.headers.forEach((k,v)=>req.headers.set(k,v));
-      req.headers.set('Range','bytes=0-4095');
+      if(!uri.path.toLowerCase().endsWith('.m3u8')) req.headers.set('Range','bytes=0-4095');
       final response=await req.close().timeout(const Duration(seconds:7));
-      if(response.statusCode!=200 && response.statusCode!=206)return false;
+      if(response.statusCode!=200 && response.statusCode!=206){
+        probeReason='ردّ السيرفر HTTP '+response.statusCode.toString();
+        return false;
+      }
       final data=<int>[];
       await for(final part in response.timeout(const Duration(seconds:5))){
         data.addAll(part.take(4096-data.length));
         if(data.length>=4096)break;
       }
+      probeReason='تعذّر تأكيد صيغة الفيديو';
       return VodPlaybackCache.isMediaPrefix(link.url,data);
-    }catch(_){return false;}finally{client.close(force:true);}
+    }catch(_){probeReason='تعذّر الاتصال بسيرفر الفيديو';return false;}finally{client.close(force:true);}
   }
 
   Future<void> _prepare(Map<String,dynamic> row) async {
@@ -127,7 +223,7 @@ class _VodPreparationState extends State<VodPreparation> with WidgetsBindingObse
     final c=Completer<Map<String,dynamic>>();
     pending=c;
     setState(()=>page=source);
-    final result=await c.future.timeout(const Duration(seconds:22),onTimeout:()=>{});
+    final result=await c.future.timeout(const Duration(seconds:22),onTimeout:()=>{'reason':'انتهت مهلة التجهيز'});
     pending=null;
     if(!active)return;
     setState(()=>page=null);
@@ -136,23 +232,29 @@ class _VodPreparationState extends State<VodPreparation> with WidgetsBindingObse
     final url=VodPagePolicy.choose([result['url']]);
     final now=DateTime.now().millisecondsSinceEpoch~/1000;
     final expires=VodPlaybackCache.expiresAt(url,now);
-    if(expires==null){failed++;return;}
+    if(url.isEmpty){_fail(result['reason']?.toString()??'لم يظهر رابط فيديو');return;}
+    if(expires==null){_fail('رابط منتهي أو غير قابل للحفظ');return;}
     final plain=VodPlaybackLink(url,{});
     if(AuthService.isAdmin && VodPlaybackCache.shareable(url) && await _verify(plain) && active){
       try{
         final saved=await AuthService.client.from('playback_servers')
           .update({'prepared_vod':{'source':source,'url':url,'expires':expires}})
           .eq('id',row['id']).eq('stream_url',source).eq('is_active',true).select('id');
-        if(saved.isNotEmpty){shared++;return;}
+        if(saved.isNotEmpty){await cache.remember(key,plain,now);shared++;return;}
       }catch(_){ /* A local copy is still usable. */ }
     }
     final headers=Map<String,String>.from(result['headers'] as Map? ?? {});
     final link=VodPlaybackLink(url,headers);
-    if(!active||!VodPlaybackCache.canStoreHeaders(headers)||!await _verify(link)||!active){
-      failed++;return;
+    if(!active)return;
+    if(!VodPlaybackCache.canStoreHeaders(headers)){_fail('يتطلب بيانات جلسة خاصة');return;}
+    if(!await _verify(link)){
+      if(probeReason=='رابط غير صالح للفحص'||probeReason.startsWith('ردّ السيرفر HTTP ')|| !await _nativeCheck(link)){
+        _fail(probeReason);return;
+      }
     }
+    if(!active)return;
     await cache.remember(key,link,now);
-    if(await cache.read(key)!=null){local++;}else{failed++;}
+    if(await cache.read(key)!=null){local++;}else{_fail('تعذّر حفظ الرابط على الجهاز');}
   }
 
   Future<void> _run() async {
@@ -160,33 +262,29 @@ class _VodPreparationState extends State<VodPreparation> with WidgetsBindingObse
       await _collect();
       if(!active)return;
       setState((){});
-      if(rows.isEmpty)message='ما في سيرفرات شوف لايف أو ماي سيد قابلة للتجهيز';
       for(final row in rows){
         if(!active)return;
-        try{await _prepare(row);}catch(_){failed++;}
+        try{await _prepare(row);}catch(_){_fail('تعذّرت معالجة السيرفر');}
         if(!active)return;
         setState((){page=null;done++;});
         await Future<void>.delayed(const Duration(milliseconds:350));
       }
-    }catch(_){message='تعذّر قراءة قائمة السيرفرات. تأكد من الاتصال وأعد المحاولة';}
-    finally{if(mounted)setState((){finished=true;page=null;});}
+    }catch(_){_fail('تعذّر قراءة قائمة السيرفرات');}
+    finally{
+      if(mounted){
+        debugPrint('VodPreparation: shared=$shared local=$local failed=$failed $reasons');
+        widget.onDone();
+      }
+    }
   }
   @override
-  Widget build(BuildContext context)=>Scaffold(
-    appBar:AppBar(title:const Text('تجهيز السيرفرات')),
-    body:Stack(children:[
-      if(page!=null) Offstage(child:ShamTVServerResolverPage(
-        key:ValueKey('$done-$page'),url:page!,title:'تجهيز السيرفر',onPrepared:_finish)),
-      Center(child:SingleChildScrollView(padding:const EdgeInsets.all(18),
-        child:Column(mainAxisSize:MainAxisSize.min,children:[
-          Text(message??(finished?'اكتمل الفحص':'جارٍ تجهيز روابط التشغيل')),
-          const SizedBox(height:12),
-          if(!finished)LinearProgressIndicator(value:rows.isEmpty?null:done/rows.length),
-          Text('$done / ${rows.length}'),
-          Text('جاهز للجميع $shared  •  على هالجهاز $local  •  بحاجة لجلب $failed'),
-          const SizedBox(height:12),
-          FilledButton(onPressed:()=>Navigator.pop(context),
-            child:Text(finished?'تم':'إيقاف والاحتفاظ بالجاهز')),
-        ]))),
-    ]));
+  Widget build(BuildContext context){
+    final source=page;
+    final target=pending;
+    if(source==null)return const SizedBox.shrink();
+    return ShamTVServerResolverPage(key:ValueKey('$done-$source'),url:source,
+      title:'تجهيز السيرفر',onPrepared:(result){
+        if(mounted && page==source && pending==target)_finish(result);
+      });
+  }
 }

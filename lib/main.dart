@@ -680,6 +680,8 @@ class _ShamTVAppState extends State<ShamTVApp> with WidgetsBindingObserver {
         GlobalWidgetsLocalizations.delegate,
         GlobalCupertinoLocalizations.delegate,
       ],
+      builder:(context,child)=>NetworkProtectionController.instance.reason.value!=null
+          ? child! : VodAutoHost(child:child!),
       scaffoldMessengerKey: messengerKey,
       debugShowCheckedModeBanner: false,
       title: 'ShamTV',
@@ -3906,6 +3908,11 @@ class _DetailsPageState extends State<DetailsPage> {
   final Set<String> _loadingEpisodeSeasons = {};
   final Map<String, String> _episodeSeasonErrors = {};
 
+  void _warmDetails(){
+    final item=widget.item;
+    final ids={valueOf(item['id']),for(final row in (item['_similarGroupMembers'] as List? ?? []).whereType<Map>()) valueOf(row['id'])}..remove('');
+    VodPreparation.warm(widget.isSeries?'series':'movie',ids.toList());
+  }
   Future<void> _openFocusedAdmin() async {
     if (!AuthService.isAdmin || widget.isChannel) return;
     final members = (widget.item['_similarGroupMembers'] as List? ?? const [])
@@ -3929,12 +3936,18 @@ class _DetailsPageState extends State<DetailsPage> {
         }
       },
     )));
+    if(mounted)_warmDetails();
   }
 
   @override
   void initState() {
     super.initState();
     _loadFavoriteState();
+    if(!widget.isChannel && !widget.isSeries){
+      WidgetsBinding.instance.addPostFrameCallback((_){
+        if(mounted)_warmDetails();
+      });
+    }
     if (widget.isSeries) {
       unawaited(_loadEpisodeImagePreference());
       unawaited(_loadSeasons());
@@ -4127,6 +4140,7 @@ class _DetailsPageState extends State<DetailsPage> {
       }else{rows.addAll(await SupabaseService.getEpisodes(id));}
       final visible = visibleSeasonEpisodes(rows, mergeEqualNumbers: sources.isNotEmpty);
       if(!mounted)return;setState(() { _episodesBySeason[id]=visible; });
+      VodPreparation.warm('episode',visible.map((e)=>valueOf(e['id'])).toList());
     }catch(e){
       if(!mounted)return;setState(() { _episodeSeasonErrors[id]=e.toString(); });
     }finally{if(mounted)setState(() { _loadingEpisodeSeasons.remove(id); });}
@@ -4745,12 +4759,6 @@ class _DetailsPageState extends State<DetailsPage> {
       child: Scaffold(
         backgroundColor: bg,
         appBar: AppBar(backgroundColor: bg, title: Text(title), actions: [
-          if (!isChannel)
-            IconButton(tooltip:'تجهيز السيرفرات',icon:Icon(Icons.offline_bolt_outlined,color:gold),
-              onPressed:(){
-                final ids={valueOf(item['id']),for(final row in (item['_similarGroupMembers'] as List? ?? []).whereType<Map>()) valueOf(row['id'])}..remove('');
-                VodPreparation.show(context,isSeries?'series':'movie',ids.toList());
-              }),
           if (!isChannel && AuthService.isAdmin)
             IconButton(tooltip: 'إدارة المحتوى', icon: Icon(Icons.settings_outlined, color: gold),
               onPressed: _openFocusedAdmin),
@@ -10362,7 +10370,7 @@ class _ShamTVServerResolverPageState extends State<ShamTVServerResolverPage> {
     // Allow HTML5 players (including providers that rely on MSE) to start
     // playback after the user's tap without requiring a second native gesture.
     final webPlatform = controller.platform;
-    if (widget.onPrepared==null && webPlatform is AndroidWebViewController) {
+    if (webPlatform is AndroidWebViewController) {
       unawaited(webPlatform.setMediaPlaybackRequiresUserGesture(false));
     }
     controller
@@ -10379,19 +10387,19 @@ class _ShamTVServerResolverPageState extends State<ShamTVServerResolverPage> {
           Future<void>.delayed(const Duration(milliseconds: 900), _inspectPage);
         },
         onWebResourceError: (error) {
-          if (error.isForMainFrame == true) _showFallback();
+          if (error.isForMainFrame == true) _showFallback('تعذّر تحميل صفحة السيرفر');
         },
       ))
       ..loadRequest(Uri.parse(widget.url), headers: _safeHeaders());
-    timeoutTimer = Timer(Duration(seconds: internal ? 18 : 90), _showFallback);
+    timeoutTimer = Timer(Duration(seconds: internal ? 18 : 90), ()=>_showFallback('انتهت مهلة انتظار رابط الفيديو'));
   }
 
   Future<void> _inspectPage() async {
-    if (!mounted || checking || ModalRoute.of(context)?.isCurrent != true) return;
+    if (!mounted || checking || (widget.onPrepared==null && ModalRoute.of(context)?.isCurrent != true)) return;
     checking = true;
     try {
       final raw = await controller.runJavaScriptReturningResult(_scanScript);
-      if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
+      if (!mounted || (widget.onPrepared==null && ModalRoute.of(context)?.isCurrent != true)) return;
       dynamic decoded = raw;
       if (decoded is String) {
         decoded = jsonDecode(decoded);
@@ -10448,9 +10456,9 @@ class _ShamTVServerResolverPageState extends State<ShamTVServerResolverPage> {
     }
   }
 
-  void _showFallback() {
+  void _showFallback([String reason='لم يظهر رابط فيديو']) {
     if (!mounted || fallbackVisible) return;
-    if(widget.onPrepared!=null){widget.onPrepared!({});return;}
+    if(widget.onPrepared!=null){timeoutTimer?.cancel();widget.onPrepared!({'reason':reason});return;}
     if(internal) {
       if(ModalRoute.of(context)?.isCurrent==true) {
         timeoutTimer?.cancel();
