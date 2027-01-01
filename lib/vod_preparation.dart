@@ -1,3 +1,4 @@
+import 'content_page_import_service.dart';
 import 'shamtv_background_import_service.dart';
 import 'package:media_kit/media_kit.dart' show Player, Media;
 import 'dart:async';
@@ -175,9 +176,9 @@ class _VodPreparationState extends State<VodPreparation> {
           .select('id,$column,stream_url,prepared_vod,cookie,drm_key,license_url')
           .eq('is_active',true).inFilter(column,batch).order('sort_order').order('id')
           .range(offset,offset+199);
-        for(final row in result){
+        for(final row in await ContentPageImportService.expandMySeed(result)){
           final url=row['stream_url'].toString();
-          if(!VodPagePolicy.isPage(url) || !seen.add(row['id'].toString()))continue;
+          if(!VodPagePolicy.isPage(url) || !seen.add(row['virtual_myseed']==true?row[column].toString()+url:row['id'].toString()))continue;
           if(['cookie','drm_key','license_url'].any((k)=>(row[k]?.toString()??'').isNotEmpty))continue;
           rows.add({...row,'target':row[column].toString()});
         }
@@ -235,7 +236,7 @@ class _VodPreparationState extends State<VodPreparation> {
     if(url.isEmpty){_fail(result['reason']?.toString()??'لم يظهر رابط فيديو');return;}
     if(expires==null){_fail('رابط منتهي أو غير قابل للحفظ');return;}
     final plain=VodPlaybackLink(url,{});
-    if(AuthService.isAdmin && VodPlaybackCache.shareable(url) && await _verify(plain) && active){
+    if(row['id']!=null && AuthService.isAdmin && VodPlaybackCache.shareable(url) && await _verify(plain) && active){
       try{
         final saved=await AuthService.client.from('playback_servers')
           .update({'prepared_vod':{'source':source,'url':url,'expires':expires}})
