@@ -3,7 +3,7 @@ name: Build staged SHAM TV APK (no release)
 on:
   push:
     branches:
-      - work/shamtv-jan02-catalogue-ui-playback-regular
+      - work/shamtv-linked-catalogue-preview-regular
     paths:
       - '.github/workflows/build-staged-sham-tv.yml'
       - 'lib/shamtv_background_import_service.dart'
@@ -65,7 +65,7 @@ jobs:
         run: flutter analyze --no-fatal-warnings --no-fatal-infos
 
       - name: Run import recovery, metadata and navigation tests
-        run: flutter test test/direct_source_regressions_test.dart test/direct_packages_test.dart test/direct_catalogue_test.dart test/engine_settings_test.dart test/myseed_test.dart test/vod_playback_cache_test.dart test/shoof_test.dart test/merged_search_test.dart test/vod_page_policy_test.dart test/dec27_metadata_and_channel_names_test.dart test/live_quick_navigation_test.dart test/import_outcomes_test.dart test/akwam_test.dart
+        run: flutter test test/linked_catalogue_preview_test.dart test/direct_source_regressions_test.dart test/direct_packages_test.dart test/direct_catalogue_test.dart test/engine_settings_test.dart test/myseed_test.dart test/vod_playback_cache_test.dart test/shoof_test.dart test/merged_search_test.dart test/vod_page_policy_test.dart test/dec27_metadata_and_channel_names_test.dart test/live_quick_navigation_test.dart test/import_outcomes_test.dart test/akwam_test.dart
 
       - name: Configure Android release signing
         env:
@@ -95,8 +95,8 @@ jobs:
           VERSION="$(sed -n 's/^version: *//p' pubspec.yaml | tr -d '[:space:]')"
           VERSION_NAME="${VERSION%%+*}"
           case "${GITHUB_REF_NAME}" in
-            work/shamtv-jan02-catalogue-ui-playback-regular)
-              APP=SHAM-TV; PACKAGE_ID=com.shamtv.app; BUILD_NUMBER=339 ;;
+            work/shamtv-linked-catalogue-preview-regular)
+              APP=SHAM-TV; PACKAGE_ID=com.shamtv.app; BUILD_NUMBER=340 ;;
             work/shamtv-dec27-nav-plus)
               APP=SHAM-TV-Plus; PACKAGE_ID=com.shamtv.landscape; BUILD_NUMBER=507 ;;
             *) echo "Refusing to build an unexpected branch"; exit 1 ;;
