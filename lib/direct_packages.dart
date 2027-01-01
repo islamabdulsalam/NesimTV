@@ -199,7 +199,7 @@ class DirectCatalogueMerge {
     const words=['الأول','الثاني','الثالث','الرابع','الخامس','السادس','السابع','الثامن','التاسع','العاشر'];
     for(var i=0;i<rows.length;i++){
       final row=rows[i];
-      if(akwam(row)){row['server_name']='أكوام';}
+      if(akwam(row)){row['server_name']='MP4';}
       else if(row['_unnamed']==true){row['server_name']=i<words.length?'السيرفر '+words[i]:'السيرفر '+(i+1).toString();}
       row['sort_order']=i;
     }
