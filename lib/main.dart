@@ -1,5 +1,6 @@
 import 'vod_preparation.dart';
 import 'direct_packages.dart';
+import 'playback_diagnostics.dart';
 import 'direct_category_browser.dart';
 import 'myseed.dart';
 import 'network_protection.dart';
@@ -2653,6 +2654,29 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
     );
   }
 
+  SliverGridDelegate _packageGrid(BoxConstraints constraints){
+    final columns=gridColumns.clamp(2,6).toInt();
+    final width=(constraints.maxWidth-12-(columns-1)*4)/columns;
+    return SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount:columns,
+      mainAxisExtent:width/0.68+42,crossAxisSpacing:4,mainAxisSpacing:5);
+  }
+  Widget _packageCard(Map<String,dynamic> item,VoidCallback onTap,BoxConstraints constraints){
+    final columns=gridColumns.clamp(2,6).toInt();
+    final width=(constraints.maxWidth-12-(columns-1)*4)/columns;
+    return ShamDepthSurface(radius:8,onTap:onTap,child:SizedBox(width:double.infinity,
+      child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+        SizedBox(width:double.infinity,height:width/0.68,child:_poster(item,width:width/posterScale)),
+        _packageCardTitle(item),
+      ])));
+  }
+  Widget _packageCardTitle(Map<String,dynamic> item)=>Container(
+    height:42,alignment:Alignment.center,padding:const EdgeInsets.symmetric(horizontal:4),
+    decoration:BoxDecoration(color:AppTheme.color('mediaTitleBackground'),
+      borderRadius:const BorderRadius.vertical(bottom:Radius.circular(8))),
+    child:Text(valueOf(item['title'],appText('بدون عنوان','Untitled','Başlıksız')),
+      maxLines:2,overflow:TextOverflow.ellipsis,textAlign:TextAlign.center,
+      style:TextStyle(color:AppTheme.color('mediaTitleText'),fontWeight:FontWeight.bold,
+        fontSize:titleFontSize.clamp(9,18).toDouble(),height:1.12)));
   Widget _packageDetails() {
     final package = packages.firstWhere(
       (entry) => entry['id'].toString() == selectedPackageId,
@@ -2662,12 +2686,11 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
       final urls=_directSources[selectedPackageId]!;
       return DirectPackageView(key:ValueKey((selectedPackageId??'')+'|'+urls.join('|')),
         urls:urls,type:widget.contentType,name:valueOf(package['name']),query:_searchQuery,
-        columns:gridColumns,twoRows:true,stored:packageContents[selectedPackageId]??[],
+        gridDelegate:_packageGrid,cardBuilder:_packageCard,stored:packageContents[selectedPackageId]??[],
         onStoredSelect:widget.onSelect);
     }
     final contents = selectedItems;
     // The admin setting controls the number of posters in each row.
-    final effectiveGridColumns = gridColumns.clamp(2, 6).toInt();
     return Column(
       children: [
         Padding(
@@ -2731,20 +2754,6 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
                   onRefresh: _loadPackages,
                   child: LayoutBuilder(
                     builder: (context, constraints) {
-                      // Show two rows at a time. The admin setting controls
-                      // how many posters appear across each row; remaining
-                      // posters are reached by vertical scrolling.
-                      final gridCellWidth = (constraints.maxWidth - 12 -
-                              (effectiveGridColumns - 1) * 4) /
-                          effectiveGridColumns;
-                      // Fill each grid cell: previously the narrower centered
-                      // card left large unused gaps between neighboring posters.
-                      // Match the regular app's portrait poster ratio exactly.
-                      // Do not clamp image height: that was stretching posters into
-                      // wide rectangles on landscape screens.
-                      final posterImageHeight = gridCellWidth / 0.68;
-                      final rowHeight = posterImageHeight + 42;
-                      final posterBaseWidth = gridCellWidth / posterScale;
                       return NotificationListener<ScrollNotification>(
                         onNotification: (notification) {
                           if (selectedPackageId != null && _searchQuery.trim().isEmpty &&
@@ -2760,55 +2769,10 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
                         scrollDirection: Axis.vertical,
                         physics: const AlwaysScrollableScrollPhysics(),
                         padding: const EdgeInsets.fromLTRB(6, 6, 6, 16),
-                        gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                          crossAxisCount: effectiveGridColumns,
-                          mainAxisExtent: rowHeight,
-                          crossAxisSpacing: 4,
-                          mainAxisSpacing: 5,
-                        ),
+                        gridDelegate:_packageGrid(constraints),
                         itemCount: contents.length,
-                        itemBuilder: (context, index) {
-                          final item = contents[index];
-                          return ShamDepthSurface(
-                            radius: 8,
-                            onTap: () => widget.onSelect(item),
-                            child: SizedBox(
-                              width: double.infinity,
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.stretch,
-                                children: [
-                                  SizedBox(
-                                    width: double.infinity,
-                                    height: posterImageHeight,
-                                    child: _poster(item, width: posterBaseWidth),
-                                  ),
-                                    Container(
-                                      height: 42,
-                                      alignment: Alignment.center,
-                                      padding: const EdgeInsets.symmetric(horizontal: 4),
-                                      decoration: BoxDecoration(
-                                        color: AppTheme.color('mediaTitleBackground'),
-                                        borderRadius: const BorderRadius.vertical(bottom: Radius.circular(8)),
-                                      ),
-                                      child: Text(
-                                        valueOf(item['title'],
-                                            appText('بدون عنوان', 'Untitled', 'Başlıksız')),
-                                        maxLines: 2,
-                                        overflow: TextOverflow.ellipsis,
-                                        textAlign: TextAlign.center,
-                                        style: TextStyle(
-                                          color: AppTheme.color('mediaTitleText'),
-                                          fontWeight: FontWeight.bold,
-                                          fontSize: titleFontSize.clamp(9, 18).toDouble(),
-                                          height: 1.12,
-                                        ),
-                                      ),
-                                    ),
-                                ],
-                              ),
-                            ),
-                          );
-                        },
+                        itemBuilder:(context,index)=>_packageCard(contents[index],
+                          ()=>widget.onSelect(contents[index]),constraints),
                         ),
                       );
                     },
@@ -4110,12 +4074,12 @@ class _WatchHistoryPageState extends State<WatchHistoryPage> {
 class DirectPackageView extends StatefulWidget {
   final List<String> urls;
   final String type,name,query;
-  final int columns;
-  final bool twoRows;
+  final SliverGridDelegate Function(BoxConstraints) gridDelegate;
+  final Widget Function(Map<String,dynamic>,VoidCallback,BoxConstraints) cardBuilder;
   final List<Map<String,dynamic>> stored;
   final void Function(Map<String,dynamic>) onStoredSelect;
   const DirectPackageView({super.key,required this.urls,required this.type,required this.name,
-    required this.query,required this.columns,required this.twoRows,required this.stored,required this.onStoredSelect});
+    required this.query,required this.gridDelegate,required this.cardBuilder,required this.stored,required this.onStoredSelect});
   @override
   State<DirectPackageView> createState()=>_DirectPackageViewState();
 }
@@ -4130,7 +4094,6 @@ class _DirectPackageViewState extends State<DirectPackageView> {
   String get _section=>widget.type=='movie'?'movies':'series';
   Color get _primary=>AppTheme.sectionColor(_section,'primary');
   Color get _text=>AppTheme.sectionColor(_section,'text');
-  Color get _panel=>AppTheme.sectionColor(_section,'panel');
   @override
   void initState(){super.initState();_scroll.addListener(_nearEnd);_reload();}
   void _nearEnd(){
@@ -4187,20 +4150,13 @@ class _DirectPackageViewState extends State<DirectPackageView> {
   void _details(Map<String,dynamic> row){
     final url=valueOf(row['page_url']);
     if(url.isEmpty){widget.onStoredSelect(row);return;}
+    final sourceOrder=widget.urls.map((u)=>Uri.tryParse(u)?.host??'').toList();
+    final pages=(row['_directPages'] as List? ?? const []).whereType<String>().toList();
+    int order(String page){final i=sourceOrder.indexOf(Uri.tryParse(page)?.host??'');return i<0?sourceOrder.length:i;}
+    final indexed=pages.asMap().entries.toList()..sort((a,b){final n=order(a.value).compareTo(order(b.value));return n!=0?n:a.key.compareTo(b.key);});
     Navigator.of(context).push(MaterialPageRoute(builder:(_)=>DetailsPage(
-      item:{...row,'id':url,'source_page_url':url},isSeries:widget.type=='series',directTrial:true,
+      item:{...row,'id':url,'source_page_url':url,'_directPages':indexed.map((e)=>e.value).toList()},isSeries:widget.type=='series',directTrial:true,
     )));
-  }
-  Widget _card(Map<String,dynamic> row){
-    final image=valueOf(row['poster_url']);
-    return Material(color:_panel,borderRadius:BorderRadius.circular(10),clipBehavior:Clip.antiAlias,
-      child:InkWell(onTap:()=>_details(row),child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
-        Expanded(child:image.isEmpty?Center(child:Icon(Icons.movie,size:38,color:_primary)):
-          Image.network(image,fit:BoxFit.cover,errorBuilder:(_,__,___)=>Center(child:Icon(Icons.movie,color:_primary,size:35)))),
-        Padding(padding:const EdgeInsets.symmetric(horizontal:5,vertical:5),child:Text(valueOf(row['title']),
-          maxLines:2,overflow:TextOverflow.ellipsis,textAlign:TextAlign.center,
-          style:TextStyle(color:_text,fontSize:12,fontWeight:FontWeight.w600))),
-      ])));
   }
   @override
   void dispose(){_generation++;_scroll.dispose();super.dispose();}
@@ -4225,14 +4181,10 @@ class _DirectPackageViewState extends State<DirectPackageView> {
       Expanded(child:rows.isEmpty&&_loading?Center(child:CircularProgressIndicator(color:_primary)):
         rows.isEmpty?Center(child:Text('لا يوجد محتوى ظاهر',style:TextStyle(color:_text))):
         LayoutBuilder(builder:(context,box){
-          final columns=widget.columns.clamp(2,12).toInt();
-          final horizontal=widget.twoRows&&box.maxHeight>160;
-          final ratio=horizontal?(box.maxHeight-30)/2/(box.maxWidth/columns-10):0.59;
-          return GridView.builder(controller:_scroll,scrollDirection:horizontal?Axis.horizontal:Axis.vertical,
-            padding:const EdgeInsets.all(10),
-            gridDelegate:SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount:horizontal?2:columns,
-              childAspectRatio:ratio.clamp(0.35,3.0).toDouble(),mainAxisSpacing:10,crossAxisSpacing:10),
-            itemCount:rows.length,itemBuilder:(_,i)=>_card(rows[i]));
+          return GridView.builder(controller:_scroll,scrollDirection:Axis.vertical,
+            physics:const AlwaysScrollableScrollPhysics(),padding:const EdgeInsets.fromLTRB(6,6,6,16),
+            gridDelegate:widget.gridDelegate(box),itemCount:rows.length,
+            itemBuilder:(_,i)=>widget.cardBuilder(rows[i],()=>_details(rows[i]),box));
         })),
       if(_loading&&rows.isNotEmpty)LinearProgressIndicator(color:_primary),
       if(!_loading&&_next.entries.any((e)=>e.value!=null&&!_errors.containsKey(e.key)))
@@ -4337,7 +4289,7 @@ class _StandbyState extends State<_Standby> with WidgetsBindingObserver {
         try{
           setState((){
             views[key]=ExcludeFocus(key:UniqueKey(),child:Offstage(child:
-              ShamTVServerResolverPage(url:page,title:'',linksOnly:true,onPrepared:(value){
+              ShamTVServerResolverPage(url:page,title:'',headers:PlaybackDiagnostics.publicHeaders(row),linksOnly:true,onPrepared:(value){
                 if(c.isCompleted||!active())return;
                 final url=VodPagePolicy.choose([value['url']]);
                 final headers=Map<String,String>.from(value['headers'] as Map? ?? {});
@@ -4398,6 +4350,7 @@ class _DetailsPageState extends State<DetailsPage> with WidgetsBindingObserver {
 
   final _directLoads=<String,Future<List<Map<String,dynamic>>>>{};
   final _directReadAt=<String,DateTime>{};
+  final _directReadErrors=<String,String>{};
   bool _directOpening=false;
   List<String> _directPages(Map<String,dynamic> row){
     final pages=(row['_directPages'] as List? ?? const []).whereType<String>().toSet();
@@ -4453,16 +4406,18 @@ class _DetailsPageState extends State<DetailsPage> with WidgetsBindingObserver {
     }
     final pages=_directPages(item);
     final rows=<Map<String,dynamic>>[];
+    _directReadErrors.remove(id);
     for(var start=0;start<pages.length;start+=3){
       final groups=await Future.wait(pages.skip(start).take(3).map((page)async{
         try{
           if(type=='episode')return {'stream_sources':await ContentPageImportService.browseEpisodeServers(page)};
           return await ContentPageImportService.inspect(page,directCatalogue:true);
-        }catch(_){return <String,dynamic>{};}
+        }catch(e){return <String,dynamic>{'_discoveryFailure':PlaybackDiagnostics.classify(e)};}
       }));
       if(!mounted)return [];
       for(var offset=0;offset<groups.length;offset++){
         final details=groups[offset];
+        if(details['_discoveryFailure']!=null)_directReadErrors[id]=valueOf(details['_discoveryFailure']);
         DirectCatalogueMerge.addServerChoices(rows,details,pages[start+offset]);
         if(type=='movie'&&details.isNotEmpty&&mounted){
           setState((){
@@ -4473,6 +4428,7 @@ class _DetailsPageState extends State<DetailsPage> with WidgetsBindingObserver {
         }
       }
     }
+    DirectCatalogueMerge.orderServerChoices(rows);
     return rows;
   }
   Future<void> _loadDirectSeasons()async{
@@ -4538,19 +4494,15 @@ class _DetailsPageState extends State<DetailsPage> with WidgetsBindingObserver {
         content:FutureBuilder<List<Map<String,dynamic>>>(future:future,builder:(_,snapshot){
           final rows=snapshot.data;
           if(snapshot.connectionState!=ConnectionState.done)return const SizedBox(width:320,height:100,child:Center(child:CircularProgressIndicator()));
-          if(rows==null||rows.isEmpty)return const Text('لم يوفر المصدر روابط تشغيل متاحة');
+          if(rows==null||rows.isEmpty)return Text(_directReadErrors[contentId]??'لم يعثر التطبيق على خيارات مشاهدة متاحة.');
           return StreamBuilder<int>(stream:Stream.periodic(const Duration(milliseconds:500),(n)=>n),
             builder:(_,snapshot)=>SizedBox(width:380,height:math.min(360.0,rows.length*76.0),child:ListView.builder(itemCount:rows.length,itemBuilder:(_,i){
               final key=keyFor(rows[i]);
               final ready=_slot.peek(key)?.ready==true||_Standby.batches[scope]?.ready(key)==true;
-              final prepared=_slot.peek(key)?.link.url;
-              final original=Uri.tryParse(valueOf(rows[i]['stream_url']));
-              final actualHost=prepared==null?valueOf(rows[i]['provider_host']):Uri.tryParse(prepared)?.host??'';
-              final host=actualHost.isNotEmpty?actualHost:
-                (VodPagePolicy.isPage(valueOf(rows[i]['stream_url']))?valueOf(rows[i]['catalogue_source']):original?.host??'');
+              final quality=DirectCatalogueMerge.qualityLabel(rows[i]);
               return ListTile(leading:Icon(ready?Icons.check_circle:Icons.play_circle_outline),
                 title:Text(valueOf(rows[i]['server_name'])),
-                subtitle:Text(host+(valueOf(rows[i]['quality']).isNotEmpty?' • '+valueOf(rows[i]['quality'])+'p':'')+(ready?' • مجهز':''),maxLines:1,overflow:TextOverflow.ellipsis),
+                subtitle:quality.isEmpty?null:Text(quality,maxLines:1,overflow:TextOverflow.ellipsis),
                 onTap:()=>Navigator.pop(ctx,i));
             })));
         }),
@@ -4627,7 +4579,7 @@ class _DetailsPageState extends State<DetailsPage> with WidgetsBindingObserver {
     VodPreparation.resolving[key]=pending.future;
     try{
       setState((){
-        _probe=ShamTVServerResolverPage(key:UniqueKey(),url:page,title:'S1',
+        _probe=ShamTVServerResolverPage(key:UniqueKey(),url:page,title:'S1',headers:PlaybackDiagnostics.publicHeaders(row),
           onPrepared:(value){
             if(pending.isCompleted)return;
             final url=VodPagePolicy.choose([value['url']]);
@@ -7765,6 +7717,20 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
   String? _activeVodCacheKey;
   String? _activeVodCacheUrl;
   final _vodRetriedDuringPlayback = <String>{};
+  final _directFailures=<int,String>{};
+  void _recordDirectFailure(int index,Object? problem){
+    if(widget.directTrial&&index>=0)_directFailures[index]=PlaybackDiagnostics.classify(problem);
+  }
+  String _directFailureMessage(){
+    final lines=<String>[];
+    for(final entry in _directFailures.entries.take(4)){
+      final i=entry.key;
+      final label=i<_runtimeServers.length?valueOf(_runtimeServers[i]['server_name']):'السيرفر '+(i+1).toString();
+      lines.add(label+': '+entry.value);
+    }
+    return ['تعذّر التشغيل',...lines].join('\n');
+  }
+
 
   String get _vodCacheAccount => AuthService.isInitialized
       ? AuthService.client.auth.currentUser?.id ?? 'guest' : 'guest';
@@ -7831,7 +7797,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
               .timeout(const Duration(seconds:22));
             await _waitForPlaybackStart(timeout:Duration(seconds:cached ? 8 : 15));
             return active();
-          } catch (_) { return false; }
+          } catch (e) { _recordDirectFailure(index,e);return false; }
         },
       );
       if (!active() || canceled) return null;
@@ -7850,22 +7816,23 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
   Completer<Map<String,dynamic>>? _pendingPage;
   Widget? _inlinePage;
 
-  Future<Map<String,dynamic>> _inlineResolve(String page) async {
+  Future<Map<String,dynamic>> _inlineResolve(String page,int index) async {
     final pending=Completer<Map<String,dynamic>>();
     final old=_pendingPage;
     if(old!=null&&!old.isCompleted)old.complete({'failed':true});
     _pendingPage=pending;
     setState((){
       _inlinePage=ShamTVServerResolverPage(key:UniqueKey(),url:page,title:widget.title,
+        headers:index>=0&&index<_runtimeServers.length?PlaybackDiagnostics.publicHeaders(_runtimeServers[index]):const {},
         onPrepared:(value){
           if(mounted&&pending==_pendingPage&&!pending.isCompleted){
-            pending.complete(value.containsKey('url')?value:{'failed':true});
+            pending.complete(value.containsKey('url')?value:{'failed':true,'reason':value['reason']});
           }
         });
     });
     try{
       return await pending.future.timeout(const Duration(seconds:22),
-        onTimeout:()=>{'failed':true});
+        onTimeout:()=>{'failed':true,'reason':'انتهت مهلة انتظار رابط الفيديو'});
     }finally{
       if(mounted&&_pendingPage==pending){
         setState((){_inlinePage=null;_pendingPage=null;});
@@ -7876,15 +7843,17 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
   Future<String?> _resolveVodPage(String page, int index) async {
     if (!mounted || ModalRoute.of(context)?.isCurrent != true) return null;
     final result = VodPagePolicy.isPage(page)
-        ? await _inlineResolve(page)
+        ? await _inlineResolve(page,index)
         : await Navigator.push<Map<String, dynamic>>(context,
-            MaterialPageRoute(builder: (_) => ShamTVServerResolverPage(url: page, title: widget.title)));
+            MaterialPageRoute(builder: (_) => ShamTVServerResolverPage(url: page, title: widget.title,
+              headers:index>=0&&index<_runtimeServers.length?PlaybackDiagnostics.publicHeaders(_runtimeServers[index]):const {})));
     if (!mounted || result == null) return null;
-    if(result['failed']==true) return '';
+    if(result['failed']==true){_recordDirectFailure(index,result['reason']);return '';}
     final direct = VodPagePolicy.choose([result['url']]);
-    if (direct.isEmpty) return null;
+    if(direct.isEmpty){_recordDirectFailure(index,'لم يظهر رابط فيديو');return '';}
     if (index >= 0 && index < _runtimeServers.length) {
-      _runtimeServers[index]['request_headers'] = result['headers'];
+      _runtimeServers[index]['request_headers'] = {...PlaybackDiagnostics.publicHeaders(_runtimeServers[index]),
+        ...PlaybackDiagnostics.publicHeaders({'request_headers':result['headers']})};
     }
     return direct;
   }
@@ -7897,8 +7866,8 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
       if(!ready&&player.matchesPreference)return false;
       _currentPlaybackUrl=warm.link.url;
       _qualityMasterUrl=warm.link.url;
-      _qualityMasterServerIndex=0;
-      if(_runtimeServers.isNotEmpty)_runtimeServers.first['request_headers']=warm.link.headers;
+      _qualityMasterServerIndex=currentServerIndex;
+      if(currentServerIndex>=0&&currentServerIndex<_runtimeServers.length)_runtimeServers[currentServerIndex]['request_headers']=warm.link.headers;
       if(!player.matchesPreference){
         player.adoptPreference();
         // Keep the prepared URL, but respect the newly selected engine.
@@ -7994,7 +7963,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
         setState(() => opening=false);
         if(AuthService.isAdmin){
           final total=_startup.elapsedMilliseconds;
-          _message('S'+(currentServerIndex+1).toString()+' • '+_pathLabel+' • الرابط '+_linkMs.toString()+' ملث • بدء الفيديو '+(total-_linkMs).toString()+' ملث');
+          _message((widget.directTrial&&currentServerIndex>=0&&currentServerIndex<_runtimeServers.length?valueOf(_runtimeServers[currentServerIndex]['server_name']):'S'+(currentServerIndex+1).toString())+' • '+_pathLabel+' • الرابط '+_linkMs.toString()+' ملث • بدء الفيديو '+(total-_linkMs).toString()+' ملث');
         }
       }
       await _savePreferredServer();
@@ -8015,6 +7984,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
       if (mounted) _showControls();
       unawaited(_loadHlsQualityVariants());
     } catch (e) {
+      _recordDirectFailure(currentServerIndex,e);
       _handlePlaybackError('تعذر تشغيل هذا الرابط', immediate:true);
     }
   }
@@ -9319,7 +9289,8 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
       _showControls();
       unawaited(_loadHlsQualityVariants());
       return true;
-    } catch (_) {
+    } catch (e) {
+      _recordDirectFailure(index,e);
       return false;
     }
   }
@@ -9360,6 +9331,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
       return;
     }
     _playbackErrorPending = false;
+    if(widget.directTrial&&!_directFailures.containsKey(initialServer))_recordDirectFailure(initialServer,message);
 
     final isMovieOrEpisode =
         widget.contentType == 'movie' || widget.contentType == 'episode';
@@ -9464,7 +9436,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
 
       if(widget.directTrial){
         _failoverInProgress=false;
-        if(mounted)setState((){opening=false;loadingMessage=null;error='تعذّر التشغيل. ارجع إلى صفحة الفيلم وأعد المحاولة.';controlsVisible=true;});
+        if(mounted)setState((){opening=false;loadingMessage=null;error=_directFailureMessage();controlsVisible=true;});
         _showControls();
         return;
       }
@@ -11270,6 +11242,9 @@ class _ShamTVServerResolverPageState extends State<ShamTVServerResolverPage> {
     _leader=null;
   }
   Future<void> _startPage()async{
+    final configured=PlaybackDiagnostics.publicHeaders({'request_headers':widget.headers});
+    if(configured['User-Agent']!=null)await controller.setUserAgent(configured['User-Agent']);
+    if(!mounted)return;
     final source=Uri.parse(widget.url);
     _user=AuthService.isInitialized?(AuthService.client.auth.currentUser?.id??'guest'):'guest';
     if(MySeed.selector(source).isNotEmpty){
@@ -11415,7 +11390,10 @@ class _ShamTVServerResolverPageState extends State<ShamTVServerResolverPage> {
       }
       safe[entry.key] = entry.value;
     }
-    if (referer != null && referer.isNotEmpty) safe['Referer'] = referer;
+    if (referer != null && referer.isNotEmpty) {
+      safe.removeWhere((key,_)=>key.toLowerCase()=='referer');
+      safe['Referer']=referer;
+    }
     return safe;
   }
 
@@ -11567,7 +11545,7 @@ class _ShamTVServerResolverPageState extends State<ShamTVServerResolverPage> {
     if(internal) {
       if(ModalRoute.of(context)?.isCurrent==true) {
         timeoutTimer?.cancel();
-        Navigator.pop<Map<String,dynamic>>(context,{'failed':true});
+        Navigator.pop<Map<String,dynamic>>(context,{'failed':true,'reason':reason});
       }
       return;
     }

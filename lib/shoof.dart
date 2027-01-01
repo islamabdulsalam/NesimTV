@@ -101,7 +101,7 @@ class Shoof {
   /// The visible source labels are kept; numeric IDs are never guessed.
   static List<Map<String,dynamic>> providers(String html,{Uri? base}){
     final rows=<String,Map<String,dynamic>>{};
-    final controls=RegExp(r'<(a|button|li|iframe)\b[^>]*>',caseSensitive:false);
+    final controls=RegExp(r'<(a|button|li|iframe|div|span)\b[^>]*>',caseSensitive:false);
     for(final match in controls.allMatches(html)){
       final opening=match.group(0)!;
       final attrs=_attrs(opening);
@@ -109,8 +109,8 @@ class Shoof {
       final end=RegExp('</'+match.group(1)!+'>',caseSensitive:false).firstMatch(tail);
       final inner=end==null?'':tail.substring(0,end.start);
       final text=inner.replaceAll(RegExp(r'<[^>]+>'),' ').trim();
-      final label=_providerLabel([attrs['title'],attrs['aria-label'],attrs['data-name'],attrs['data-title'],text].whereType<String>().join(' '));
-      for(final k in ['href','src','data-url','data-src','data-link','data-embed','data-href']){
+      final label=_providerLabel([attrs['title'],attrs['aria-label'],attrs['data-name'],attrs['data-title'],attrs['data-server-name'],attrs['data-provider'],if(text.length<=90)text].whereType<String>().join(' '));
+      for(final k in ['href','src','data-url','data-src','data-link','data-embed','data-href','data-server-url','data-player-url']){
         final raw=attrs[k]?.trim()??'';
         if(raw.isEmpty||raw.startsWith('#')||raw.startsWith('javascript:'))continue;
         final candidate=Uri.tryParse(raw);
@@ -128,6 +128,7 @@ class Shoof {
             (site(u)&&u.queryParameters.containsKey('serv')&&u.path.contains('/servers'))||
             (!site(u)&&u.path.isNotEmpty&&u.path!='/'));
         if(!stable&&!labelled)continue;
+        if({'div','span'}.contains(match.group(1)?.toLowerCase())&&label==null)continue;
         final url=u.removeFragment().toString();
         final old=rows[url];
         if(old==null||label!=null&&old['provider_name']==null){
@@ -150,25 +151,37 @@ class Shoof {
 
   static Future<List<Map<String,dynamic>>> servers(Uri detail,String html,Future<String> Function(Uri) read) async {
     var sources=providers(html,base:detail);
-    final page=Uri.https(detail.host,'/'+detail.pathSegments.take(2).join('/')+'/servers/');
-    // Prefer the actual watch page. The detail page may contain only an
-    // unlabelled embed or a trailer.
+    final canonical=Uri.https(detail.host,'/'+detail.pathSegments.take(2).join('/')+'/');
+    final page=canonical.resolve('servers/');
+    Object? failure;
+    bool readAny=html.isNotEmpty;
     if(sources.isEmpty||sources.every((r)=>r['provider_name']==null)){
       try{
-        final siteSources=providers(await read(page),base:page);
+        final pageHtml=await read(page);
+        readAny=true;
+        final siteSources=providers(pageHtml,base:page);
         if(siteSources.isNotEmpty)sources=siteSources;
-      }catch(_){}
+      }catch(e){failure=e;}
+    }
+    // Some episode layouts declare their ordinary player choices on the
+    // episode itself rather than the /servers/ subpage.
+    if(sources.isEmpty&&html.isEmpty){
+      try{
+        final pageHtml=await read(canonical);
+        readAny=true;
+        sources=providers(pageHtml,base:canonical);
+      }catch(e){failure=e;}
     }
     if(sources.length==1 && sources.first['provider_name']==null){
       final base=Uri.parse(sources.single['url']);
-      if(base.host=='shooof.online'&&
-          (base.path.startsWith('/albaplayer/')||!base.queryParameters.containsKey('serv'))){
+      if(base.host=='shooof.online'&&(base.path.startsWith('/albaplayer/')||!base.queryParameters.containsKey('serv'))){
         try{
           final nested=providers(await read(base),base:base);
           if(nested.isNotEmpty)return nested;
         }catch(_){}
       }
     }
+    if(sources.isEmpty&&!readAny&&failure!=null)throw failure;
     return sources;
   }
 

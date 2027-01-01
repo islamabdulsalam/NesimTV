@@ -785,12 +785,15 @@ class ContentPageImportService {
       if(u==null||u.scheme!='https'||u.userInfo.isNotEmpty||
         RegExp(r'(^|\.)(youtube\.com|youtu\.be|x\.com|twitter\.com|facebook\.com|t\.me|instagram\.com)$').hasMatch(u.host)||
         RegExp(r'تحميل|download|trailer|اعلان|إعلان|share|مشاركة',caseSensitive:false).hasMatch(name+' '+u.path))continue;
-      choices[u.toString()]=row;
+      final quality=RegExp(r'\b(?:240|360|480|540|576|720|1080|1440|2160)p\b',caseSensitive:false).firstMatch(name)?[0];
+      choices[u.toString()]={...row,if(quality!=null)'quality':quality};
     }
     // A page containing the site's own player is itself a single watch
     // option. Do not count the download control as a second server.
     if(choices.isEmpty&&RegExp(r'''<video\b|(?:id|class)\s*=\s*["'][^"']*(?:video-player|videoPlayer|plyr|jwplayer|player)[^"']*["']''',caseSensitive:false).hasMatch(html)){
-      choices[watchUri.toString()]={'url':watchUri.toString(),'name':'سيرفر مباشر','provider_name':'سيرفر مباشر','kind':'player_page'};
+      final visible=_clean(html.replaceAll(RegExp(r'<script\b[\s\S]*?</script>|<style\b[\s\S]*?</style>',caseSensitive:false),' '));
+      final qualities=RegExp(r'\b(?:240|360|480|540|576|720|1080|1440|2160)p\b',caseSensitive:false).allMatches(visible).map((m)=>m[0]!.toLowerCase()).toSet();
+      choices[watchUri.toString()]={'url':watchUri.toString(),'name':'سيرفر مباشر','provider_name':'سيرفر مباشر','kind':'player_page',if(qualities.length==1)'quality':qualities.single};
     }
     return choices.values.toList();
   }

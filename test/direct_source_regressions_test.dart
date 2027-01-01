@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import '../lib/content_category_import_service.dart';
 import '../lib/content_page_import_service.dart';
 import '../lib/direct_packages.dart';
+import '../lib/playback_diagnostics.dart';
 import '../lib/myseed.dart';
 import '../lib/shoof.dart';
 import '../lib/stream_source_detector.dart';
@@ -44,11 +45,12 @@ void main(){
   test('Akwam watch page lists one player, not trailer or download',(){
     final uri=Uri.parse('https://akwam.ss/watch/123/example');
     final rows=ContentPageImportService.parseAkwamWatchChoices(uri,'''
-      <title>مشاهدة مسلسل اختبار</title><video controls></video>
+      <title>مشاهدة مسلسل اختبار</title><video controls></video><span>720p</span>
       <a href="https://www.youtube.com/watch?v=demo">إعلان</a>
       <a href="/download/123/example">تحميل</a>
     ''');
     expect(rows.single['url'],uri.toString());
+    expect(rows.single['quality'],'720p');
   });
   test('MySeed preserves the five distinct public buttons and direct label',(){
     final watch=Uri.parse('https://myseed.sbs/مسلسل-اختبار/watch/');
@@ -92,5 +94,43 @@ void main(){
     ]},pages[1]);
     expect(rows.map((r)=>r['server_name']),['سيرفر مباشر','Voe','AnaFast']);
     expect(rows.map((r)=>r['catalogue_source']),['one.example','one.example','two.example']);
+  });
+
+  test('same work aliases join only compatible editions and release years',(){
+    final items=<String,Map<String,dynamic>>{};
+    DirectCatalogueMerge.add(items,{'page_url':'https://one.example/series/a','title':'مسلسل في السابعة عشر مترجم','release_year':2026,'media_type':'series'},'series');
+    DirectCatalogueMerge.add(items,{'page_url':'https://two.example/series/b','title':'ما زلت في ١٧ مترجمة','media_type':'series'},'series');
+    DirectCatalogueMerge.add(items,{'page_url':'https://three.example/series/c','title':'ما زلت في 17 مدبلج','media_type':'series'},'series');
+    expect(items.length,2);
+    expect(items.values.first['_directPages'],['https://one.example/series/a','https://two.example/series/b']);
+    DirectCatalogueMerge.add(items,{'page_url':'https://four.example/series/d','title':'ما زلت في 17 مترجم','release_year':2020,'media_type':'series'},'series');
+    expect(items.length,3);
+  });
+  test('priority is Cdnplus, Akwam, first MySeed then other declared choices',(){
+    final rows=<Map<String,dynamic>>[];
+    void add(String page,String host,String name,String quality){
+      DirectCatalogueMerge.addServerChoices(rows,{'stream_sources':[{'url':host,'provider_name':name,'quality':quality}]},page);
+    }
+    add('https://myseed.sbs/demo','https://example.org/player/a','سيرفر مباشر','480');
+    add('https://myseed.sbs/demo','https://example.org/player/b','Server 2','720p');
+    add('https://shooflive.cloud/episode/demo','https://example.org/player/c','AnaFast','');
+    add('https://akwam.ss/series/demo','https://example.org/player/d','سيرفر مباشر','720p');
+    add('https://shooflive.cloud/episode/demo','https://example.org/player/e','Cdnplus','');
+    DirectCatalogueMerge.orderServerChoices(rows);
+    expect(rows.map((r)=>r['server_name']).toList(),['Cdnplus','أكوام','سيرفر مباشر','السيرفر الرابع','AnaFast']);
+    expect(rows.map(DirectCatalogueMerge.qualityLabel).toList(),['متعددة الدقات','720p','480p','720p','']);
+    expect(rows.map((r)=>r['sort_order']).toList(),[0,1,2,3,4]);
+  });
+  test('episode detail can declare choices directly, no invented endpoints',()async{
+    final page=Uri.parse('https://shooflive.cloud/episode/example/');
+    final rows=await Shoof.servers(page,'',(u)async=>u.path.endsWith('/servers/')?
+      '<title>empty</title>':'<div data-provider="Cdnplus" data-player-url="https://example.org/player/demo">Cdnplus</div>');
+    expect(rows.single['provider_name'],'Cdnplus');
+  });
+  test('diagnostics classify without revealing URLs or copying credentials',(){
+    expect(PlaybackDiagnostics.classify('HTTP 403 https://example.org/?token=secret'),'رفض المصدر الوصول (401/403)');
+    expect(PlaybackDiagnostics.classify('timeout'),contains('مهلة'));
+    expect(PlaybackDiagnostics.publicHeaders({'user_agent':'Test Agent','request_headers':{'Authorization':'private','Cookie':'session','Referer':'https://example.org/page'}}),
+      {'User-Agent':'Test Agent','Referer':'https://example.org/page'});
   });
 }
