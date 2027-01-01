@@ -9,9 +9,10 @@ class VodPagePolicy {
       return p.length==2 && p.last=='watch' && !p.first.contains('/') &&
         (p.first.startsWith('فيلم-')||p.first.startsWith('مسلسل-'));
     }
-    return (host == 'shooof.online' &&
+    return (host=='akwam.ss'&&uri.port==443&&uri.path.startsWith('/watch/')) ||
+        (host == 'shooof.online' &&
             (uri.path.startsWith('/play/') || uri.path.startsWith('/albaplayer/'))) ||
-        (host == 'shooflive.vip' && uri.path.startsWith('/episode/') &&
+        (const {'shooflive.vip','shooflive.cloud'}.contains(host) && (uri.path.startsWith('/episode/')||uri.path.startsWith('/movies/')) &&
             uri.path.endsWith('/servers/'));
   }
 

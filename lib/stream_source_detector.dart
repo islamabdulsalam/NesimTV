@@ -139,6 +139,24 @@ class StreamSourceDetector {
     return actualProvider((row['url']??row['stream_url']??'').toString())??'S'+(index+1).toString();
   }
 
+  static bool isNonPlaybackHost(Uri u)=>RegExp(
+    r'(^|\.)(x\.com|twitter\.com|facebook\.com|t\.me|youtube\.com|youtu\.be|instagram\.com)$',
+    caseSensitive:false).hasMatch(u.host);
+  static String directCatalogueName(Map row,int index){
+    final url=(row['url']??row['stream_url']??'').toString();
+    final labels=[row['provider_name'],row['name'],row['server_name']];
+    if(labels.any((v)=>RegExp(r'مباشر|(?:^|\s)direct(?:\s|$)',caseSensitive:false).hasMatch(v?.toString()??'')))return 'سيرفر مباشر';
+    for(final candidate in labels){
+      final name=explicitSourceName(candidate);
+      if(name!=null)return name;
+    }
+    if(RegExp(r'\.(?:mp4|m3u8|mpd|webm)$',caseSensitive:false).hasMatch(Uri.tryParse(url)?.path??''))return 'سيرفر مباشر';
+    final detected=actualProvider(url);
+    if(detected!=null)return detected;
+    const words=['الأول','الثاني','الثالث','الرابع','الخامس','السادس','السابع','الثامن','التاسع','العاشر'];
+    return index>=0&&index<words.length?'السيرفر '+words[index]:'السيرفر '+(index+1).toString();
+  }
+
   static String sourceName(String rawUrl) {
     final uri = Uri.tryParse(rawUrl.trim());
     if (uri == null || uri.host.isEmpty) return 'رابط غير معروف';

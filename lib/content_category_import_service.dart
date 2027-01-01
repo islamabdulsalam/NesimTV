@@ -30,14 +30,124 @@ class ContentCategoryImportService {
     if(uri.scheme!='https'||ContentPageImportService.isRejectedContentPage(uri.toString())||
       (MySeed.site(uri)&&!uri.path.startsWith('/category/')))throw const FormatException('رابط القسم غير صالح');
     if(ContentPageImportService.isRejectedContentHtml(uri.toString(),html))throw const FormatException('المصدر لم يعرض القسم المطلوب');
-    final items=_extractCards(html,uri,100,browse:true).where((row){
+    final items=_extractBrowseCards(html,uri).where((row){
       final kind=row['media_type'];
       return type=='movie'?kind=='movie'||kind==null:kind=='series'||kind=='episode'||kind==null;
     }).toList();
-    final next=_findNextPage(html,uri);
-    String section(Uri value)=>value.path.replaceFirst(RegExp(r'/page/\d+/?$'),'/').replaceFirst(RegExp(r'/$'),'');
-    final validNext=next!=null && next!=uri && next.scheme=='https' && next.host==uri.host && section(next)==section(uri);
-    return (items:items,next:validNext?next.toString():null);
+    final next=_browseNextPage(html,uri);
+    return (items:items,next:next?.toString());
+  }
+
+  static bool _navigationLabel(String value){
+    final t=value.toLowerCase().replaceAll(RegExp(r'[أإآ]'),'ا').replaceAll(RegExp(r'[-_،\s]+'),' ').trim();
+    return RegExp(r'^(?:كل |جميع )?(?:ال)?(?:مسلسلات|افلام)(?:$| (?:تركية|عربية|اجنبية|هندية|اسيوية|مدبلجة|قصيرة|رمضان|انيميشن|انمي|كرتون|جديدة|الاحدث|الكل)(?: |$))').hasMatch(t)
+      || RegExp(r'^(?:turkish|arabic|foreign|asian|indian|dubbed|short|all) (?:series|movies|films)$').hasMatch(t);
+  }
+
+  static bool _meaningfulTitle(String t)=>RegExp(r'[a-zA-Z\u00c0-\u02ff\u0621-\u064a\u0400-\u052f\u3040-\u30ff\u4e00-\u9fff]').hasMatch(t)
+    && !RegExp(r'^(?:مشاهدة|تحميل|عرض|المزيد|التفاصيل|التالي|السابق|اضغط هنا|watch|play|download|more|next|previous|image)$',caseSensitive:false).hasMatch(t.trim());
+
+  /// The listing must contain actual work links, never menu/category cards.
+  /// Akwam uses separate poster, title and arrow links for the same work.
+  static List<Map<String,dynamic>> _extractBrowseCards(String html,Uri base){
+    if(MySeed.site(base))return _extractCards(html,base,200,browse:true);
+    final found=<String,Map<String,dynamic>>{};
+    final akwam=ContentPageImportService.isAkwamHost(base.host);
+    final shoof=Shoof.site(base);
+    for(final match in RegExp(r'<a\b[^>]*>[\s\S]*?</a>',caseSensitive:false).allMatches(html)){
+      final anchor=match.group(0)!;
+      final opening=RegExp(r'<a\b[^>]*>',caseSensitive:false).firstMatch(anchor)?.group(0);
+      if(opening==null)continue;
+      final attrs=_attributes(opening);
+      final href=attrs['href']??'';
+      if(href.isEmpty||href.startsWith('#'))continue;
+      final u=_validatedCandidate(base,href);
+      if(u==null||u.scheme!='https'||u.host!=base.host||u==base||
+        ContentPageImportService.isRejectedContentPage(u.toString()))continue;
+      final p=u.pathSegments.where((s)=>s.isNotEmpty).toList();
+      if(p.isEmpty||RegExp(r'/(category|categories|tag|genre|author|login|register|page|actor|search|watch|download)(/|$)',caseSensitive:false).hasMatch(u.path))continue;
+      final root=p.first.toLowerCase();
+      String kind='';
+      if(akwam){
+        if(p.length<2||int.tryParse(p[1])==null||!{'movie','series'}.contains(root))continue;
+        kind=root;
+      }else if(shoof){
+        kind=Shoof.kind(u);
+        if(!{'series','movie','episode'}.contains(kind)||_navigationLabel(p.last))continue;
+      }else{
+        if({'movie','movies','film','films'}.contains(root)&&p.length>1)kind='movie';
+        if({'series','show','shows','tv','anime'}.contains(root)&&p.length>1)kind='series';
+        if(root=='episode'&&p.length>1)kind='episode';
+      }
+      final image=RegExp(r'<img\b[^>]*>',caseSensitive:false).firstMatch(anchor);
+      final imageAttrs=image==null?<String,String>{}:_attributes(image.group(0)!);
+      final headings=RegExp(r'<h[1-6]\b[^>]*>([\s\S]*?)</h[1-6]>',caseSensitive:false).allMatches(anchor);
+      final heading=headings.isEmpty?null:headings.last[1];
+      final body=_clean(anchor.replaceAll(RegExp(r'<svg\b[\s\S]*?</svg>',caseSensitive:false),' '));
+      final slug=p.last.replaceAll(RegExp(r'[-_]+'),' ');
+      final rawOptions=[_clean(heading),_clean(attrs['title']),_clean(imageAttrs['alt']),body];
+      String title='';
+      for(final option in rawOptions){
+        if(_meaningfulTitle(option)&&!_navigationLabel(option)){title=option;break;}
+      }
+      final explicit=title.isNotEmpty;
+      if(title.isEmpty&&_meaningfulTitle(slug)&&!_navigationLabel(slug))title=slug;
+      if(kind.isEmpty){
+        // Unknown hosts are still allowed, but only when a card identifies
+        // an actual movie/series rather than an unrelated illustrated link.
+        if(RegExp(r'^فيلم\s+',caseSensitive:false).hasMatch(title))kind='movie';
+        else if(RegExp(r'^مسلسل\s+',caseSensitive:false).hasMatch(title))kind='series';
+        else continue;
+      }
+      if(title.isEmpty||_navigationLabel(title)||_navigationLabel(slug))continue;
+      final poster=_mySeedPoster(anchor,base);
+      final url=u.removeFragment().toString();
+      final key=akwam?root+'/'+p[1]:u.replace(query:'',fragment:'').toString();
+      final old=found[key];
+      // An arrow-only link must not overwrite a previously discovered title.
+      if(old==null){
+        found[key]={'page_url':url,'title':title,'poster_url':poster,'media_type':kind,
+          '_explicitTitle':explicit};
+      }else{
+        if(explicit&&old['_explicitTitle']!=true){old['title']=title;old['_explicitTitle']=true;}
+        if((old['poster_url']??'').toString().isEmpty&&poster.isNotEmpty)old['poster_url']=poster;
+        if(akwam&&p.length>=3)old['page_url']=url;
+      }
+    }
+    return found.values.where((r)=>(r['poster_url']??'').toString().isNotEmpty)
+      .map((r)=>Map<String,dynamic>.of(r)..remove('_explicitTitle')).take(200).toList();
+  }
+
+  static Uri? _browseNextPage(String html,Uri base){
+    String section(Uri u)=>u.path.replaceFirst(RegExp(r'/(?:page|p)/\d+/?$'),'/').replaceFirst(RegExp(r'/$'),'');
+    const pageKeys={'page','paged','p'};
+    int page(Uri u){
+      for(final key in pageKeys){
+        final value=int.tryParse(u.queryParameters[key]??'');
+        if(value!=null&&value>0)return value;
+      }
+      return int.tryParse(RegExp(r'/(?:page|p)/(\d+)/?$').firstMatch(u.path)?[1]??'')??1;
+    }
+    Map<String,String> filters(Uri u)=>Map.of(u.queryParameters)..removeWhere((key,_)=>pageKeys.contains(key));
+    final original=filters(base);
+    Uri? next;
+    for(final a in RegExp(r'<a\b[^>]*>[\s\S]*?</a>',caseSensitive:false).allMatches(html)){
+      final opening=RegExp(r'<a\b[^>]*>',caseSensitive:false).firstMatch(a.group(0)!)?.group(0);
+      if(opening==null)continue;
+      final attrs=_attributes(opening),href=attrs['href']??'';
+      final u=_validatedCandidate(base,href);
+      if(u==null||u.scheme!='https'||u.host!=base.host||section(u)!=section(base))continue;
+      final f=filters(u);
+      final akwam=ContentPageImportService.isAkwamHost(base.host);
+      if(akwam){
+        if(f.entries.any((x)=>original[x.key]!=x.value))continue;
+      }else if(f.length!=original.length||original.entries.any((x)=>f[x.key]!=x.value))continue;
+      final n=page(u);
+      if(n<=page(base)||n>maxPages)continue;
+      final candidate=akwam?base.replace(queryParameters:{...original,'page':n.toString()}):u;
+      if(next==null||page(next)>n)next=candidate;
+    }
+    return next;
   }
 
   static String _mySeedPoster(String anchor,Uri base){
@@ -401,7 +511,7 @@ class ContentCategoryImportService {
   }
 
   static Uri? _validatedCandidate(Uri base, String href) {
-    try { return _validatedUri(base.resolve(href).toString()); } catch (_) { return null; }
+    try { return _validatedUri(base.resolve(href.replaceAll('&amp;','&')).toString()); } catch (_) { return null; }
   }
 
   static int? _findLastPageNumber(String html, Uri base) {
