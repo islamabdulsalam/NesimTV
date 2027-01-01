@@ -193,3 +193,30 @@ class VodServerLists {
     }catch(_){discard();rethrow;}
   }
 }
+
+class FirstServerSlot<T extends Object> {
+  FirstServerSlot(this.release);
+  final void Function(T) release;
+  T? _value;
+  String? _key;
+  int _generation=0;
+  int reset(){
+    _generation++;
+    final old=_value;
+    _value=null;
+    _key=null;
+    if(old!=null)release(old);
+    return _generation;
+  }
+  bool current(int token)=>token==_generation;
+  bool attach(int token,String key,T value){
+    if(!current(token)||_value!=null){release(value);return false;}
+    _key=key;_value=value;return true;
+  }
+  T? claim(String key){
+    final item=_key==key?_value:null;
+    if(item!=null)_value=null;
+    reset();
+    return item;
+  }
+}
