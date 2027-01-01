@@ -1,5 +1,6 @@
 import 'season_numbers.dart';
 import 'shoof.dart';
+import 'stream_source_detector.dart';
 
 class MySeed {
   static bool site(Uri? u)=>u!=null && u.scheme=='https' && u.host=='myseed.sbs' &&
@@ -120,7 +121,13 @@ class MySeed {
       final key='ms-$q-$id';
       if(keys.contains(key)||!seen.add(absolute.toString()))continue;
       keys.add(key);
-      out.add({'url':page.replace(fragment:key).toString(),'name':'S'+(out.length+1).toString()});
+      final tail=html.substring(match.end);
+      final visible=RegExp(r'^([^<]{1,48})\s*</li>',caseSensitive:false).firstMatch(tail)?[1];
+      final label=RegExp(r'''(?:^|\s)(?:data-name|data-title|title|aria-label)\s*=\s*["']([^"']+)["']''',caseSensitive:false).firstMatch(match[1]!)?[1];
+      final provider=StreamSourceDetector.explicitSourceName(label)??
+        StreamSourceDetector.actualProvider(absolute.toString())??StreamSourceDetector.explicitSourceName(visible);
+      out.add({'url':page.replace(fragment:key).toString(),'name':'S'+(out.length+1).toString(),
+        if(provider!=null)'provider_name':provider});
     }
     return out;
   }

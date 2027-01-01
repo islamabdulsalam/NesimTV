@@ -1,6 +1,18 @@
 import 'package:flutter_test/flutter_test.dart';
 import '../lib/direct_packages.dart';
+import '../lib/stream_source_detector.dart';
+import '../lib/myseed.dart';
 void main(){
+  test('actual provider names replace S labels and unnamed choices keep numbering',(){
+    expect(StreamSourceDetector.namedServer({'name':'S1','provider_name':'StreamTape'},0),'StreamTape');
+    expect(StreamSourceDetector.namedServer({'name':'720p - Embed','url':'https://example.org/video/a'},1),'S2');
+    expect(StreamSourceDetector.namedServer({'name':'VOE'},2),'VOE');
+    final rows=MySeed.choices(Uri.parse('https://myseed.sbs/فيلم-test/watch/'),
+      '<li data-server="1" data-qu="720" data-link="https://voe.sx/e/test">Server 1</li>'
+      '<li data-server="2" data-qu="720" data-link="/watch.php">2</li>');
+    expect(StreamSourceDetector.namedServer(rows[0],0),'Voesx');
+    expect(StreamSourceDetector.namedServer(rows[1],1),'S2');
+  });
   test('direct package permits multiple public sources without a domain allowlist',(){
     expect(DirectPackageSettings.decode({'urls':[
       'https://example.org/movies/', 'https://other.example/series/',

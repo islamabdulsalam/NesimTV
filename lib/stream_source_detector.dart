@@ -120,6 +120,25 @@ class StreamSourceDetector {
     return RegExp(extensions).hasMatch(uri.path.toLowerCase());
   }
 
+  /// Display an actual provider label only; generic placeholders, media
+  /// extensions and a bare quality are not source names.
+  static String? explicitSourceName(Object? label) {
+    var name=label?.toString().trim()??'';
+    name=name.replaceFirst(RegExp(r'^(?:\d{3,4}p|[248]k|fhd|hd|sd)\s*[-–|:]\s*',caseSensitive:false),'').trim();
+    if(name.isEmpty||name.length>48||name.contains('://')||
+      RegExp(r'^(?:s\s*\d+|(?:server|السيرفر|سيرفر|الخادم|خادم)(?:\s*(?:رقم\s*)?(?:\d+|الاول|الأول|الثاني|الثالث|الرابع|الخامس|السادس))?|embed|direct(?:\s+media)?|player(?:_page)?|رابط غير معروف|\d+|\d{3,4}p|[248]k|fhd|hd|sd|m3u8|mp4|mkv|m4v|mov|webm|ts|mpd|php|video)$',caseSensitive:false).hasMatch(name))return null;
+    return name;
+  }
+  static String? actualProvider(String url)=>explicitSourceName(sourceName(url));
+
+  static String namedServer(Map row,int index){
+    for(final candidate in [row['provider_name'],row['name'],row['server_name']]){
+      final label=explicitSourceName(candidate);
+      if(label!=null)return label;
+    }
+    return actualProvider((row['url']??row['stream_url']??'').toString())??'S'+(index+1).toString();
+  }
+
   static String sourceName(String rawUrl) {
     final uri = Uri.tryParse(rawUrl.trim());
     if (uri == null || uri.host.isEmpty) return 'رابط غير معروف';
