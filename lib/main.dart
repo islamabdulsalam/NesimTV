@@ -26,6 +26,8 @@ import 'package:package_info_plus/package_info_plus.dart';
 import 'package:android_intent_plus/android_intent.dart';
 import 'package:media_kit/media_kit.dart';
 import 'engine_settings.dart';
+import 'content_category_import_service.dart';
+import 'content_page_import_service.dart';
 import 'dual_player.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:webview_flutter/webview_flutter.dart';
@@ -2574,6 +2576,9 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
                   ),
                 ),
                 const Spacer(),
+                if(widget.contentType=='movie'&&AuthService.isAdmin)
+                  TextButton.icon(onPressed:()=>Navigator.push(context,MaterialPageRoute(builder:(_)=>DirectMoviesPage(columns:gridColumns,twoRows:false))),
+                    icon:Icon(Icons.language,color:sectionPrimary,size:18),label:Text('باقة مباشرة',style:TextStyle(color:sectionPrimary))),
                 SizedBox(
                   width: 230,
                   height: 40,
@@ -3884,16 +3889,173 @@ class _WatchHistoryPageState extends State<WatchHistoryPage> {
   );
 }
 
+
+class DirectMoviesPage extends StatefulWidget{
+  final int columns;
+  final bool twoRows;
+  const DirectMoviesPage({super.key,required this.columns,required this.twoRows});
+  @override
+  State<DirectMoviesPage> createState()=>_DirectMoviesPageState();
+}
+class _DirectMoviesPageState extends State<DirectMoviesPage>{
+  static const initialUrl='https://myseed.sbs/category/netflix/netflix-movies/';
+  static const localKey='sham_direct_movies_trial_v1';
+  final _items=<String,Map<String,dynamic>>{};
+  final _visited=<String>{};
+  final _scroll=ScrollController();
+  final _query=TextEditingController();
+  String _url=initialUrl,_name='أفلام نتفليكس';
+  String? _next,_error;
+  bool _loading=true;
+  int _generation=0;
+  String get _key=>localKey+':'+(AuthService.userId??'');
+  Color get _bg=>AppTheme.sectionColor('movies','background');
+  Color get _panel=>AppTheme.sectionColor('movies','panel');
+  Color get _text=>AppTheme.sectionColor('movies','text');
+  Color get _primary=>AppTheme.sectionColor('movies','primary');
+  @override
+  void initState(){
+    super.initState();_scroll.addListener(_nearEnd);_init();
+  }
+  Future<void> _init()async{
+    final p=await SharedPreferences.getInstance();
+    if(!mounted||!AuthService.isAdmin)return;
+    _url=p.getString(_key+'_url')??initialUrl;
+    _name=p.getString(_key+'_name')??'أفلام نتفليكس';
+    await _reload();
+  }
+  void _nearEnd(){
+    if(_scroll.hasClients&&_scroll.position.extentAfter<160&&!_loading&&_error==null&&
+      _query.text.trim().isEmpty&&_next!=null)unawaited(_load(_next!,_generation));
+  }
+  Future<void> _reload()async{
+    final gen=++_generation;
+    setState((){_items.clear();_visited.clear();_next=_url;_error=null;_loading=true;});
+    if(_scroll.hasClients)_scroll.jumpTo(0);
+    await _load(_url,gen);
+  }
+  Future<void> _load(String page,int gen)async{
+    if(!mounted||!AuthService.isAdmin||gen!=_generation)return;
+    if(_visited.contains(page)){setState((){_next=null;_loading=false;});return;}
+    setState((){_error=null;_loading=true;});
+    try{
+      final result=await ContentCategoryImportService.browsePage(page);
+      if(!mounted||gen!=_generation||!AuthService.isAdmin)return;
+      setState((){
+        _visited.add(page);
+        for(final row in result.items){
+          if(row['media_type']=='movie')_items.putIfAbsent(valueOf(row['page_url']),()=>row);
+        }
+        _next=result.next!=null&&!_visited.contains(result.next)?result.next:null;
+        if(_items.isEmpty)_error='لم تظهر أفلام في الصفحة. تحقق من رابط القسم.';
+      });
+    }catch(_){
+      if(mounted&&gen==_generation)setState(()=>_error='تعذّر قراءة القسم. حاول مرة أخرى.');
+    }finally{
+      if(mounted&&gen==_generation)setState(()=>_loading=false);
+    }
+  }
+  Future<void> _edit()async{
+    final n=TextEditingController(text:_name),u=TextEditingController(text:_url);
+    final selected=await showDialog<Map<String,String>>(context:context,builder:(ctx)=>AlertDialog(
+      title:const Text('ربط قسم أفلام مباشر'),
+      content:Column(mainAxisSize:MainAxisSize.min,children:[
+        TextField(controller:n,decoration:const InputDecoration(labelText:'اسم الباقة')),
+        TextField(controller:u,keyboardType:TextInputType.url,textDirection:TextDirection.ltr,
+          decoration:const InputDecoration(labelText:'رابط قسم ماي سيد')),
+        const SizedBox(height:8),
+        const Text('تجربة محلية. يتم حفظ اسم الباقة ورابط القسم فقط.'),
+      ]),
+      actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('إلغاء')),
+        FilledButton(onPressed:(){
+          final uri=Uri.tryParse(u.text.trim());
+          if(uri==null||!MySeed.site(uri)||!uri.path.startsWith('/category/')||n.text.trim().isEmpty){
+            ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('أدخل اسم الباقة ورابط قسم ماي سيد الصحيح')));
+            return;
+          }
+          Navigator.pop(ctx,{'name':n.text.trim(),'url':uri.toString()});
+        },child:const Text('حفظ وفتح'))],
+    ));
+    n.dispose();u.dispose();
+    if(selected==null||!mounted||!AuthService.isAdmin)return;
+    final p=await SharedPreferences.getInstance();
+    await p.setString(_key+'_url',selected['url']!);
+    await p.setString(_key+'_name',selected['name']!);
+    if(!mounted)return;
+    setState((){_url=selected['url']!;_name=selected['name']!;_query.clear();});
+    await _reload();
+  }
+  void _details(Map<String,dynamic> row){
+    if(!AuthService.isAdmin)return;
+    final url=valueOf(row['page_url']);
+    Navigator.of(context).push(MaterialPageRoute(builder:(_)=>DetailsPage(
+      item:{...row,'id':url,'source_page_url':url},directTrial:true,
+    )));
+  }
+  Widget _card(Map<String,dynamic> row){
+    final image=valueOf(row['poster_url']);
+    return Material(color:_panel,borderRadius:BorderRadius.circular(10),clipBehavior:Clip.antiAlias,
+      child:InkWell(onTap:()=>_details(row),child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+        Expanded(child:image.isEmpty?Center(child:Icon(Icons.movie,size:38,color:_primary)):
+          Image.network(image,fit:BoxFit.cover,errorBuilder:(_,__,___)=>Center(child:Icon(Icons.movie,color:_primary,size:35)))),
+        Padding(padding:const EdgeInsets.symmetric(horizontal:5,vertical:5),child:Text(valueOf(row['title']),
+          maxLines:2,overflow:TextOverflow.ellipsis,textAlign:TextAlign.center,
+          style:TextStyle(color:_text,fontSize:12,fontWeight:FontWeight.w600))),
+      ])));
+  }
+  @override
+  void dispose(){_generation++;_scroll.dispose();_query.dispose();super.dispose();}
+  @override
+  Widget build(BuildContext context){
+    if(!AuthService.isAdmin)return const Scaffold(body:Center(child:Text('للإدارة فقط')));
+    final q=_query.text.trim().toLowerCase();
+    final rows=_items.values.where((row)=>q.isEmpty||valueOf(row['title']).toLowerCase().contains(q)).toList();
+    return Directionality(textDirection:TextDirection.rtl,child:Scaffold(backgroundColor:_bg,
+      appBar:AppBar(backgroundColor:_bg,title:Text(_name,style:TextStyle(color:_text)),actions:[
+        IconButton(tooltip:'تعديل الباقة المباشرة',onPressed:_edit,icon:Icon(Icons.edit,color:_primary)),
+        IconButton(tooltip:'تحديث القسم',onPressed:_loading?null:_reload,icon:Icon(Icons.refresh,color:_primary)),
+      ]),
+      body:Column(children:[
+        Padding(padding:const EdgeInsets.fromLTRB(12,0,12,8),child:Row(children:[
+          Expanded(child:SizedBox(height:38,child:TextField(controller:_query,onChanged:(_)=>setState((){}),
+            decoration:const InputDecoration(prefixIcon:Icon(Icons.search),hintText:'بحث ضمن الأفلام الظاهرة',isDense:true)))),
+          const SizedBox(width:12),Text(_items.length.toString()+' فيلم',style:TextStyle(color:_text)),
+        ])),
+        if(_error!=null)Padding(padding:const EdgeInsets.all(8),child:Row(mainAxisAlignment:MainAxisAlignment.center,children:[
+          Flexible(child:Text(_error!,style:TextStyle(color:_text))),
+          TextButton(onPressed:_loading?null:()=>_reload(),child:const Text('إعادة المحاولة'))
+        ])),
+        Expanded(child:rows.isEmpty&&_loading?Center(child:CircularProgressIndicator(color:_primary)):
+          rows.isEmpty?Center(child:Text('لا توجد أفلام ظاهرة',style:TextStyle(color:_text))):
+          LayoutBuilder(builder:(context,box){
+            final columns=widget.columns.clamp(2,12).toInt();
+            final horizontal=widget.twoRows&&box.maxHeight>160;
+            final ratio=horizontal?(box.maxHeight-30)/2/(box.maxWidth/columns-10):0.59;
+            return GridView.builder(controller:_scroll,scrollDirection:horizontal?Axis.horizontal:Axis.vertical,
+              padding:const EdgeInsets.all(10),
+              gridDelegate:SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount:horizontal?2:columns,
+                childAspectRatio:ratio.clamp(0.35,3.0).toDouble(),mainAxisSpacing:10,crossAxisSpacing:10),
+              itemCount:rows.length,itemBuilder:(_,i)=>_card(rows[i]));
+          })),
+        if(_loading&&rows.isNotEmpty)LinearProgressIndicator(color:_primary),
+        if(!_loading&&_next!=null&&_error==null)TextButton.icon(onPressed:()=>_load(_next!,_generation),
+          icon:const Icon(Icons.add),label:const Text('عرض المزيد')),
+      ])));
+  }
+}
+
 class DetailsPage extends StatefulWidget {
   final Map<String, dynamic> item;
   final bool isSeries;
   final bool isChannel;
+  final bool directTrial;
 
   const DetailsPage({
     super.key,
     required this.item,
     this.isSeries = false,
     this.isChannel = false,
+    this.directTrial=false,
   });
 
   @override
@@ -4035,9 +4197,62 @@ class _DetailsPageState extends State<DetailsPage> with WidgetsBindingObserver {
   final Set<String> _loadingEpisodeSeasons = {};
   final Map<String, String> _episodeSeasonErrors = {};
 
+  Future<List<Map<String,dynamic>>>? _directLoad;
+  bool _directOpening=false;
+  Future<List<Map<String,dynamic>>> _directRows(){
+    return _directLoad??=_readDirectRows();
+  }
+  Future<List<Map<String,dynamic>>> _readDirectRows()async{
+    if(!AuthService.isAdmin)return [];
+    try{
+      final page=valueOf(widget.item['source_page_url']);
+      final details=await ContentPageImportService.inspect(page);
+      if(!mounted||!AuthService.isAdmin)return [];
+      final rows=<Map<String,dynamic>>[];
+      final seen=<String>{};
+      for(final raw in (details['stream_sources'] as List? ?? const []).whereType<Map>()){
+        final url=valueOf(raw['url']).trim();
+        final uri=Uri.tryParse(url);
+        if(uri==null||uri.scheme!='https'||uri.host.isEmpty||!seen.add(url))continue;
+        rows.add({'stream_url':url,'server_name':'S'+(rows.length+1).toString(),
+          'sort_order':rows.length,'is_active':true,
+          if(raw['headers'] is Map) 'request_headers':raw['headers']});
+      }
+      if(mounted){
+        setState((){
+          for(final key in ['title','poster_url','backdrop_url','description','release_year','rating','category','director','cast','runtime_minutes']){
+            if(valueOf(details[key]).isNotEmpty)widget.item[key]=details[key];
+          }
+        });
+      }
+      if(rows.isEmpty)_directLoad=null;
+      return rows;
+    }catch(_){_directLoad=null;rethrow;}
+  }
+  Future<void> _playDirect(String contentId)async{
+    if(_directOpening||!AuthService.isAdmin||!mounted)return;
+    setState(()=>_directOpening=true);
+    try{
+      final rows=await _directRows();
+      if(!mounted||!AuthService.isAdmin)return;
+      if(rows.isEmpty){ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('لم يوفر المصدر روابط تشغيل متاحة')));return;}
+      final url=ShamTVVideoProviders.normalize(valueOf(rows.first['stream_url']).trim());
+      final key=VodPlaybackCache.key(_owner,'movie:'+contentId,url);
+      final warm=_slot.claim(key);
+      _expiry?.cancel();
+      if(_waiting!=null&&!VodPreparation.resolving.containsKey(key))setState(_endProbe);
+      await Navigator.push(context,MaterialPageRoute(builder:(_)=>ShamTVPlayerPage(
+        firstServer:warm,url:url,title:valueOf(widget.item['title']),servers:rows,
+        contentType:'movie',contentId:contentId,directTrial:true,
+      )));
+    }catch(_){
+      if(mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('تعذّر تجهيز التشغيل. حاول مرة أخرى.')));
+    }finally{if(mounted)setState(()=>_directOpening=false);}
+  }
   final _lists=VodServerLists();
   String get _owner=>AuthService.isInitialized ? AuthService.client.auth.currentUser?.id??'guest' : 'guest';
   Future<List<Map<String,dynamic>>> _servers(String type,String id){
+    if(widget.directTrial)return _directRows();
     return _lists.get('$_owner:$type:$id',()=>SupabaseService.getPlaybackServers(contentType:type,contentId:id));
   }
 
@@ -4180,7 +4395,7 @@ class _DetailsPageState extends State<DetailsPage> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _loadFavoriteState();
+    if(!widget.directTrial)_loadFavoriteState();
     if(!widget.isChannel && !widget.isSeries){
       WidgetsBinding.instance.addPostFrameCallback((_){
         if(mounted)_warmDetails();
@@ -4428,6 +4643,7 @@ class _DetailsPageState extends State<DetailsPage> with WidgetsBindingObserver {
     List<Map<String, dynamic>> episodeQueue = const [],
     int episodeIndex = -1,
   }) async {
+    if(widget.directTrial){await _playDirect(contentId);return;}
     if (contentType != 'episode') {
       unawaited(saveWatchRecord(contentType: contentType, item: widget.item, title: title,
         isSeries: widget.isSeries, isChannel: widget.isChannel).catchError((Object _){}));
@@ -4861,10 +5077,10 @@ class _DetailsPageState extends State<DetailsPage> with WidgetsBindingObserver {
       style: FilledButton.styleFrom(backgroundColor: gold, foregroundColor: Colors.white,
         padding: const EdgeInsets.symmetric(vertical: 15, horizontal: 18),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10))),
-      onPressed: () => _chooseAndPlay(contentType: isChannel ? 'channel' : 'movie',
+      onPressed: _directOpening?null:() => _chooseAndPlay(contentType: isChannel ? 'channel' : 'movie',
         contentId: item['id'].toString(), title: title, legacyUrl: item['stream_url']?.toString()),
       icon: const Icon(Icons.play_arrow_rounded, size: 25),
-      label: Text(isChannel ? appText('تشغيل القناة الآن', 'Watch Live', 'Canlı İzle') : appText('مشاهدة الآن', 'Watch Now', 'Şimdi İzle'),
+      label: Text(_directOpening?'جاري تجهيز التشغيل...':isChannel ? appText('تشغيل القناة الآن', 'Watch Live', 'Canlı İzle') : appText('مشاهدة الآن', 'Watch Now', 'Şimdi İzle'),
         style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
     ));
   }
@@ -5007,7 +5223,7 @@ class _DetailsPageState extends State<DetailsPage> with WidgetsBindingObserver {
       child: Scaffold(
         backgroundColor: bg,
         appBar: AppBar(backgroundColor: bg, title: Text(title), actions: [
-          if (!isChannel && AuthService.isAdmin)
+          if (!widget.directTrial&&!isChannel && AuthService.isAdmin)
             IconButton(tooltip: 'إدارة المحتوى', icon: Icon(Icons.settings_outlined, color: gold),
               onPressed: _openFocusedAdmin),
           IconButton(
@@ -5015,7 +5231,7 @@ class _DetailsPageState extends State<DetailsPage> with WidgetsBindingObserver {
             onPressed: () => Navigator.of(context).popUntil((route) => route.isFirst),
             icon: Icon(Icons.home_rounded, color: gold),
           ),
-          if (!isSeries) IconButton(tooltip: isFavorite ? 'إزالة من المفضلة' : 'إضافة للمفضلة',
+          if (!widget.directTrial&&!isSeries) IconButton(tooltip: isFavorite ? 'إزالة من المفضلة' : 'إضافة للمفضلة',
             onPressed: _toggleFavorite,
             icon: Icon(isFavorite ? Icons.favorite : Icons.favorite_border, color: isFavorite ? gold : Colors.white)),
         ]),
@@ -6171,6 +6387,7 @@ class ShamTVPlayerPage extends StatefulWidget {
   final Set<String> initialHiddenLivePackages;
   final Set<String> initialHiddenLiveChannels;
   final bool embedded;
+  final bool directTrial;
   final VoidCallback? onClose;
   final Map<String, String> headers;
 
@@ -6197,6 +6414,7 @@ class ShamTVPlayerPage extends StatefulWidget {
     this.initialHiddenLivePackages = const {},
     this.initialHiddenLiveChannels = const {},
     this.embedded = false,
+    this.directTrial=false,
     this.onClose,
     this.headers = const {},
   });
@@ -8824,6 +9042,12 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
         return;
       }
 
+      if(widget.directTrial){
+        _failoverInProgress=false;
+        if(mounted)setState((){opening=false;loadingMessage=null;error='تعذّر التشغيل. ارجع إلى صفحة الفيلم وأعد المحاولة.';controlsVisible=true;});
+        _showControls();
+        return;
+      }
       // All stored links failed: refresh once from the original content source.
       setState(() {
         opening = true;
@@ -8924,7 +9148,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
   }
 
   Future<void> _runPlaybackServerHealthCheck() async {
-    if ((widget.contentType != 'movie' && widget.contentType != 'episode') ||
+    if (widget.directTrial || (widget.contentType != 'movie' && widget.contentType != 'episode') ||
         widget.contentId.isEmpty) {
       return;
     }
