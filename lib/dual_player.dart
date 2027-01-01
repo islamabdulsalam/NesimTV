@@ -7,17 +7,9 @@ import 'package:video_player/video_player.dart' as vp;
 import 'engine_settings.dart';
 
 class EngineRoute {
-  final bool primary;
-  final bool allowSwitch;
-  bool alternate=false;
-  EngineRoute(this.primary,{this.allowSwitch=true});
-  bool get exo=>alternate?!primary:primary;
-  bool matchesPreference(bool preferred)=>primary==preferred;
-  bool advance(){
-    if(alternate||!allowSwitch)return false;
-    alternate=true;
-    return true;
-  }
+  final bool exo;
+  const EngineRoute(this.exo);
+  bool matchesPreference(bool preferred)=>exo==preferred;
 }
 
 class DualPlayer {
@@ -33,21 +25,20 @@ class DualPlayer {
   final _subs=<StreamSubscription<dynamic>>[];
   vp.VideoPlayerController? _video;
   bool Function()? needsNative;
-  bool _dead=false,_changing=false,_requestedPlay=false;
+  bool _dead=false,_changing=false;
   int _generation=0;
   Media? _media;
   late EngineRoute _route;
-  Future<bool>? _fallbackTask;
   bool _nativeUsed=false;
   bool get changing=>_changing;
-  bool get matchesPreference=>_route.matchesPreference(Platform.isAndroid&&EngineSettings.exo(type)&&needsNative?.call()!=true);
+  bool get matchesPreference=>_route.matchesPreference(Platform.isAndroid&&EngineSettings.exo(type));
+  void adoptPreference(){_route=EngineRoute(Platform.isAndroid&&EngineSettings.exo(type));_notify();}
   double _volume=100,_rate=1;
   bool get exo=>_route.exo;
   String get label=>exo?'ExoPlayer':'MediaKit';
-  bool get switched=>_route.alternate;
   DualPlayer(this.type,{bool warm=false}):native=warm
       ?Player(configuration:const PlayerConfiguration(bufferSize:4*1024*1024)):Player(){
-    _route=EngineRoute(Platform.isAndroid&&EngineSettings.exo(type),allowSwitch:false);
+    _route=EngineRoute(Platform.isAndroid&&EngineSettings.exo(type));
     _subs.addAll([
       native.stream.position.listen((v){if(!_dead&&!exo)_position.add(v);}),
       native.stream.duration.listen((v){if(!_dead&&!exo)_duration.add(v);}),
@@ -131,65 +122,32 @@ class DualPlayer {
   }
   Future<void> open(Media media,{bool play=true})async{
     final id=++_generation;
-    _media=media;_requestedPlay=play;_changing=true;_fallbackTask=null;
-    final web=media.uri.startsWith('http://')||media.uri.startsWith('https://');
-    final supported=Platform.isAndroid&&web&&needsNative?.call()!=true;
-    _route=EngineRoute(supported&&EngineSettings.exo(type),allowSwitch:supported);
+    _media=media;_changing=true;
     _notify();
     try{
-      try{await _load(id,media,play,Duration.zero);}
-      catch(_){
-        _check(id);
-        if(!_route.advance())rethrow;
-        await _load(id,media,play,Duration.zero);
+      if(exo && (!(media.uri.startsWith('http://')||media.uri.startsWith('https://')) || needsNative?.call()==true)){
+        await _detach();
+        if(_nativeUsed){try{await native.stop().timeout(const Duration(seconds:2));_nativeUsed=false;}catch(_){}}
+        _notify();
+        throw UnsupportedError('هذا السيرفر يتطلب MediaKit');
       }
+      await _load(id,media,play,Duration.zero);
     }finally{if(id==_generation)_changing=false;}
   }
-  Future<bool> useNativeTracks()async{
-    if(!exo)return true;
-    if(_changing||_media==null)return false;
-    if(switched)_route=EngineRoute(true);
-    return fallback();
-  }
-  Future<bool> fallback(){
-    final pending=_fallbackTask;
-    if(pending!=null)return pending;
-    final item=_media;
-    if(_dead||_changing||item==null)return Future.value(false);
-    final offset=state.position;
-    if(!_route.advance())return Future.value(false);
-    final id=++_generation;
-    _changing=true;
-    _notify();
-    return _fallbackTask=_switchEngine(id,item,offset);
-  }
-  Future<bool> _switchEngine(int id,Media item,Duration offset)async{
-    try{
-      await _load(id,item,_requestedPlay,offset);
-      return true;
-    }catch(_){return false;}
-    finally{if(id==_generation){_changing=false;_fallbackTask=null;}}
-  }
-  Future<void> _failed(String message)async{
-    final item=_media;
-    if(await fallback())return;
-    if(!_dead&&_media==item&&!_changing)_error.add(message);
+  void _failed(String message){
+    if(!_dead&&!_changing)_error.add(message);
   }
   Future<void> stop()async{
-    _generation++;_media=null;_requestedPlay=false;_changing=false;_fallbackTask=null;
+    _generation++;_media=null;_changing=false;
     await _detach();
     if(!_dead&&_nativeUsed){await native.stop();_nativeUsed=false;}
     _notify();
   }
   Future<void> play()async{
-    _requestedPlay=true;
-    final pending=_fallbackTask;
-    if(pending!=null&&!await pending)throw StateError('Playback fallback failed');
     if(exo){await _video?.play();}else{await native.play();}
   }
   Future<void> playOrPause()async{
     if(!state.playing)return play();
-    _requestedPlay=false;
     if(exo){await _video?.pause();}else{await native.pause();}
   }
   Future<void> seek(Duration value)async{
@@ -208,7 +166,7 @@ class DualPlayer {
   Future<void> setSubtitleTrack(SubtitleTrack track)async{if(!exo)await native.setSubtitleTrack(track);}
   Future<void> dispose()async{
     if(_dead)return;
-    _dead=true;_generation++;_media=null;_fallbackTask=null;
+    _dead=true;_generation++;_media=null;
     for(final s in _subs){await s.cancel();}
     await _detach();
     await native.dispose();

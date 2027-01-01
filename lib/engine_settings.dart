@@ -19,8 +19,7 @@ class EngineSettings {
     final raw=prefs?.getString(localKey);
     return AuthService.isAdmin&&AuthService.userId!=null&&raw!=null?decode(raw):null;
   }
-  static bool select(String type,Map<String,bool> options,{bool separateAudio=false}){
-    if(separateAudio)return false;
+  static bool select(String type,Map<String,bool> options){
     return options[type=='episode'?'series':type]??false;
   }
   static bool exo(String type)=>select(type,local??remote);
@@ -127,7 +126,7 @@ class _EngineSettingsPageState extends State<EngineSettingsPage>{
             ButtonSegment(value:true,label:Text('ExoPlayer'))],
             selected:{values[e.key]??false},onSelectionChanged:(v)=>setState(()=>values[e.key]=v.first)),
         ])),
-      const Text('يسري الاختيار عند فتح المشغّل الداخلي من جديد. عند تعذّر التشغيل يجرّب التطبيق المحرّك الآخر. القنوات ذات الصوت المنفصل تستخدم MediaKit.'),
+      const Text('يسري الاختيار عند فتح المشغّل الداخلي من جديد. يبقى المحرّك الذي اخترته ثابتاً عند الانتقال بين السيرفرات. بعض القنوات ذات الصوت المنفصل تحتاج MediaKit.'),
       const SizedBox(height:16),
       FilledButton(onPressed:()=>_save(),child:Text(global?'حفظ للجميع':'حفظ التجربة على جهازي')),
       if(!global&&EngineSettings.local!=null)TextButton(onPressed:()=>_save(clear:true),child:const Text('إنهاء التجربة والرجوع لإعدادات الجميع')),
