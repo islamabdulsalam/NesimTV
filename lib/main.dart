@@ -10681,7 +10681,7 @@ class _ShamTVServerResolverPageState extends State<ShamTVServerResolverPage> {
     // Allow HTML5 players (including providers that rely on MSE) to start
     // playback after the user's tap without requiring a second native gesture.
     final webPlatform = controller.platform;
-    if (widget.onPrepared==null && webPlatform is AndroidWebViewController) {
+    if (webPlatform is AndroidWebViewController) {
       unawaited(webPlatform.setMediaPlaybackRequiresUserGesture(false));
     }
     controller
@@ -10698,11 +10698,11 @@ class _ShamTVServerResolverPageState extends State<ShamTVServerResolverPage> {
           Future<void>.delayed(const Duration(milliseconds: 900), _inspectPage);
         },
         onWebResourceError: (error) {
-          if (error.isForMainFrame == true) _showFallback();
+          if (error.isForMainFrame == true) _showFallback('تعذّر تحميل صفحة السيرفر');
         },
       ))
       ..loadRequest(Uri.parse(widget.url), headers: _safeHeaders());
-    timeoutTimer = Timer(Duration(seconds: internal ? 18 : 90), _showFallback);
+    timeoutTimer = Timer(Duration(seconds: internal ? 18 : 90), ()=>_showFallback('انتهت مهلة انتظار رابط الفيديو'));
   }
 
   Future<void> _inspectPage() async {
@@ -10767,9 +10767,9 @@ class _ShamTVServerResolverPageState extends State<ShamTVServerResolverPage> {
     }
   }
 
-  void _showFallback() {
+  void _showFallback([String reason='لم يظهر رابط فيديو']) {
     if (!mounted || fallbackVisible) return;
-    if(widget.onPrepared!=null){widget.onPrepared!({});return;}
+    if(widget.onPrepared!=null){timeoutTimer?.cancel();widget.onPrepared!({'reason':reason});return;}
     if(internal) {
       if(ModalRoute.of(context)?.isCurrent==true) {
         timeoutTimer?.cancel();
