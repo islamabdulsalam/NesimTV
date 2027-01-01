@@ -25,7 +25,8 @@ import 'package:open_filex/open_filex.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:android_intent_plus/android_intent.dart';
 import 'package:media_kit/media_kit.dart';
-import 'package:media_kit_video/media_kit_video.dart';
+import 'engine_settings.dart';
+import 'dual_player.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 import 'package:webview_flutter_android/webview_flutter_android.dart';
@@ -111,6 +112,8 @@ Future<void> main() async {
   try {
     final startupPrefs = await SharedPreferences.getInstance()
         .timeout(const Duration(seconds: 3));
+    EngineSettings.load(startupPrefs);
+    unawaited(EngineSettings.refresh(force:true));
     ShamDepthSettings.load(startupPrefs);
     final savedLanguage = startupPrefs.getString('shamtv_language') ?? 'ar';
     appLocaleNotifier.value = Locale(savedLanguage);
@@ -604,7 +607,8 @@ class _ShamTVAppState extends State<ShamTVApp> with WidgetsBindingObserver {
         AuthService.client.auth.onAuthStateChange.listen(
       (data) {
         authRefreshNotifier.value++;
-        unawaited(NetworkProtectionController.instance.refresh(force:true));
+        unawaited(EngineSettings.refresh(force:true));
+      unawaited(NetworkProtectionController.instance.refresh(force:true));
         if (data.event == AuthChangeEvent.signedIn || data.event == AuthChangeEvent.signedOut || data.event == AuthChangeEvent.initialSession) {
           unawaited(ShamTVPresenceService.sendHeartbeat());
         }
@@ -4205,19 +4209,17 @@ class _StandbyState extends State<_Standby> with WidgetsBindingObserver {
   Widget build(BuildContext context)=>Stack(fit:StackFit.expand,children:[...views.values]);
 }
 class _FirstServer {
-  final Player player=Player(configuration:const PlayerConfiguration(bufferSize:4*1024*1024));
-  late final VideoController controller;
+  final DualPlayer player;
   final VodPlaybackLink link;
   final String? cacheKey;
   late final Future<bool> loaded;
-  _FirstServer(this.link,this.cacheKey){
-    controller=VideoController(player);
+  _FirstServer(this.link,this.cacheKey,String type):player=DualPlayer(type,warm:true){
     loaded=_load();
   }
   Future<bool> _load() async {
     try{
       await player.open(Media(link.url,httpHeaders:link.headers),play:false)
-          .timeout(const Duration(seconds:15));
+          .timeout(const Duration(seconds:22));
       return true;
     }catch(_){return false;}
   }
@@ -4337,7 +4339,7 @@ class _DetailsPageState extends State<DetailsPage> with WidgetsBindingObserver {
       final key=VodPlaybackCache.key(owner,'$type:$id',page);
       final link=isPage?await _candidate(key,page,row,token):VodPlaybackLink(page,_playbackProbeHeaders(rows));
       if(link==null||!active())return;
-      final warm=_FirstServer(link,isPage?key:null);
+      final warm=_FirstServer(link,isPage?key:null,type);
       if(!_slot.attach(token,key,warm))return;
       _expiry=Timer(const Duration(seconds:90),(){if(_slot.current(token))_drop();});
       final ok=await warm.loaded;
@@ -6508,8 +6510,7 @@ class ShamTVPlayerPage extends StatefulWidget {
 class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
   // قائمة سرعات موحدة للوضعين العمودي والأفقي.
   static const List<double> _playbackSpeeds = [0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0];
-  late final Player player;
-  late final VideoController controller;
+  late final DualPlayer player;
   Timer? controlsTimer;
   bool _replacingEpisode = false;
   Timer? _volumeIndicatorTimer;
@@ -6749,8 +6750,13 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
     currentServerIndex = _runtimeServers.isEmpty
         ? 0
         : widget.initialServerIndex.clamp(0, _runtimeServers.length - 1).toInt();
-    player = widget.firstServer?.player ?? Player();
-    controller = widget.firstServer?.controller ?? VideoController(player);
+    unawaited(EngineSettings.refresh());
+    player = widget.firstServer?.player ?? DualPlayer(widget.contentType);
+    player.needsNative=(){
+      if(currentServerIndex<0||currentServerIndex>=_runtimeServers.length)return false;
+      final row=_runtimeServers[currentServerIndex];
+      return ['audio_url','license_url','drm_key'].any((k)=>valueOf(row[k]).trim().isNotEmpty);
+    };
     landscape = !widget.embedded;
     if (widget.liveTvCinemaMode) {
       _channelListVisible = true;
@@ -7483,7 +7489,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
             _qualityVariants = const [];
             _preferredServerSavedForPlayback = false;
             await player.open(Media(candidate.url,httpHeaders:candidate.headers))
-              .timeout(Duration(seconds:cached ? 8 : 20));
+              .timeout(const Duration(seconds:22));
             await _waitForPlaybackStart(timeout:Duration(seconds:cached ? 8 : 15));
             return active();
           } catch (_) { return false; }
@@ -7930,6 +7936,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
   }
 
   Future<void> _restoreTrackPreferences(SharedPreferences prefs) async {
+    if(player.exo)return;
     final audioId = prefs.getString('${_settingsPrefix}_audio');
     final subtitleId = prefs.getString('${_settingsPrefix}_subtitle');
     final externalSubtitle = prefs.getString('${_settingsPrefix}_external_subtitle');
@@ -8660,6 +8667,9 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
       if (progress.observe(player.state.position,
           playing: player.state.playing, buffering: player.state.buffering)) return;
     }
+    if(mounted&&_pendingLiveChannelId==null&&await player.fallback()){
+      return _waitForLiveStart();
+    }
     throw TimeoutException('لم يبدأ البث');
   }
 
@@ -8700,7 +8710,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
       if (!mounted || _pendingLiveChannelId != null || prepared == null || prepared.isEmpty) return false;
       await player.open(Media(prepared,
           httpHeaders: _headersForServer(index, prepared)))
-          .timeout(const Duration(seconds: 10));
+          .timeout(const Duration(seconds: 22));
       if (!mounted || _pendingLiveChannelId != null) return false;
       await _attachLiveAudio(index);
       await _waitForLiveStart();
@@ -8908,6 +8918,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
       if (player.state.position > Duration.zero) return;
       await Future.delayed(const Duration(milliseconds: 60));
     }
+    if(mounted&&await player.fallback())return _waitForPlaybackStart(timeout:timeout);
     throw TimeoutException('انتهت مهلة انتظار بدء الفيديو');
   }
 
@@ -9388,7 +9399,21 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
     return 'مسار ${index + 1}';
   }
 
+  Future<bool> _nativeTracks()async{
+    if(!player.exo)return true;
+    final answer=await showDialog<bool>(context:context,builder:(c)=>AlertDialog(
+      title:const Text('مسارات الصوت والترجمة'),
+      content:const Text('لاختيار المسارات يدويًا، هل تريد متابعة التشغيل على MediaKit لهذه الجلسة؟'),
+      actions:[TextButton(onPressed:()=>Navigator.pop(c,false),child:const Text('إلغاء')),
+        FilledButton(onPressed:()=>Navigator.pop(c,true),child:const Text('متابعة'))]));
+    if(answer!=true||!mounted)return false;
+    final ok=await player.useNativeTracks();
+    if(!mounted)return false;
+    if(!ok)_message('تعذر تغيير المحرّك');
+    return ok;
+  }
   Future<void> _pickAudioTrack() async {
+    if(!await _nativeTracks())return;
     final tracks = player.state.tracks.audio;
     if (tracks.isEmpty) {
       _message('لا توجد مسارات صوت إضافية لهذا المصدر');
@@ -9442,6 +9467,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
   }
 
   Future<void> _pickSubtitleTrack() async {
+    if(!await _nativeTracks())return;
     final tracks = player.state.tracks.subtitle;
     final selected = await showModalBottomSheet<Object?>(
       context: context,
@@ -10274,11 +10300,7 @@ void _toggleControlsLock() {
                   fit: StackFit.expand,
                   children: [
                     if (!opening || !live)
-                      Video(
-                        controller: controller,
-                        fit: _currentVideoFit,
-                        controls: NoVideoControls,
-                      ),
+                      player.surface(_currentVideoFit),
                     if (widget.contentType == 'channel')
                       Positioned.fill(
                         key: const ValueKey('live-channel-overlay'),
@@ -10441,7 +10463,9 @@ void _toggleControlsLock() {
                                                   children: [
                                                     Text(_currentChannelTitle, maxLines: 1, overflow: TextOverflow.ellipsis,
                                                       style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.bold)),
-                                                    Text('SHAM TV PLAYER', style: TextStyle(color: AppTheme.color('player_primary'), fontSize: 9, letterSpacing: 2, fontWeight: FontWeight.w700)),
+                                                    ValueListenableBuilder<int>(valueListenable:player.revision,builder:(context,_,child)=>Text(
+                                                      AuthService.isAdmin?player.label+(player.switched?' • بديل':''):'SHAM TV PLAYER',
+                                                      style:TextStyle(color:AppTheme.color('player_primary'),fontSize:10,fontWeight:FontWeight.w700))),
                                                   ],
                                                 ),
                                               ),
