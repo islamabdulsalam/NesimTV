@@ -71,6 +71,14 @@ void main(){
     expect(result.extra,hasLength(2));
     expect(old.single['id'],'existing');
   });
+  test('classified packages never add titles from the opposite language edition',(){
+    final result=PackageCatalogueUnion.partition([],[
+      remote('مسلسل جديد مترجم','sub',year:2026),
+      remote('مسلسل جديد مدبلج','dub',year:2026)
+    ],'series',localHint:'sub');
+    expect(result.extra,hasLength(1));
+    expect(result.extra.single['edition'],'sub');
+  });
   test('an empty existing package still exposes verified new catalogue cards',(){
     final result=PackageCatalogueUnion.partition([],[
       remote('مسلسل جديد مترجم','new',year:2026)

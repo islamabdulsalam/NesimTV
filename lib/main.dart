@@ -2448,12 +2448,18 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
     if(package.isEmpty||_refreshingLinked)return;
     _refreshingLinked=true;
     try{
-      final changed=await PackageSourceLinks.instance.refreshIfDue(id,widget.contentType,valueOf(package['name']));
-      if(!mounted||!changed)return;
-      final extras=await PackageSourceLinks.instance.extraCards(packages,widget.contentType);
+      Future<void> updateVisible()async{
+        final extras=await PackageSourceLinks.instance.extraCards(packages,widget.contentType);
+        if(!mounted)return;
+        setState((){_linkedExtras=extras;_allCatalogItemsLoaded=false;});
+        if(_searchFocused||_searchQuery.trim().isNotEmpty)unawaited(_loadAllCatalogItemsForSearch());
+      }
+      // An admin scan may have finished while this catalogue remained in the
+      // navigation stack. Read its current snapshot even when no refresh is due.
+      await updateVisible();
       if(!mounted)return;
-      setState((){_linkedExtras=extras;_allCatalogItemsLoaded=false;});
-      if(_searchFocused||_searchQuery.trim().isNotEmpty)unawaited(_loadAllCatalogItemsForSearch());
+      final changed=await PackageSourceLinks.instance.refreshIfDue(id,widget.contentType,valueOf(package['name']));
+      if(mounted&&changed)await updateVisible();
     }finally{
       _refreshingLinked=false;
       if(mounted&&selectedPackageId!=null&&selectedPackageId!=id)unawaited(_refreshLinkedPackage(selectedPackageId!));
