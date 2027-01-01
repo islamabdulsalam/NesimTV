@@ -1,3 +1,4 @@
+import 'engine_settings.dart';
 import 'myseed.dart';
 import 'shoof.dart';
 import 'series_metadata_repair.dart';
@@ -1557,6 +1558,12 @@ class _AdminPageState extends State<AdminPage> {
         ),
         ListTile(leading:const Icon(Icons.shield_outlined),title:const Text('إعدادات الحماية'),subtitle:const Text('حظر VPN وتطبيقات مراقبة الشبكة'),
           onTap:()=>Navigator.push(context,MaterialPageRoute(builder:(_)=>const NetworkProtectionSettingsPage()))),
+        ListTile(
+          leading:Icon(Icons.tune,color:adminGold),
+          title:Text('محرّكات التشغيل',style:TextStyle(color:adminText)),
+          subtitle:Text('تجربة على جهازي أو اختيار المحرّك للجميع',style:TextStyle(color:adminSecondaryText)),
+          onTap:()=>Navigator.push(context,MaterialPageRoute(builder:(_)=>const EngineSettingsPage())),
+        ),
         ListTile(
           leading: Icon(Icons.ondemand_video_outlined, color: adminGold),
           title: Text('إعدادات المشغل', style: TextStyle(color: adminText)),
