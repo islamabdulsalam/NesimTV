@@ -3895,7 +3895,26 @@ class DetailsPage extends StatefulWidget {
   State<DetailsPage> createState() => _DetailsPageState();
 }
 
-class _DetailsPageState extends State<DetailsPage> {
+class _FirstServer {
+  final Player player=Player(configuration:const PlayerConfiguration(bufferSize:4*1024*1024));
+  late final VideoController controller=VideoController(player);
+  final VodPlaybackLink link;
+  final String? cacheKey;
+  late final Future<bool> loaded;
+  _FirstServer(this.link,this.cacheKey){
+    loaded=_load();
+  }
+  Future<bool> _load() async {
+    try{
+      await player.open(Media(link.url,httpHeaders:link.headers),play:false)
+          .timeout(const Duration(seconds:15));
+      return true;
+    }catch(_){return false;}
+  }
+  void release(){unawaited(player.dispose().catchError((Object _){}));}
+}
+
+class _DetailsPageState extends State<DetailsPage> with WidgetsBindingObserver {
   bool isFavorite = false;
   bool seasonsLoading = false;
   bool _showEpisodeImages = true;
@@ -3915,30 +3934,109 @@ class _DetailsPageState extends State<DetailsPage> {
     return _lists.get('$_owner:$type:$id',()=>SupabaseService.getPlaybackServers(contentType:type,contentId:id));
   }
 
-  Future<void> _prime(String type,List<String> ids) async {
-    if(ids.isEmpty||ids.first.isEmpty)return;
-    final owner=_owner;
+  final _slot=FirstServerSlot<_FirstServer>((item)=>item.release());
+  Timer? _expiry;
+  Widget? _probe;
+  Completer<VodPlaybackLink?>? _waiting;
+  bool _paused=false;
+
+  void _endProbe(){
+    final pending=_waiting;
+    if(pending!=null&&!pending.isCompleted)pending.complete(null);
+    _waiting=null;
+    _probe=null;
+    _expiry?.cancel();
+  }
+  void _drop(){
+    _slot.reset();
+    _endProbe();
+  }
+  @override
+  void dispose(){
+    WidgetsBinding.instance.removeObserver(this);
+    _drop();
+    super.dispose();
+  }
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state){
+    if(state==AppLifecycleState.paused){
+      _paused=true;
+      if(mounted)setState(_drop);
+    }else if(state==AppLifecycleState.resumed&&_paused){
+      _paused=false;
+      if(mounted&&ModalRoute.of(context)?.isCurrent==true&&!widget.isChannel)_warmDetails();
+    }
+  }
+
+  Future<VodPlaybackLink?> _candidate(String key,String page,Map<String,dynamic> row,int token)async{
+    final cache=VodPlaybackCache();
+    final saved=await cache.read(key)??cache.sharedLink(row['prepared_vod'],page);
+    if(saved!=null)return saved;
+    if(!mounted||!_slot.current(token))return null;
+    final other=VodPreparation.resolving[key];
+    if(other!=null)return other;
+    final pending=Completer<VodPlaybackLink?>();
+    _waiting=pending;
+    VodPreparation.resolving[key]=pending.future;
     try{
-      final first=await _servers(type,ids.first);
-      if(!mounted||owner!=_owner)return;
+      setState((){
+        _probe=ShamTVServerResolverPage(key:UniqueKey(),url:page,title:'S1',
+          onPrepared:(value){
+            if(pending.isCompleted)return;
+            final url=VodPagePolicy.choose([value['url']]);
+            final headers=Map<String,String>.from(value['headers'] as Map? ?? {});
+            pending.complete(url.isNotEmpty&&VodPlaybackCache.canStoreHeaders(headers)
+              ?VodPlaybackLink(url,headers):null);
+          });
+      });
+      return await pending.future.timeout(const Duration(seconds:22),onTimeout:()=>null);
+    }finally{
+      if(!pending.isCompleted)pending.complete(null);
+      if(identical(VodPreparation.resolving[key],pending.future))VodPreparation.resolving.remove(key);
+      if(mounted&&_waiting==pending)setState((){_waiting=null;_probe=null;});
+    }
+  }
+
+  Future<void> _prime(String type,List<String> ids) async {
+    _endProbe();
+    final token=_slot.reset();
+    if(ids.isEmpty||ids.first.isEmpty||_paused)return;
+    final id=ids.first;
+    final owner=_owner;
+    bool active()=>mounted&&_slot.current(token)&&owner==_owner&&!_paused&&ModalRoute.of(context)?.isCurrent==true;
+    try{
       final prefs=await SharedPreferences.getInstance();
-      if(!mounted||owner!=_owner)return;
-      final preferred=prefs.getString('shamtv_preferred_server_$type-${ids.first}');
-      final index=first.indexWhere((e)=>valueOf(e['id']??e['server_name'])==preferred);
-      if(index>0)first.insert(0,first.removeAt(index));
-      // Keep the first title ahead of the rest of a season or merged group.
-      if(ids.length>1)VodPreparation.warm(type,ids.skip(1).toList());
-      if(first.any((s)=>VodPagePolicy.isPage(valueOf(s['stream_url'])))){
-        VodPreparation.warm(type,[ids.first],loaded:first);
+      if(!active())return;
+      if(prefs.getBool('shamtv_wifi_only')==true){
+        final net=await Connectivity().checkConnectivity();
+        if(!net.contains(ConnectivityResult.wifi)||!active())return;
       }
-    }catch(_){/* A tap retries an unsuccessful prefetch. */}
+      final rows=await _servers(type,id);
+      if(!active()||rows.isEmpty)return;
+      final row=rows.first;
+      if(['cookie','drm_key','license_url'].any((k)=>valueOf(row[k]).isNotEmpty))return;
+      final page=ShamTVVideoProviders.normalize(valueOf(row['stream_url']).trim());
+      final isPage=VodPagePolicy.isPage(page);
+      if(!isPage&&(!page.startsWith('https://')||!_isDirectMediaUrl(page)||
+          AppTheme.playerOptions['preferredPlayer']!='internal'))return;
+      final key=VodPlaybackCache.key(owner,'$type:$id',page);
+      final link=isPage?await _candidate(key,page,row,token):VodPlaybackLink(page,_playbackProbeHeaders(rows));
+      if(link==null||!active())return;
+      final warm=_FirstServer(link,isPage?key:null);
+      if(!_slot.attach(token,key,warm))return;
+      _expiry=Timer(const Duration(seconds:90),(){if(_slot.current(token))_drop();});
+      final ok=await warm.loaded;
+      if(!ok&&_slot.current(token))_drop();
+    }catch(_){if(_slot.current(token))_drop();}
+  }
+  void _warmSeason(){
+    final rows=_episodesBySeason[selectedSeasonId]??const <Map<String,dynamic>>[];
+    unawaited(_prime('episode',rows.map((e)=>valueOf(e['id'])).toList()));
   }
   void _warmDetails(){
     _lists.clear();
-    final item=widget.item;
-    final ids={valueOf(item['id']),for(final row in (item['_similarGroupMembers'] as List? ?? []).whereType<Map>()) valueOf(row['id'])}..remove('');
-    if(widget.isSeries){VodPreparation.warm('series',ids.toList());return;}
-    unawaited(_prime('movie',ids.toList()));
+    if(widget.isSeries){_warmSeason();return;}
+    unawaited(_prime('movie',[valueOf(widget.item['id'])]));
   }
   Future<void> _openFocusedAdmin() async {
     if (!AuthService.isAdmin || widget.isChannel) return;
@@ -3969,6 +4067,7 @@ class _DetailsPageState extends State<DetailsPage> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _loadFavoriteState();
     if(!widget.isChannel && !widget.isSeries){
       WidgetsBinding.instance.addPostFrameCallback((_){
@@ -4150,7 +4249,9 @@ class _DetailsPageState extends State<DetailsPage> {
   Future<void> _loadEpisodesForSeason(Map<String, dynamic> season) async {
     final id=season['id']?.toString()??'';if(id.isEmpty)return;
     setState(()=>selectedSeasonId=id);
-    if(_episodesBySeason.containsKey(id)||_loadingEpisodeSeasons.contains(id))return;
+    _drop();
+    if(_episodesBySeason.containsKey(id)){_warmSeason();return;}
+    if(_loadingEpisodeSeasons.contains(id))return;
     setState(() { _loadingEpisodeSeasons.add(id);_episodeSeasonErrors.remove(id); });
     try{
       final sources=(season['_sourceSeasonRows'] as List? ?? const [])
@@ -4167,7 +4268,7 @@ class _DetailsPageState extends State<DetailsPage> {
       }else{rows.addAll(await SupabaseService.getEpisodes(id));}
       final visible = visibleSeasonEpisodes(rows, mergeEqualNumbers: sources.isNotEmpty);
       if(!mounted)return;setState(() { _episodesBySeason[id]=visible; });
-      unawaited(_prime('episode',visible.map((e)=>valueOf(e['id'])).toList()));
+      if(selectedSeasonId==id)_warmSeason();
     }catch(e){
       if(!mounted)return;setState(() { _episodeSeasonErrors[id]=e.toString(); });
     }finally{if(mounted)setState(() { _loadingEpisodeSeasons.remove(id); });}
@@ -4250,7 +4351,7 @@ class _DetailsPageState extends State<DetailsPage> {
     if (!mounted) return;
     final serverPrefs = await SharedPreferences.getInstance();
     final preferredServer = serverPrefs.getString('shamtv_preferred_server_$contentType-$contentId');
-    if (preferredServer != null && preferredServer.isNotEmpty) {
+    if (contentType=='channel' && preferredServer != null && preferredServer.isNotEmpty) {
       servers.sort((a, b) {
         final aKey = valueOf(a['id'] ?? a['server_name']);
         final bKey = valueOf(b['id'] ?? b['server_name']);
@@ -4486,8 +4587,14 @@ class _DetailsPageState extends State<DetailsPage> {
     final selectedPlayer = AppTheme.playerOptions['preferredPlayer'] as String;
     if (!mounted) return;
     if (selectedPlayer == 'internal' || (isMovieOrEpisode && VodPagePolicy.isPage(url))) {
+      if(!mounted)return;
+      final key=VodPlaybackCache.key(_owner,'$contentType:$contentId',url);
+      final warm=_slot.claim(key);
+      _expiry?.cancel();
+      if(_waiting!=null && !VodPreparation.resolving.containsKey(key))setState(_endProbe);
       Navigator.push(context, MaterialPageRoute(
         builder: (_) => ShamTVPlayerPage(
+          firstServer:warm,
           url: url,
           title: title,
           servers: servers,
@@ -4765,7 +4872,11 @@ class _DetailsPageState extends State<DetailsPage> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => Stack(fit:StackFit.expand,children:[
+    _detailsBody(context),
+    if(_probe!=null)ExcludeFocus(child:Offstage(child:_probe!)),
+  ]);
+  Widget _detailsBody(BuildContext context) {
     final item = widget.item;
     final isSeries = widget.isSeries;
     final isChannel = widget.isChannel;
@@ -5950,7 +6061,9 @@ class ShamTVPlayerPage extends StatefulWidget {
   final VoidCallback? onClose;
   final Map<String, String> headers;
 
+  final _FirstServer? firstServer;
   const ShamTVPlayerPage({
+    this.firstServer,
     super.key,
     required this.url,
     required this.title,
@@ -6223,8 +6336,8 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
     currentServerIndex = _runtimeServers.isEmpty
         ? 0
         : widget.initialServerIndex.clamp(0, _runtimeServers.length - 1).toInt();
-    player = Player();
-    controller = VideoController(player);
+    player = widget.firstServer?.player ?? Player();
+    controller = widget.firstServer?.controller ?? VideoController(player);
     landscape = !widget.embedded;
     if (widget.liveTvCinemaMode) {
       _channelListVisible = true;
@@ -6252,7 +6365,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
     unawaited(_loadLiveFavorites());
     unawaited(_loadLiveHiddenItems());
     if (widget.contentType == 'channel') unawaited(_loadCurrentChannelOverlay());
-    _open();
+    _open(null,widget.firstServer);
   }
 
 
@@ -7008,7 +7121,33 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
     return direct;
   }
 
-  Future<void> _open([String? url]) async {
+  Future<bool> _startFirst(_FirstServer warm)async{
+    _vodAttemptInProgress=true;
+    try{
+      if(!await warm.loaded||!mounted)return false;
+      _currentPlaybackUrl=warm.link.url;
+      _qualityMasterUrl=warm.link.url;
+      _qualityMasterServerIndex=0;
+      if(_runtimeServers.isNotEmpty)_runtimeServers.first['request_headers']=warm.link.headers;
+      await player.play().timeout(const Duration(seconds:4));
+      await _waitForPlaybackStart(timeout:const Duration(seconds:8));
+      if(!mounted)return false;
+      final key=warm.cacheKey;
+      if(key!=null){
+        _activeVodCacheKey=key;
+        _activeVodCacheUrl=warm.link.url;
+        unawaited(_vodCache.remember(key,warm.link,DateTime.now().millisecondsSinceEpoch~/1000));
+      }
+      return true;
+    }catch(_){
+      if(mounted){
+        try{await player.stop().timeout(const Duration(seconds:2));}catch(_){}
+        if(warm.cacheKey!=null)await _vodCache.forget(warm.cacheKey!,expectedUrl:warm.link.url);
+      }
+      return false;
+    }finally{_vodAttemptInProgress=false;}
+  }
+  Future<void> _open([String? url, _FirstServer? first]) async {
     if (widget.contentType == 'channel') {
       unawaited(_loadInitialLiveSettings());
       if (_runtimeServers.isEmpty && (url ?? widget.url).trim().isNotEmpty) {
@@ -7021,7 +7160,11 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
       var raw=url??widget.url;
       _clearActiveVodCache();
       final usesVodCache = _isVodPage(raw) && VodPagePolicy.isPage(raw);
-      if (usesVodCache) {
+      final resumed=first!=null && await _startFirst(first);
+      if(!mounted)return;
+      if(resumed){
+        raw=first!.link.url;
+      } else if (usesVodCache) {
         final direct = await _openCachedVod(raw,currentServerIndex);
         if (!mounted) return;
         if (direct == null) {
@@ -7054,7 +7197,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
         return;
       }
       if(_youtubeId!=null&&mounted)setState(_clearYoutube);
-      if (!usesVodCache) {
+      if (!usesVodCache && !resumed) {
         _currentPlaybackUrl = raw;
       _qualityMasterUrl = _currentPlaybackUrl;
       _qualityMasterServerIndex = currentServerIndex;
@@ -7067,6 +7210,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
       }
       }
       if (!mounted) return;
+      if(widget.contentType!='channel' && mounted)setState(() => opening=false);
       await _savePreferredServer();
       final prefs = await SharedPreferences.getInstance();
       final savedRate = prefs.getDouble('${_settingsPrefix}_rate') ?? 1.0;
@@ -9676,7 +9820,7 @@ void _toggleControlsLock() {
                 child: Stack(
                   fit: StackFit.expand,
                   children: [
-                    if (!opening)
+                    if (!opening || !live)
                       Video(
                         controller: controller,
                         fit: _currentVideoFit,
@@ -9861,7 +10005,7 @@ void _toggleControlsLock() {
                                     ),
                                   ),
                                   const Spacer(),
-                                  if (widget.contentType != 'channel') StreamBuilder<bool>(
+                                  if (!opening && widget.contentType != 'channel') StreamBuilder<bool>(
                                     stream: player.stream.playing,
                                     builder: (context, snapshot) {
                                       final playing = snapshot.data ?? false;

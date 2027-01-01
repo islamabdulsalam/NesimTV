@@ -6,6 +6,27 @@ import '../lib/vod_playback_cache.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  test('S1 transfers once and outlives its details screen',(){
+    final released=<String>[];
+    final slot=FirstServerSlot<String>(released.add);
+    final token=slot.reset();
+    expect(slot.attach(token,'user:movie:1:S1','paused'),isTrue);
+    expect(slot.claim('user:movie:1:S1'),'paused');
+    expect(slot.claim('user:movie:1:S1'),isNull);
+    slot.reset();
+    expect(released,isEmpty);
+  });
+  test('changing episodes or servers discards stale preloads',(){
+    final released=<String>[];
+    final slot=FirstServerSlot<String>(released.add);
+    final old=slot.reset();
+    final next=slot.reset();
+    expect(slot.attach(old,'ep1','old'),isFalse);
+    expect(slot.attach(next,'ep2:S1','current'),isTrue);
+    expect(slot.claim('ep2:S2'),isNull);
+    expect(released,['old','current']);
+  });
+
   test('detail and play share one request, isolate edits, expire and retry',()async{
     var time=DateTime.utc(2027);
     final lists=VodServerLists(clock:()=>time);
