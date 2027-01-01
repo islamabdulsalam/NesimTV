@@ -4100,6 +4100,109 @@ class DetailsPage extends StatefulWidget {
   State<DetailsPage> createState() => _DetailsPageState();
 }
 
+
+class _Standby extends StatefulWidget {
+  final String owner,content;
+  final List<Map<String,dynamic>> rows;
+  const _Standby({super.key,required this.owner,required this.content,required this.rows});
+  static final batches=<String,VodLinkBatch>{};
+  static String scope(String user,String content)=>VodPlaybackCache.key(user,content,'');
+  @override
+  State<_Standby> createState()=>_StandbyState();
+}
+
+class _StandbyState extends State<_Standby> with WidgetsBindingObserver {
+  final views=<String,Widget>{};
+  final pending=<String,Completer<VodPlaybackLink?>>{};
+  final cache=VodPlaybackCache();
+  late final String scope;
+  VodLinkBatch? batch;
+  String get account=>AuthService.isInitialized?(AuthService.client.auth.currentUser?.id??'guest'):'guest';
+  @override
+  void initState(){
+    super.initState();
+    scope=_Standby.scope(widget.owner,widget.content);
+    WidgetsBinding.instance.addObserver(this);
+    WidgetsBinding.instance.addPostFrameCallback((_){if(mounted)unawaited(_begin());});
+  }
+  void _stop(){
+    batch?.stop();
+    if(batch!=null&&identical(_Standby.batches[scope],batch))_Standby.batches.remove(scope);
+    batch=null;
+    for(final c in pending.values){
+      if(!c.isCompleted)c.complete(null);
+    }
+    pending.clear();views.clear();
+  }
+  @override
+  void dispose(){
+    WidgetsBinding.instance.removeObserver(this);
+    _stop();
+    super.dispose();
+  }
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state){
+    if(state==AppLifecycleState.paused)setState(_stop);
+    if(state==AppLifecycleState.resumed&&ModalRoute.of(context)?.isCurrent==true)unawaited(_begin());
+  }
+  Future<void> _begin() async {
+    if(_Standby.batches.containsKey(scope)||account!=widget.owner)return;
+    final targets=<String,Map<String,dynamic>>{};
+    for(final row in widget.rows.skip(1)){
+      final page=valueOf(row['stream_url']).trim();
+      if(!VodPagePolicy.isPage(page)||page==widget.rows.first['stream_url'])continue;
+      if(['cookie','drm_key','license_url'].any((k)=>valueOf(row[k]).isNotEmpty))continue;
+      targets[VodPlaybackCache.key(widget.owner,widget.content,page)]=row;
+    }
+    if(targets.isEmpty)return;
+    final run=VodLinkBatch();
+    batch=run;
+    _Standby.batches[scope]=run;
+    bool active()=>mounted&&!run.stopped&&account==widget.owner;
+    try{
+      final prefs=await SharedPreferences.getInstance();
+      if(prefs.getBool('shamtv_wifi_only')==true){
+        if(!(await Connectivity().checkConnectivity()).contains(ConnectivityResult.wifi))return;
+      }
+      await Future<void>.delayed(const Duration(milliseconds:450));
+      if(!active())return;
+      await run.run(targets.keys,(key)async{
+        final row=targets[key]!;
+        final page=valueOf(row['stream_url']).trim();
+        if(cache.sharedLink(row['prepared_vod'],page)!=null||await cache.read(key)!=null||!active()||run.requested.contains(key))return null;
+        final already=VodPreparation.resolving[key];
+        if(already!=null)return already;
+        final c=Completer<VodPlaybackLink?>();
+        pending[key]=c;
+        VodPreparation.resolving[key]=c.future;
+        try{
+          setState((){
+            views[key]=ExcludeFocus(key:UniqueKey(),child:Offstage(child:
+              ShamTVServerResolverPage(url:page,title:'',linksOnly:true,onPrepared:(value){
+                if(c.isCompleted||!active())return;
+                final url=VodPagePolicy.choose([value['url']]);
+                final headers=Map<String,String>.from(value['headers'] as Map? ?? {});
+                c.complete(url.isNotEmpty&&VodPlaybackCache.canStoreHeaders(headers)&&
+                  VodPlaybackCache.expiresAt(url,DateTime.now().millisecondsSinceEpoch~/1000)!=null
+                  ?VodPlaybackLink(url,headers):null);
+              })));
+          });
+          final result=await c.future.timeout(const Duration(seconds:8),onTimeout:()=>null);
+          return active()?result:null;
+        }finally{
+          if(!c.isCompleted)c.complete(null);
+          if(identical(VodPreparation.resolving[key],c.future))VodPreparation.resolving.remove(key);
+          if(mounted&&identical(pending[key],c)){
+            pending.remove(key);
+            setState(()=>views.remove(key));
+          }
+        }
+      });
+    }catch(_){/* Normal playback remains available. */}
+  }
+  @override
+  Widget build(BuildContext context)=>Stack(fit:StackFit.expand,children:[...views.values]);
+}
 class _FirstServer {
   final Player player=Player(configuration:const PlayerConfiguration(bufferSize:4*1024*1024));
   late final VideoController controller=VideoController(player);
@@ -4141,6 +4244,7 @@ class _DetailsPageState extends State<DetailsPage> with WidgetsBindingObserver {
 
   final _slot=FirstServerSlot<_FirstServer>((item)=>item.release());
   Timer? _expiry;
+  Widget? _standby;
   Widget? _probe;
   Completer<VodPlaybackLink?>? _waiting;
   bool _paused=false;
@@ -4153,6 +4257,7 @@ class _DetailsPageState extends State<DetailsPage> with WidgetsBindingObserver {
     _expiry?.cancel();
   }
   void _drop(){
+    _standby=null;
     _slot.reset();
     _endProbe();
   }
@@ -4218,6 +4323,9 @@ class _DetailsPageState extends State<DetailsPage> with WidgetsBindingObserver {
       }
       final rows=await _servers(type,id);
       if(!active()||rows.isEmpty)return;
+      setState((){
+        _standby=rows.length>1?_Standby(key:UniqueKey(),owner:owner,content:'$type:$id',rows:rows):null;
+      });
       final row=rows.first;
       if(['cookie','drm_key','license_url'].any((k)=>valueOf(row[k]).isNotEmpty))return;
       final page=ShamTVVideoProviders.normalize(valueOf(row['stream_url']).trim());
@@ -5069,6 +5177,7 @@ class _DetailsPageState extends State<DetailsPage> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) => Stack(fit:StackFit.expand,children:[
     _detailsBody(context),
+    if(_standby!=null)_standby!,
     if(_probe!=null)ExcludeFocus(child:Offstage(child:_probe!)),
   ]);
   Widget _detailsBody(BuildContext context) {
@@ -7334,7 +7443,12 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
       currentServerIndex = index;
       if (_youtubeId != null && mounted) setState(_clearYoutube);
       final link = await _vodCache.play(key,
-        preparing:()=>VodPreparation.resolving[key],
+        preparing:(){
+          final scope=_Standby.scope(account,widget.contentType+':'+widget.contentId);
+          final ready=_Standby.batches[scope]?.take(key);
+          if(ready!=null)return Future<VodPlaybackLink?>.value(ready);
+          return VodPreparation.resolving[key];
+        },
         active: active,
         allowCache: VodPlaybackCache.canStoreHeaders(_headersForServer(null,page)),
         prepared: !_vodRetriedDuringPlayback.contains(key) && index>=0 && index<_runtimeServers.length
@@ -10093,6 +10207,8 @@ void _toggleControlsLock() {
     if(widget.contentType=='channel')return _playerBody(context);
     return Stack(fit:StackFit.expand,children:[
       _playerBody(context),
+      if(_runtimeServers.length>1)_Standby(key:ValueKey(widget.contentType+':'+widget.contentId),
+        owner:_vodCacheAccount,content:widget.contentType+':'+widget.contentId,rows:_runtimeServers),
       if(_inlinePage!=null)ExcludeFocus(child:Offstage(child:_inlinePage!)),
     ]);
   }
@@ -10735,12 +10851,14 @@ class ShamTVVideoProviders {
   }
 }
 class ShamTVServerResolverPage extends StatefulWidget {
+  final bool linksOnly;
   final ValueChanged<Map<String,dynamic>>? onPrepared;
   final String url;
   final String title;
   final Map<String, String> headers;
 
   const ShamTVServerResolverPage({
+    this.linksOnly=false,
     super.key,
     this.onPrepared,
     required this.url,
@@ -10900,7 +11018,7 @@ class _ShamTVServerResolverPageState extends State<ShamTVServerResolverPage> {
     // Allow HTML5 players (including providers that rely on MSE) to start
     // playback after the user's tap without requiring a second native gesture.
     final webPlatform = controller.platform;
-    if (webPlatform is AndroidWebViewController) {
+    if (!widget.linksOnly && webPlatform is AndroidWebViewController) {
       unawaited(webPlatform.setMediaPlaybackRequiresUserGesture(false));
     }
     controller

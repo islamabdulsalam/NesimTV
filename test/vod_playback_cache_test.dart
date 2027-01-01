@@ -6,6 +6,51 @@ import '../lib/vod_playback_cache.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  test('standby resolves at most two concurrently and skips selected or duplicate pages',()async{
+    final batch=VodLinkBatch(now:()=>1800000000);
+    final seen=<String>[];
+    int active=0,peak=0;
+    final work=batch.run(['two','three','four','two','five'],(key)async{
+      seen.add(key);
+      active++;if(active>peak)peak=active;
+      await Future<void>.delayed(Duration.zero);
+      active--;
+      if(key=='three')throw StateError('unavailable');
+      return VodPlaybackLink('https://media.example/$key.mp4',{});
+    });
+    expect(batch.take('four'),isNull);
+    await work;
+    expect(peak,2);
+    expect(seen,['two','three','five']);
+    expect(batch.take('two')?.url,endsWith('/two.mp4'));
+    expect(batch.take('two'),isNull);
+    expect(batch.take('three'),isNull);
+    batch.stop();
+    expect(batch.take('five'),isNull);
+  });
+  test('expired and private standby links are discarded',()async{
+    var now=1800000000;
+    final batch=VodLinkBatch(now:()=>now);
+    await batch.run(['expired','private','ok'],(k)async=>VodPlaybackLink(
+      'https://cdn.example/file.mp4'+(k=='expired'?'?expires=1799999999':''),
+      k=='private'?{'Cookie':'session'}:{}));
+    expect(batch.take('expired'),isNull);
+    expect(batch.take('private'),isNull);
+    now+=181;
+    expect(batch.take('ok'),isNull);
+  });
+  test('failed standby URL is resolved again on demand',()async{
+    SharedPreferences.setMockInitialValues({});
+    final cache=VodPlaybackCache();
+    final attempts=<String>[];
+    final link=await cache.play('standby-fallback',active:()=>true,
+      preparing:()async=>const VodPlaybackLink('https://media.example/old.mp4',{}),
+      resolve:()async=>const VodPlaybackLink('https://media.example/new.mp4',{}),
+      open:(candidate,cached)async{attempts.add(candidate.url);return candidate.url.endsWith('/new.mp4');});
+    expect(attempts.length,2);
+    expect(link?.url,endsWith('/new.mp4'));
+  });
+
   test('S1 transfers once and outlives its details screen',(){
     final released=<String>[];
     final slot=FirstServerSlot<String>(released.add);
