@@ -1,4 +1,5 @@
 import 'vod_preparation.dart';
+import 'myseed.dart';
 import 'network_protection.dart';
 import 'poster_badge.dart';
 import 'sham_depth.dart';
@@ -10269,6 +10270,7 @@ class _ShamTVServerResolverPageState extends State<ShamTVServerResolverPage> {
   Timer? timeoutTimer;
   String currentUrl = '';
   String get providerName => ShamTVVideoProviders.detect(widget.url) ?? 'مشغّل الفيديو';
+  bool _choiceOpened=false;
   bool get internal => VodPagePolicy.isPage(widget.url);
   bool checking = false;
   bool fallbackVisible = false;
@@ -10439,6 +10441,34 @@ class _ShamTVServerResolverPageState extends State<ShamTVServerResolverPage> {
     if (!mounted || checking || (widget.onPrepared==null && ModalRoute.of(context)?.isCurrent != true)) return;
     checking = true;
     try {
+      final source=Uri.parse(widget.url);
+      if(MySeed.watchPage(source)&&source.hasFragment&&!_choiceOpened){
+        final selector=MySeed.selector(source);
+        final current=Uri.tryParse(currentUrl);
+        if(selector.isEmpty||current==null||!MySeed.watchPage(current)||
+           MySeed.parts(current).first!=MySeed.parts(source).first){
+          _showFallback('خيار غير صالح');return;
+        }
+        final value=await controller.runJavaScriptReturningResult(
+          "JSON.stringify({link:document.querySelector("+jsonEncode(selector)+")?.getAttribute('data-link')||''})");
+        dynamic data=value;
+        if(data is String)data=jsonDecode(data);
+        if(data is String)data=jsonDecode(data);
+        final link=data is Map ? data['link']?.toString()??'' : '';
+        if(!mounted)return;
+        if(link.isEmpty){_showFallback('خيار المشاهدة غير متاح');return;}
+        final target=current.resolve(link);
+        if(!_validPageUrl(target.toString())||target.scheme!='https'||target.port!=443||
+           !target.host.contains('.')||InternetAddress.tryParse(target.host)!=null||
+           MySeed.watchPage(target)){
+          _showFallback('عنوان سيرفر غير صالح');return;
+        }
+        _choiceOpened=true;
+        visitedUrls.add(target.toString());
+        await controller.loadRequest(target,headers:_safeHeaders(referer:current.removeFragment().toString()));
+        return;
+      }
+      if(_choiceOpened && MySeed.watchPage(Uri.parse(currentUrl)))return;
       final raw = await controller.runJavaScriptReturningResult(_scanScript);
       if (!mounted || (widget.onPrepared==null && ModalRoute.of(context)?.isCurrent != true)) return;
       dynamic decoded = raw;

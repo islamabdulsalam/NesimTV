@@ -23,6 +23,37 @@ class ContentPageNotImportableException implements Exception {
 /// It does not extract protected player URLs, cookies, tokens, DRM data,
 /// or bypass site access controls.
 class ContentPageImportService {
+  static final _legacyChoices=<String,Future<List<Map<String,dynamic>>>>{};
+  static Future<List<Map<String,dynamic>>> expandMySeed(List<Map<String,dynamic>> rows) async {
+    final result=<Map<String,dynamic>>[];
+    final indexed=<String>{};
+    for(final row in rows){
+      final u=Uri.tryParse(row['stream_url']?.toString()??'');
+      if(u!=null&&MySeed.selector(u).isNotEmpty)indexed.add(u.removeFragment().toString());
+    }
+    for(final row in rows){
+      final raw=row['stream_url']?.toString()??'';
+      final page=Uri.tryParse(raw);
+      if(page==null||!MySeed.watchPage(page)||page.hasFragment||
+          ['cookie','drm_key','license_url'].any((k)=>(row[k]?.toString()??'').isNotEmpty)){
+        result.add(row);continue;
+      }
+      if(indexed.contains(raw))continue;
+      if(_legacyChoices.length>=128)_legacyChoices.remove(_legacyChoices.keys.first);
+      final future=_legacyChoices.putIfAbsent(raw,() async {
+        try{return MySeed.choices(page,await _fetchPublicHtml(page).timeout(const Duration(seconds:4)));}
+        catch(_){return <Map<String,dynamic>>[];}
+      });
+      final choices=await future;
+      if(choices.isEmpty){_legacyChoices.remove(raw);result.add(row);continue;}
+      for(final entry in choices){
+        result.add({...row,'stream_url':entry['url'],'server_name':entry['name'],
+          'id':null,'prepared_vod':null,'virtual_myseed':true});
+      }
+    }
+    return result;
+  }
+
   static const int _maxHtmlBytes = 2 * 1024 * 1024;
   static const int _maxRedirects = 4;
 
@@ -166,7 +197,7 @@ class ContentPageImportService {
         if(!metadataOnly && kind=='series' && MySeed.listing(uri,html).isEmpty && !html.contains('season__btn')){
           throw const FormatException('لا توجد حلقات مؤكدة');
         }
-        if(!metadataOnly && kind=='movie')metadata['stream_sources']=MySeed.watch(uri,html);
+        if(!metadataOnly && kind=='movie')metadata['stream_sources']=await MySeed.servers(uri,html,_fetchPublicHtml);
       }
       if (Shoof.site(uri)) {
         if(uri.path.endsWith('/servers/')) uri=Uri.https(uri.host,uri.pathSegments.take(2).join('/')+'/');
@@ -690,7 +721,7 @@ class ContentPageImportService {
       MySeed.site(uri)?await MySeed.episodes(uri,_fetchPublicHtml):Shoof.listing(uri,await _fetchPublicHtml(uri));
 
   static Future<List<Map<String,dynamic>>> shoofServers(Uri uri) async =>
-      MySeed.site(uri)?MySeed.watch(uri,await _fetchPublicHtml(uri)):await Shoof.servers(uri,'',_fetchPublicHtml);
+      MySeed.site(uri)?await MySeed.servers(uri,await _fetchPublicHtml(uri),_fetchPublicHtml):await Shoof.servers(uri,'',_fetchPublicHtml);
 
   static Future<String> _fetchPublicHtml(Uri initial) async {
     final client = http.Client();

@@ -89,4 +89,49 @@ class MySeed {
     if(!anchors(u,html).any((a)=>a.key.path==watch.path))return [];
     return [{'url':watch.toString()}];
   }
+
+  static bool watchPage(Uri u){
+    final p=parts(u);
+    return site(u)&&p.length==2&&p.last=='watch'&&!p.first.contains('/')&&
+      (p.first.startsWith('فيلم-')||p.first.startsWith('مسلسل-'));
+  }
+
+  // Store a stable choice, never the provider's temporary data-link.
+  static String selector(Uri u){
+    if(!watchPage(u))return '';
+    final m=RegExp(r'^ms-(\d{1,4})-(\d{1,4})$').firstMatch(u.fragment);
+    if(m==null)return '';
+    return 'li[data-server="'+m[2]!+'"][data-qu="'+m[1]!+'"][data-link]';
+  }
+  static List<Map<String,dynamic>> choices(Uri page,String html){
+    if(!watchPage(page))return [];
+    final seen=<String>{}, keys=<String>{};
+    final out=<Map<String,dynamic>>[];
+    final attrs=RegExp(r'''(?:^|\s)(data-(?:server|qu|link))\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))''',caseSensitive:false);
+    for(final match in RegExp(r'<li\b([^>]*)>',caseSensitive:false).allMatches(html)){
+      final a={for(final x in attrs.allMatches(match[1]!))x[1]!.toLowerCase():(x[2]??x[3]??x[4]??'').trim()};
+      final id=a['data-server']??'', q=a['data-qu']??'', link=a['data-link']??'';
+      if(!RegExp(r'^\d{1,4}$').hasMatch(id)||!RegExp(r'^\d{1,4}$').hasMatch(q)||
+         !(link.startsWith('https://')||link.startsWith('/')))continue;
+      final target=Uri.tryParse(link.replaceAll('&amp;','&'));
+      if(target==null||target.userInfo.isNotEmpty)continue;
+      final absolute=page.resolveUri(target);
+      if(absolute.scheme!='https'||absolute.host.isEmpty)continue;
+      final key='ms-$q-$id';
+      if(keys.contains(key)||!seen.add(absolute.toString()))continue;
+      keys.add(key);
+      out.add({'url':page.replace(fragment:key).toString(),'name':'S'+(out.length+1).toString()});
+    }
+    return out;
+  }
+  static Future<List<Map<String,dynamic>>> servers(Uri u,String html,Future<String> Function(Uri) read) async {
+    final fallback=watch(u,html);
+    if(fallback.isEmpty)return [];
+    final page=detail(u).resolve('watch/');
+    try{
+      final list=choices(page,await read(page));
+      if(list.isNotEmpty)return list;
+    }catch(_){/* Keep a usable watch page if discovery was unavailable. */}
+    return fallback;
+  }
 }
