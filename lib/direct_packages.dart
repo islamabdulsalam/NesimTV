@@ -94,39 +94,117 @@ class DirectCatalogueMerge {
     var t=(row['title']??'').toString().trim();
     if(type=='series') {
       t=t.replaceAll(RegExp(r'\s+(?:الحلقة|الموسم|episode|season|s\d+e\d+)\s*.*$',caseSensitive:false),'');
-      if(RegExp(r'مدبلج|dubbed',caseSensitive:false).hasMatch(row['title'].toString())&&!t.contains('مدبلج'))t+=' مدبلج';
-      if(RegExp(r'مترجم|subbed|subtitled',caseSensitive:false).hasMatch(row['title'].toString())&&!t.contains('مترجم'))t+=' مترجم';
+      if(edition(row)=='dub'&&!t.contains('مدبلج'))t+=' مدبلج';
+      if(edition(row)=='sub'&&!t.contains('مترجم'))t+=' مترجم';
     }
     return t.trim();
   }
-  static String identity(Map<String,dynamic> row,String type){
-    final original=(row['title']??'').toString().toLowerCase();
-    final version=RegExp(r'مدبلج|dubbed').hasMatch(original)?'dub':
-        RegExp(r'مترجم|subbed|subtitled').hasMatch(original)?'sub':'unknown';
-    final savedYear=(row['release_year']??'').toString();
-    final year=savedYear.isNotEmpty?savedYear:RegExp(r'\b(19\d{2}|20\d{2})\b').firstMatch(original)?[0]??'';
-    var name=title(row,type).toLowerCase().replaceFirst(RegExp(r'^(?:فيلم|مسلسل|movie|series)\s+'),'')
-      .replaceAll(RegExp(r'مدبلج|مترجم|dubbed|subbed|subtitled|مشاهدة|كامل|اون لاين|online|1080p|720p|480p',caseSensitive:false),' ')
+  static String edition(Map row){
+    final explicit=(row['edition']??'').toString().toLowerCase();
+    if(explicit=='mixed')return 'mixed';
+    final page=Uri.tryParse((row['page_url']??row['source_page_url']??'').toString());
+    final text=[row['title']??'',page?.pathSegments.join(' ')??'',explicit].join(' ').toLowerCase();
+    final dub=explicit=='dub'||RegExp(r'مدبلج|dubbed|mdblj|(?:^|[- ])dub(?:$|[- ])').hasMatch(text);
+    final sub=explicit=='sub'||RegExp(r'مترجم|subbed|subtitled|mtrjm|(?:^|[- ])sub(?:$|[- ])').hasMatch(text);
+    return dub&&sub?'mixed':dub?'dub':sub?'sub':'unknown';
+  }
+  static String normalizedTitle(String raw,String type){
+    var name=raw.toLowerCase();
+    for(var i=0;i<10;i++){name=name.replaceAll('٠١٢٣٤٥٦٧٨٩'[i],i.toString()).replaceAll('۰۱۲۳۴۵۶۷۸۹'[i],i.toString());}
+    if(type=='series')name=name.replaceAll(RegExp(r'\s+(?:الحلقة|الموسم|episode|season|s\d+e\d+)\s*.*$',caseSensitive:false),'');
+    name=name.replaceFirst(RegExp(r'^(?:فيلم|مسلسل|movie|series)\s+'),'')
+      .replaceAll(RegExp(r'مدبلج(?:ة)?|مترجم(?:ة)?|dubbed|subbed|subtitled|مشاهدة|كامل|اون لاين|online|1080p|720p|480p',caseSensitive:false),' ')
       .replaceAll(RegExp(r'\b(19\d{2}|20\d{2})\b'),' ')
       .replaceAll(RegExp(r'[أإآ]'),'ا').replaceAll('ى','ي').replaceAll(RegExp(r'[\u064b-\u065f\u0640]'),'')
       .replaceAll(RegExp(r'[^a-z0-9\u00c0-\u02ff\u0600-\u06ff\u0400-\u052f\u3040-\u30ff\u4e00-\u9fff]+',unicode:true),' ').trim();
-    if(name.isEmpty||(type=='movie'&&year.isEmpty))return 'url:'+ (row['page_url']??row['id']).toString();
-    return type+'|'+name+'|'+year+'|'+version;
+    // Exact aliases for the same work, without collapsing editions.
+    if(type=='series'&&const {'في السابعة عشر','في السابعة عشرة','في السابع عشر','في 17','ما زلت في 17','مازلت في 17'}.contains(name))return 'في السابعة عشر';
+    return name;
+  }
+  static String year(Map row){
+    final saved=(row['release_year']??'').toString();
+    if(RegExp(r'^(19|20)\d{2}$').hasMatch(saved))return saved;
+    return RegExp(r'\b(19\d{2}|20\d{2})\b').firstMatch((row['title']??'').toString())?[0]??'';
+  }
+  static Set<String> names(Map row,String type){
+    final values=<String>[(row['title']??'').toString()];
+    for(final k in ['original_title','alternative_title','original_name']){
+      if(row[k] is String)values.add(row[k] as String);
+    }
+    if(row['aliases'] is List)values.addAll((row['aliases'] as List).whereType<String>());
+    return values.map((e)=>normalizedTitle(e,type)).where((v)=>v.isNotEmpty).toSet();
+  }
+  static String identity(Map<String,dynamic> row,String type){
+    final name=normalizedTitle(title(row,type),type);
+    final y=year(row);
+    if(name.isEmpty||(type=='movie'&&y.isEmpty))return 'url:'+ (row['page_url']??row['id']).toString();
+    return '$type|$name|$y|'+edition(row);
   }
   static void add(Map<String,Map<String,dynamic>> items,Map<String,dynamic> row,String type){
     final url=(row['page_url']??'').toString();
     final key=identity(row,type);
-    final item=items.putIfAbsent(key,()=>{...row,'title':title(row,type),'_directPages':<String>[]});
+    Map<String,dynamic>? item=items[key];
+    if(item==null){
+      final n=names(row,type), y=year(row), v=edition(row);
+      final compatible=items.values.where((old){
+        final oldYear=year(old);
+        if(v!=edition(old)||!names(old,type).any(n.contains))return false;
+        if(y.isNotEmpty&&oldYear.isNotEmpty)return y==oldYear;
+        return type=='series';
+      }).toList();
+      if(compatible.length==1)item=compatible.single;
+    }
+    item??=items.putIfAbsent(key,()=>{...row,'title':title(row,type),'_directPages':<String>[]});
     final pages=item['_directPages'] as List<String>;
     if(url.isNotEmpty&&!pages.contains(url)){
-      // Keep all distinct movie pages. For episode cards keep a representative per host;
-      // a supported series adapter expands it into the full episode listing on demand.
       if(type!='series'||row['media_type']!='episode'||!pages.any((p)=>Uri.tryParse(p)?.host==Uri.tryParse(url)?.host))pages.add(url);
     }
+    final aliases=<String>{...names(item,type),...names(row,type)};
+    item['aliases']=aliases.toList();
+    if(year(item).isEmpty&&year(row).isNotEmpty)item['release_year']=year(row);
     if((item['poster_url']??'').toString().isEmpty)item['poster_url']=row['poster_url'];
   }
-  /// Merge the declared options for one movie or one season/episode only.
-  /// Stable selector fragments distinguish two options declared by one host.
+
+  static bool _akwam(String host)=>RegExp(r'(^|\.)akwam\.[a-z]{2,}$').hasMatch(host);
+  static bool _myseed(String host)=>host=='myseed.sbs';
+  static bool _direct(String name)=>name.contains('مباشر')||RegExp(r'\bdirect\b',caseSensitive:false).hasMatch(name);
+  static String qualityLabel(Map row){
+    final name=(row['server_name']??row['provider_name']??'').toString();
+    if(name.toLowerCase()=='cdnplus')return 'متعددة الدقات';
+    final raw=(row['quality']??'').toString().toLowerCase().trim();
+    if(raw.isNotEmpty&&RegExp(r'^(?:multi|adaptive|auto|متعددة الدقات)$').hasMatch(raw))return 'متعددة الدقات';
+    final values=RegExp(r'(?<!\d)(?:240|360|480|540|576|720|1080|1440|2160|4320)(?:p)?(?!\d)').allMatches(raw).map((m)=>m[0]!.replaceAll('p','')).toSet();
+    if(values.length>1)return 'متعددة الدقات';
+    if(values.length==1)return values.single+'p';
+    if(const {'4k','8k','fhd','hd','sd','uhd'}.contains(raw))return raw.toUpperCase();
+    return '';
+  }
+  static void orderServerChoices(List<Map<String,dynamic>> rows){
+    bool akwam(Map r)=>_akwam((r['catalogue_source']??'').toString());
+    bool myseed(Map r)=>_myseed((r['catalogue_source']??'').toString());
+    final directMySeed=rows.where((r)=>myseed(r)&&_direct((r['server_name']??'').toString())).toList();
+    final allMySeed=rows.where(myseed).toList();
+    final firstMySeed=directMySeed.isNotEmpty?directMySeed.first:allMySeed.isNotEmpty?allMySeed.first:null;
+    int priority(Map r){
+      if((r['server_name']??'').toString().toLowerCase()=='cdnplus')return 0;
+      if(akwam(r))return 1;
+      if(identical(firstMySeed,r))return 2;
+      return 3;
+    }
+    final indexed=rows.asMap().entries.toList()..sort((a,b){
+      final p=priority(a.value).compareTo(priority(b.value));
+      return p!=0?p:a.key.compareTo(b.key);
+    });
+    rows..clear()..addAll(indexed.map((e)=>e.value));
+    const words=['الأول','الثاني','الثالث','الرابع','الخامس','السادس','السابع','الثامن','التاسع','العاشر'];
+    for(var i=0;i<rows.length;i++){
+      final row=rows[i];
+      if(akwam(row)){row['server_name']='أكوام';}
+      else if(row['_unnamed']==true){row['server_name']=i<words.length?'السيرفر '+words[i]:'السيرفر '+(i+1).toString();}
+      row['sort_order']=i;
+    }
+  }
+  /// Merge declared playback choices and keep the source host only internally.
   static void addServerChoices(List<Map<String,dynamic>> rows, Map<String,dynamic> details, String page){
     final seen=rows.map((r)=>(r['stream_url']??'').toString()).toSet();
     for(final raw in (details['stream_sources'] as List? ?? const []).whereType<Map>()){
@@ -134,13 +212,15 @@ class DirectCatalogueMerge {
       final uri=Uri.tryParse(url);
       if(uri==null||uri.scheme!='https'||uri.host.isEmpty||uri.userInfo.isNotEmpty||
           StreamSourceDetector.isNonPlaybackHost(uri)||!seen.add(url))continue;
-      rows.add({'stream_url':url,'server_name':StreamSourceDetector.directCatalogueName(raw,rows.length),
+      final label=StreamSourceDetector.directCatalogueName(raw,rows.length);
+      final unnamed=RegExp(r'^السيرفر (?:الأول|الثاني|الثالث|الرابع|الخامس|السادس|السابع|الثامن|التاسع|العاشر|\d+)$').hasMatch(label);
+      rows.add({'stream_url':url,'server_name':label,'_unnamed':unnamed,
         'sort_order':rows.length,'is_active':true,'catalogue_source':Uri.tryParse(page)?.host??'',
-        if(raw['provider_host']!=null)'provider_host':raw['provider_host'],
         if(raw['quality']!=null)'quality':raw['quality'],
         if(raw['referer']!=null)'referer':raw['referer'],
+        if(raw['user_agent']!=null)'user_agent':raw['user_agent'],
+        if(raw['origin']!=null)'origin':raw['origin'],
         if(raw['headers'] is Map)'request_headers':raw['headers']});
     }
   }
-
 }

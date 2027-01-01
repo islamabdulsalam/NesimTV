@@ -100,6 +100,10 @@ class ContentCategoryImportService {
         else continue;
       }
       if(title.isEmpty||_navigationLabel(title)||_navigationLabel(slug))continue;
+      final alternateNames=<String>{
+        for(final candidate in [attrs['data-original-title'],attrs['data-alt-title'],attrs['data-alternative-title'],imageAttrs['data-original-title']])
+          if(candidate!=null&&_meaningfulTitle(_clean(candidate))&&!_navigationLabel(candidate))_clean(candidate)
+      };
       final poster=_mySeedPoster(anchor,base);
       final url=u.removeFragment().toString();
       final key=akwam?root+'/'+p[1]:u.replace(query:'',fragment:'').toString();
@@ -107,11 +111,12 @@ class ContentCategoryImportService {
       // An arrow-only link must not overwrite a previously discovered title.
       if(old==null){
         found[key]={'page_url':url,'title':title,'poster_url':poster,'media_type':kind,
-          '_explicitTitle':explicit};
+          '_explicitTitle':explicit,if(alternateNames.isNotEmpty)'aliases':alternateNames.toList()};
       }else{
         if(explicit&&old['_explicitTitle']!=true){old['title']=title;old['_explicitTitle']=true;}
         if((old['poster_url']??'').toString().isEmpty&&poster.isNotEmpty)old['poster_url']=poster;
         if(akwam&&p.length>=3)old['page_url']=url;
+        if(alternateNames.isNotEmpty)old['aliases']=<String>{...(old['aliases'] as List? ?? const []).whereType<String>(),...alternateNames}.toList();
       }
     }
     return found.values.where((r)=>(r['poster_url']??'').toString().isNotEmpty)
