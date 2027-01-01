@@ -4421,7 +4421,7 @@ class _DetailsPageState extends State<DetailsPage> with WidgetsBindingObserver {
           final url=valueOf(raw['url']).trim();
           final uri=Uri.tryParse(url);
           if(uri==null||uri.scheme!='https'||uri.host.isEmpty||!seen.add(url))continue;
-          rows.add({'stream_url':url,'server_name':'S'+(rows.length+1).toString(),
+          rows.add({'stream_url':url,'server_name':StreamSourceDetector.namedServer(raw,rows.length),
             'sort_order':rows.length,'is_active':true,
             if(raw['headers'] is Map) 'request_headers':raw['headers']});
         }
