@@ -135,3 +135,30 @@ class MySeed {
     return fallback;
   }
 }
+
+// Transient mapping only. Never persist provider URLs or share between accounts.
+class WatchTargets {
+  final _entries=<String,({DateTime until,Map<String,String> links})>{};
+  final DateTime Function() now;
+  WatchTargets({DateTime Function()? clock}):now=clock??DateTime.now;
+  String _key(String account,Uri page)=>account+'|'+page.removeFragment().toString();
+  void record(String account,Uri page,Map entries){
+    final links=<String,String>{};
+    for(final e in entries.entries){
+      if(e.value is! String||e.key is! String)continue;
+      if(MySeed.selector(page.replace(fragment:e.key as String)).isEmpty)continue;
+      final link=(e.value as String).trim();
+      if(!link.startsWith('/')&&!link.startsWith('https://'))continue;
+      links[e.key as String]=link;
+    }
+    if(links.isEmpty)return;
+    if(_entries.length>=12)_entries.remove(_entries.keys.first);
+    _entries[_key(account,page)]=(links:links,until:now().add(const Duration(seconds:60)));
+  }
+  String? read(String account,Uri page){
+    final item=_entries[_key(account,page)];
+    if(item==null||!now().isBefore(item.until))return null;
+    return item.links[page.fragment];
+  }
+  void invalidate(String account,Uri page)=>_entries.remove(_key(account,page));
+}

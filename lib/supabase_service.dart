@@ -1,3 +1,4 @@
+import 'source_pairs.dart';
 import 'content_page_import_service.dart';
 
 import 'dart:convert';
@@ -118,6 +119,72 @@ class SupabaseService {
     return {...row,'stream_url':'$projectUrl/functions/v1/sham-stream/${row['id']}.$extension'};
   }
 
+  static final _indexes=<String,Future<Map<String,Map<String,dynamic>>>>{};
+  static final _dates=<String,DateTime>{};
+  static Future<Map<String,Map<String,dynamic>>> _index(String type){
+    final now=DateTime.now();
+    if(_indexes[type]==null||now.difference(_dates[type]!).inSeconds>=90){
+      _dates[type]=now;
+      _indexes[type]=_readIndex(type).catchError((Object e){
+        _indexes.remove(type);return <String,Map<String,dynamic>>{};
+      });
+    }
+    return _indexes[type]!;
+  }
+  static Future<Map<String,Map<String,dynamic>>> _readIndex(String type)async{
+    final table=type=='movie'?'movies':'series';
+    final seeds=<Map<String,dynamic>>[];
+    for(int offset=0;;offset+=500){
+      final page=await _getRows(table,{
+        'select':'id,title,release_year,source_page_url,category',
+        'is_published':'eq.true','release_year':'not.is.null',
+        'or':'(source_page_url.like.https://myseed.sbs/*,source_page_url.like.https://shooflive.vip/*,source_page_url.is.null)',
+        'order':'id.asc','limit':'500','offset':'$offset'});
+      seeds.addAll(page);
+      if(page.length<500)break;
+    }
+    final manual={for(final r in seeds)if(r['source_page_url']==null)r['id'].toString():r};
+    if(type=='movie'){
+      for(int i=0;i<manual.length;i+=25){
+        final ids=manual.keys.skip(i).take(25).join(',');
+        final links=await _getRows('playback_servers',{'select':'movie_id,stream_url',
+          'movie_id':'in.($ids)','is_active':'eq.true',
+          'or':'(stream_url.like.https://myseed.sbs/*,stream_url.like.https://shooof.online/*)'});
+        for(final l in links){
+          final row=manual[l['movie_id']];
+          if(row!=null)row['_origin']=SourcePairs.origin({'source_page_url':l['stream_url']});
+        }
+      }
+    }
+    final years=seeds.where((r)=>SourcePairs.key(r,type).isNotEmpty).map((r)=>r['release_year']).toSet();
+    if(years.isEmpty)return {};
+    final entries=<Map<String,dynamic>>[];
+    for(int offset=0;;offset+=500){
+      final page=await _getRows(table,{'select':'id,title,release_year,source_page_url,category',
+        'is_published':'eq.true','release_year':'in.('+years.join(',')+')','limit':'500',
+        'order':'id.asc','offset':'$offset'});
+      for(final row in page){entries.add(manual[row['id']]??row);}
+      if(page.length<500)break;
+    }
+    final manualIds=<String>{for(final g in await _getSimilarContentGroups())
+      if(g['content_type']==type)for(final r in (g['members'] as List? ?? []).whereType<Map>())r['id'].toString()};
+    entries.removeWhere((r)=>manualIds.contains(r['id']));
+    final matched=SourcePairs.index(entries,type);
+    final full=<Map<String,dynamic>>[];
+    for(int i=0;i<matched.length;i+=25){
+      final ids=matched.keys.skip(i).take(25).join(',');
+      final records=await _getRows(table,{'is_published':'eq.true','id':'in.($ids)'});
+      for(final r in records){
+        if(manual[r['id']]!=null)r['_origin']=manual[r['id']]!['_origin'];
+        full.add(r);
+      }
+    }
+    return SourcePairs.index(full,type);
+  }
+  static Future<List<Map<String,dynamic>>> joined(List<Map<String,dynamic>> rows,String type)async{
+    if(rows.isEmpty||!['movie','series'].contains(type))return rows;
+    return SourcePairs.apply(rows,await _index(type));
+  }
   static Future<List<Map<String, dynamic>>> getPlaybackServers({
     required String contentType,
     required String contentId,
@@ -141,8 +208,19 @@ class SupabaseService {
         );
     }
 
+    return _playbackList(contentType,contentId,foreignKey);
+  }
+  static Future<List<Map<String,dynamic>>> _playbackList(String contentType,String contentId,String foreignKey)async{
+    final ids=<String>[contentId];
+    if(contentType=='movie'&&_indexes.containsKey('movie')){
+      final card=(await _index('movie'))[contentId];
+      if(card!=null){
+        ids.clear();
+        ids.addAll((card['_similarGroupMembers'] as List).whereType<Map>().map((e)=>e['id'].toString()));
+      }
+    }
     return _getRows('playback_servers', {
-      foreignKey: 'eq.$contentId',
+      foreignKey: ids.length==1?'eq.$contentId':'in.('+ids.join(',')+')',
       'is_active': 'eq.true',
       'order': 'sort_order.asc,created_at.asc',
     }).then((rows) async {
@@ -151,6 +229,7 @@ class SupabaseService {
       // Live-channel labels remain quality-specific and untouched.
       if (contentType != 'movie' && contentType != 'episode') return rows;
       rows=await ContentPageImportService.expandMySeed(rows);
+      if(ids.length>1)return SourcePairs.combine(rows,ids);
       return [
         for (var i = 0; i < rows.length; i++)
           {...rows[i], 'server_name': 'S' + (i + 1).toString()},
@@ -219,7 +298,12 @@ class SupabaseService {
     final groups = (groupData ?? await _getSimilarContentGroups())
         .where((group) => group['content_type']?.toString() == contentType)
         .toList();
-    if (groups.isEmpty) return records;
+    if(groupData==null){
+      records=await joined(records,contentType);
+    }else{
+      records=SourcePairs.apply(records,SourcePairs.index(records,contentType));
+    }
+    if(groups.isEmpty)return records;
     final byId = <String, Map<String, dynamic>>{
       for (final record in records)
         if (record['id'] != null) record['id'].toString(): record,
