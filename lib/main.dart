@@ -7779,6 +7779,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
       _qualityMasterServerIndex=0;
       if(_runtimeServers.isNotEmpty)_runtimeServers.first['request_headers']=warm.link.headers;
       if(!player.matchesPreference){
+        player.adoptPreference();
         // Keep the prepared URL, but respect the newly selected engine.
         await player.open(Media(warm.link.url,httpHeaders:warm.link.headers)).timeout(const Duration(seconds:24));
       }else{
@@ -7893,7 +7894,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
       if (mounted) _showControls();
       unawaited(_loadHlsQualityVariants());
     } catch (e) {
-      _handlePlaybackError('تعذر تشغيل هذا الرابط');
+      _handlePlaybackError('تعذر تشغيل هذا الرابط', immediate:true);
     }
   }
 
@@ -8892,9 +8893,6 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
       if (progress.observe(player.state.position,
           playing: player.state.playing, buffering: player.state.buffering)) return;
     }
-    if(mounted&&_pendingLiveChannelId==null&&await player.fallback()){
-      return _waitForLiveStart();
-    }
     throw TimeoutException('لم يبدأ البث');
   }
 
@@ -9143,7 +9141,6 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
       if (!player.changing && player.state.position > Duration.zero) return;
       await Future.delayed(const Duration(milliseconds: 60));
     }
-    if(mounted&&await player.fallback())return _waitForPlaybackStart(timeout:timeout);
     throw TimeoutException('انتهت مهلة انتظار بدء الفيديو');
   }
 
@@ -9632,16 +9629,8 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
 
   Future<bool> _nativeTracks()async{
     if(!player.exo)return true;
-    final answer=await showDialog<bool>(context:context,builder:(c)=>AlertDialog(
-      title:const Text('مسارات الصوت والترجمة'),
-      content:const Text('لاختيار المسارات يدويًا، هل تريد متابعة التشغيل على MediaKit لهذه الجلسة؟'),
-      actions:[TextButton(onPressed:()=>Navigator.pop(c,false),child:const Text('إلغاء')),
-        FilledButton(onPressed:()=>Navigator.pop(c,true),child:const Text('متابعة'))]));
-    if(answer!=true||!mounted)return false;
-    final ok=await player.useNativeTracks();
-    if(!mounted)return false;
-    if(!ok)_message('تعذر تغيير المحرّك');
-    return ok;
+    _message('اختيار مسارات الصوت والترجمة يدوياً يحتاج MediaKit. غيّر المحرّك من إعدادات الإدارة إذا أردت.');
+    return false;
   }
   Future<void> _pickAudioTrack() async {
     if(!await _nativeTracks())return;
@@ -10695,7 +10684,7 @@ void _toggleControlsLock() {
                                                     Text(_currentChannelTitle, maxLines: 1, overflow: TextOverflow.ellipsis,
                                                       style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.bold)),
                                                     ValueListenableBuilder<int>(valueListenable:player.revision,builder:(context,_,child)=>Text(
-                                                      AuthService.isAdmin?player.label+(player.switched?' • بديل':''):'SHAM TV PLAYER',
+                                                      AuthService.isAdmin?player.label:'SHAM TV PLAYER',
                                                       style:TextStyle(color:AppTheme.color('player_primary'),fontSize:10,fontWeight:FontWeight.w700))),
                                                   ],
                                                 ),
