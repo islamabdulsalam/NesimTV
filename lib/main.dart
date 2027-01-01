@@ -1,6 +1,7 @@
 import 'vod_preparation.dart';
 import 'direct_packages.dart';
 import 'linked_catalogue_preview.dart';
+import 'package_source_links.dart';
 import 'playback_diagnostics.dart';
 import 'direct_category_browser.dart';
 import 'myseed.dart';
@@ -527,6 +528,55 @@ Future<void> saveWatchRecord({
   });
 }
 
+/// Resolve the existing item's public source pages and package-scoped
+/// associations. Stored server rows are a last resort for the staged build.
+Future<List<Map<String,dynamic>>> _existingVodChoices(
+    String type,String id,Map<String,dynamic> item,
+    {Future<List<Map<String,dynamic>>> Function(String id)? fallback,String? legacyUrl})async{
+  final pages=<String>{};
+  void addPage(dynamic value){final p=valueOf(value).trim();if(p.isNotEmpty)pages.add(p);}
+  addPage(item['source_page_url']);
+  final ids=<String>{};
+  if(type=='movie'){
+    ids.add(id);
+    final edition=DirectCatalogueMerge.edition(item);
+    for(final raw in (item['_similarGroupMembers'] as List? ?? const []).whereType<Map>()){
+      final other=DirectCatalogueMerge.edition(raw);
+      if(edition!=other)continue;
+      final memberId=valueOf(raw['id']);
+      if(memberId.isNotEmpty)ids.add(memberId);
+      addPage(raw['source_page_url']);
+    }
+  }else{
+    for(final v in (item['_previewSeriesIds'] as List? ?? const [])){
+      if(valueOf(v).isNotEmpty)ids.add(valueOf(v));
+    }
+    for(final p in (item['_previewEpisodePages'] as List? ?? const [])){addPage(p);}
+  }
+  List<Map<String,dynamic>> fresh=[];
+  try{
+    fresh=await PackageSourceLinks.instance.choices(type,ids.toList(),pages.toList(),
+      season:int.tryParse(valueOf(item['_previewSeasonNumber'])),
+      episode:int.tryParse(valueOf(item['episode_number'])));
+  }catch(_){}
+  // Successful direct discovery is authoritative; do not mix old rotations
+  // with a new provider list, or touch Supabase playback storage.
+  if(fresh.isNotEmpty)return fresh;
+  final saved=<Map<String,dynamic>>[];
+  final fetch=fallback??((String target)=>SupabaseService.getPlaybackServers(contentType:type,contentId:target));
+  try{saved.addAll(await fetch(id));}catch(_){}
+  if(type=='episode'){
+    for(final alias in (item['_also'] as List? ?? const [])){
+      try{saved.addAll(await fetch(alias.toString()));}catch(_){}
+    }
+  }
+  final rows=PackageSourceLinks.mergeFallback([],saved);
+  if(rows.isEmpty&&valueOf(legacyUrl??item['stream_url']).trim().isNotEmpty){
+    rows.add({'stream_url':valueOf(legacyUrl??item['stream_url']),'server_name':'سيرفر مباشر','is_active':true,'sort_order':0});
+  }
+  return rows;
+}
+
 Future<void> openWatchRecord(BuildContext context, Map<String, dynamic> record) async {
   final item = Map<String, dynamic>.from(record['item'] is Map ? record['item'] as Map : <String, dynamic>{});
   final type = record['contentType']?.toString() ?? 'movie';
@@ -544,24 +594,22 @@ Future<void> openWatchRecord(BuildContext context, Map<String, dynamic> record) 
         return;
       }
     }
+    if((type=='movie'||type=='episode')&&id.isNotEmpty){
+      if(!context.mounted)return;
+      final future=_existingVodChoices(type,id,item);
+      final selected=await showPackageVodPicker(context,future);
+      if(selected==null||!context.mounted)return;
+      final rows=await future;
+      if(selected>=rows.length||!context.mounted)return;
+      await Navigator.push(context,MaterialPageRoute(builder:(_)=>ShamTVPlayerPage(
+        url:valueOf(rows[selected]['stream_url']),title:title,servers:rows,initialServerIndex:selected,
+        progressKey:progressKey,contentType:type,contentId:id,directTrial:true)));
+      return;
+    }
     var servers = <Map<String, dynamic>>[];
     if (id.isNotEmpty) {
       try {
         servers = await SupabaseService.getPlaybackServers(contentType: type, contentId: id);
-        // Rotate away from the previously saved server on every movie/episode
-        // watch attempt. The resolver removes it only after a healthy replacement
-        // has been found and saved; otherwise this saved row remains as fallback.
-        if ((type == 'movie' || type == 'episode') &&
-            !servers.any((s)=>VodPagePolicy.isPage(valueOf(s['stream_url'])))) {
-          // Start refreshing Akwam-managed sources in the background. Never
-          // delay opening a server that is already saved and playable.
-          unawaited(refreshManagedPlaybackSource(
-            contentType: type,
-            contentId: id,
-            failedServerId: servers.isNotEmpty ? valueOf(servers.first['id']).trim() : '',
-            rotateOnly: true,
-          ).then<void>((_) {}));
-        }
       } catch (_) {
         // إذا تعذر جلب السيرفرات نجرّب رابط التشغيل المحفوظ مع المحتوى.
       }
@@ -4316,33 +4364,10 @@ class _DetailsPageState extends State<DetailsPage> with WidgetsBindingObserver {
   }
   Future<int?> _pickVodServer(Future<List<Map<String,dynamic>>> future,String type,String contentId) {
     final scope=_Standby.scope(_owner,type+':'+contentId);
-    String keyFor(Map<String,dynamic> row)=>VodPlaybackCache.key(_owner,type+':'+contentId,ShamTVVideoProviders.normalize(valueOf(row['stream_url']).trim()));
-    return showDialog<int>(context:context,builder:(ctx)=>AlertDialog(
-        title:const Text('اختر سيرفر المشاهدة'),
-        content:FutureBuilder<List<Map<String,dynamic>>>(future:future,builder:(_,snapshot){
-          final rows=snapshot.data;
-          if(snapshot.connectionState!=ConnectionState.done)return const SizedBox(
-            width:320,height:128,child:Center(child:Column(mainAxisSize:MainAxisSize.min,children:[
-              CircularProgressIndicator(),
-              SizedBox(height:16),
-              Text('جاري جلب السيرفرات...',textAlign:TextAlign.center),
-            ])));
-          if(snapshot.hasError)return const Text('تعذّر جلب السيرفرات. حاول مرة أخرى.');
-          if(rows==null||rows.isEmpty)return Text(_directReadErrors[contentId]??'لم يعثر التطبيق على خيارات مشاهدة متاحة.');
-          return StreamBuilder<int>(stream:Stream.periodic(const Duration(milliseconds:500),(n)=>n),
-            builder:(_,snapshot)=>SizedBox(width:380,height:math.min(360.0,rows.length*76.0),child:ListView.builder(itemCount:rows.length,itemBuilder:(_,i){
-              final key=keyFor(rows[i]);
-              final ready=_slot.peek(key)?.ready==true||_Standby.batches[scope]?.ready(key)==true;
-              final quality=DirectCatalogueMerge.qualityLabel(rows[i]);
-              return ListTile(leading:Icon(ready?Icons.check_circle:Icons.play_circle_outline),
-                title:Text(valueOf(rows[i]['server_name'])),
-                subtitle:quality.isEmpty?null:Text(quality,maxLines:1,overflow:TextOverflow.ellipsis),
-                onTap:()=>Navigator.pop(ctx,i));
-            })));
-        }),
-        actions:[TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('إلغاء'))],
-      ));
-
+    return showPackageVodPicker(context,future,errorText:()=>_directReadErrors[contentId],ready:(row){
+      final key=VodPlaybackCache.key(_owner,type+':'+contentId,ShamTVVideoProviders.normalize(valueOf(row['stream_url']).trim()));
+      return _slot.peek(key)?.ready==true||_Standby.batches[scope]?.ready(key)==true;
+    });
   }
   final _lists=VodServerLists();
   String get _owner=>AuthService.isInitialized ? AuthService.client.auth.currentUser?.id??'guest' : 'guest';
@@ -4352,38 +4377,18 @@ class _DetailsPageState extends State<DetailsPage> with WidgetsBindingObserver {
   }
   List<String> _seriesLinkIds(Map<String,dynamic> episode){
     final source=episode['_sourceSeries'];
-    return <String>{
-      if(source is Map)valueOf(source['id']),
-      valueOf(widget.item['id']),
-    }.where((id)=>id.isNotEmpty).toList();
+    final id=source is Map?valueOf(source['id']):valueOf(widget.item['id']);
+    return id.isEmpty?[]:[id];
   }
   Future<List<Map<String,dynamic>>> _savedVodRows(String type,String id,{String? legacyUrl})async{
-    Map<String,dynamic>? episode;
+    Map<String,dynamic> item=widget.item;
     if(type=='episode'){
+      item=<String,dynamic>{};
       for(final e in _episodesBySeason.values.expand((e)=>e)){
-        if(valueOf(e['id'])==id){episode=e;break;}
+        if(valueOf(e['id'])==id){item=e;break;}
       }
     }
-    final record=episode;
-    final added=type=='movie'
-        ?LinkedCataloguePreview.instance.rows('movie',[id])
-        :record==null?Future.value(<Map<String,dynamic>>[]):LinkedCataloguePreview.instance.rows('series',
-          (record['_previewSeriesIds'] as List? ?? const []).map((v)=>v.toString()),
-          season:int.tryParse(valueOf(record['_previewSeasonNumber'])),
-          episode:int.tryParse(valueOf(record['episode_number'])));
-    final saved=<Map<String,dynamic>>[];
-    try{saved.addAll(await _servers(type,id));}catch(_){}
-    if(record!=null){
-      for(final alias in (record['_also'] as List? ?? const [])){
-        try{saved.addAll(await _servers('episode',alias.toString()));}catch(_){}
-      }
-    }
-    final extra=await added;
-    final combined=LinkedCataloguePreview.combine(saved,extra);
-    if(combined.isEmpty&&valueOf(legacyUrl).trim().isNotEmpty){
-      combined.add({'stream_url':legacyUrl,'server_name':'سيرفر مباشر','is_active':true,'sort_order':0});
-    }
-    return combined;
+    return _existingVodChoices(type,id,item,legacyUrl:legacyUrl,fallback:(target)=>_servers(type,target));
   }
 
   final _slot=FirstServerSlot<_FirstServer>((item)=>item.release());
@@ -4726,8 +4731,22 @@ class _DetailsPageState extends State<DetailsPage> with WidgetsBindingObserver {
         }
       }else{rows.addAll(await SupabaseService.getEpisodes(id));}
       final visible = visibleSeasonEpisodes(rows, mergeEqualNumbers: sources.isNotEmpty);
+      final rawById={for(final row in rows)valueOf(row['id']):row};
       for(final episode in visible){
-        episode['_previewSeriesIds']=_seriesLinkIds(episode);
+        final ids=<String>{..._seriesLinkIds(episode)};
+        final pages=<String>{valueOf(episode['source_page_url'])};
+        final primary=episode['_sourceSeries'] is Map?episode['_sourceSeries'] as Map:widget.item;
+        final edition=DirectCatalogueMerge.edition(primary);
+        for(final alias in (episode['_also'] as List? ?? const [])){
+          final raw=rawById[valueOf(alias)];
+          if(raw==null)continue;
+          final source=raw['_sourceSeries'] is Map?raw['_sourceSeries'] as Map:widget.item;
+          if(DirectCatalogueMerge.edition(source)!=edition)continue;
+          ids.addAll(_seriesLinkIds(raw));
+          pages.add(valueOf(raw['source_page_url']));
+        }
+        episode['_previewSeriesIds']=ids.where((v)=>v.isNotEmpty).toList();
+        episode['_previewEpisodePages']=pages.where((v)=>v.isNotEmpty).toList();
         episode['_previewSeasonNumber']=season['season_number'];
       }
       if(!mounted)return;setState(() { _episodesBySeason[id]=visible; });
@@ -5012,7 +5031,7 @@ class _DetailsPageState extends State<DetailsPage> with WidgetsBindingObserver {
         : await StreamSourceDetector.probeHlsPlaylistUrl(
             url, headers: _playbackProbeHeaders(servers, initialServerIndex));
     if (detectedHlsUrl != null) url = detectedHlsUrl;
-    if (youtubeVideoId(url)==null && !_isDirectMediaUrl(url) && detectedHlsUrl == null &&
+    if (!isMovieOrEpisode && youtubeVideoId(url)==null && !_isDirectMediaUrl(url) && detectedHlsUrl == null &&
         (!isMovieOrEpisode || (!VodPagePolicy.isPage(url) && ShamTVVideoProviders.detect(url) != null))) {
       if ((contentType == 'movie' || contentType == 'episode') &&
           (uri.scheme == 'http' || uri.scheme == 'https')) {
@@ -5055,7 +5074,7 @@ class _DetailsPageState extends State<DetailsPage> with WidgetsBindingObserver {
     }
     final selectedPlayer = AppTheme.playerOptions['preferredPlayer'] as String;
     if (!mounted) return;
-    if (selectedPlayer == 'internal' || (isMovieOrEpisode && VodPagePolicy.isPage(url))) {
+    if (selectedPlayer == 'internal' || isMovieOrEpisode) {
       if(!mounted)return;
       final key=VodPlaybackCache.key(_owner,'$contentType:$contentId',url);
       final warm=_slot.claim(key);
@@ -5064,6 +5083,7 @@ class _DetailsPageState extends State<DetailsPage> with WidgetsBindingObserver {
       Navigator.push(context, MaterialPageRoute(
         builder: (_) => ShamTVPlayerPage(
           firstServer:warm,
+          directTrial:isMovieOrEpisode,
           url: url,
           title: title,
           servers: servers,
@@ -8100,32 +8120,8 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
     final title = valueOf(episode['title'], 'الحلقة $number');
     setState(() { opening = true; controlsVisible = false; error = null; });
     try {
-      final savedServers = await SupabaseService.getPlaybackServers(contentType: 'episode', contentId: id);
-      final seenExtra=savedServers.map((s)=>s['stream_url']).toSet();
-      for(final extraId in (episode['_also'] as List? ?? const [])){
-        try{
-          final extra=await SupabaseService.getPlaybackServers(contentType:'episode',contentId:extraId);
-          savedServers.addAll(extra.where((s)=>seenExtra.add(s['stream_url'])));
-        }catch(_){ /* Primary servers remain usable. */ }
-      }
-      if (!mounted) return;
-      // Keep the next episode ready immediately from its cached servers.
-      // Source refresh runs in the background and failover can request fresh
-      // candidates if every cached server fails.
-      if (!savedServers.any((s)=>VodPagePolicy.isPage(valueOf(s['stream_url'])))) {
-        unawaited(refreshManagedPlaybackSource(
-          contentType: 'episode',
-          contentId: id,
-          failedServerId: savedServers.isNotEmpty ? valueOf(savedServers.first['id']).trim() : '',
-          rotateOnly: true,
-        ).then<void>((_) {}));
-      }
-      final additional=await LinkedCataloguePreview.instance.rows('series',
-        (episode['_previewSeriesIds'] as List? ?? const []).map((v)=>v.toString()),
-        season:int.tryParse(valueOf(episode['_previewSeasonNumber'])),
-        episode:int.tryParse(valueOf(episode['episode_number'])));
+      final servers=await _existingVodChoices('episode',id,episode);
       if(!mounted)return;
-      final servers = LinkedCataloguePreview.combine(savedServers,additional);
       final directServers = servers.where((server) =>
         StreamSourceDetector.isDirectMediaUrl(valueOf(server['stream_url']).trim())).toList();
       final nonDirectServers = servers.where((server) =>
@@ -8140,7 +8136,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
       _replacingEpisode = true;
       await Navigator.of(context).pushReplacement(MaterialPageRoute(builder: (_) => ShamTVPlayerPage(
         url: url, title: title, servers: orderedServers, progressKey: 'episode-$id',
-        contentType: 'episode', contentId: id,
+        contentType: 'episode', contentId: id,directTrial:true,
         episodeQueue: widget.episodeQueue, episodeIndex: targetIndex,
       )));
     } catch (_) {
