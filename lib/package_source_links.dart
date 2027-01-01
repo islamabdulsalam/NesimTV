@@ -151,7 +151,8 @@ class PackageCatalogueUnion {
   static ({Map<String,List<Map<String,dynamic>>> matches,List<Map<String,dynamic>> extra}) partition(
       List<Map<String,dynamic>> local,List<Map<String,dynamic>> remote,String type,
       {String localHint='auto',String remoteHint='auto'}){
-    final clean=remote.map((r)=>metadata(r,type,remoteHint)).whereType<Map<String,dynamic>>().toList();
+    final clean=remote.map((r)=>metadata(r,type,remoteHint)).whereType<Map<String,dynamic>>()
+      .where((r)=>localHint!='sub'&&localHint!='dub'||r['edition']==localHint).toList();
     final matches=PackageLinkMatcher.match(local,clean,type,localHint:localHint,remoteHint:remoteHint);
     final linked=<String>{for(final list in matches.values)for(final r in list)_s(r['page_url'])};
     final index=<String,Set<int>>{};
