@@ -4513,7 +4513,13 @@ class _DetailsPageState extends State<DetailsPage> with WidgetsBindingObserver {
         title:const Text('اختر سيرفر المشاهدة'),
         content:FutureBuilder<List<Map<String,dynamic>>>(future:future,builder:(_,snapshot){
           final rows=snapshot.data;
-          if(snapshot.connectionState!=ConnectionState.done)return const SizedBox(width:320,height:100,child:Center(child:CircularProgressIndicator()));
+          if(snapshot.connectionState!=ConnectionState.done)return const SizedBox(
+            width:320,height:128,child:Center(child:Column(mainAxisSize:MainAxisSize.min,children:[
+              CircularProgressIndicator(),
+              SizedBox(height:16),
+              Text('جاري جلب السيرفرات...',textAlign:TextAlign.center),
+            ])));
+          if(snapshot.hasError)return const Text('تعذّر جلب السيرفرات. حاول مرة أخرى.');
           if(rows==null||rows.isEmpty)return Text(_directReadErrors[contentId]??'لم يعثر التطبيق على خيارات مشاهدة متاحة.');
           return StreamBuilder<int>(stream:Stream.periodic(const Duration(milliseconds:500),(n)=>n),
             builder:(_,snapshot)=>SizedBox(width:380,height:math.min(360.0,rows.length*76.0),child:ListView.builder(itemCount:rows.length,itemBuilder:(_,i){

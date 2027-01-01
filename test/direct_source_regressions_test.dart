@@ -117,7 +117,7 @@ void main(){
     add('https://akwam.ss/series/demo','https://example.org/player/d','سيرفر مباشر','720p');
     add('https://shooflive.cloud/episode/demo','https://example.org/player/e','Cdnplus','');
     DirectCatalogueMerge.orderServerChoices(rows);
-    expect(rows.map((r)=>r['server_name']).toList(),['Cdnplus','أكوام','سيرفر مباشر','السيرفر الرابع','AnaFast']);
+    expect(rows.map((r)=>r['server_name']).toList(),['Cdnplus','MP4','سيرفر مباشر','السيرفر الرابع','AnaFast']);
     expect(rows.map(DirectCatalogueMerge.qualityLabel).toList(),['متعددة الدقات','720p','480p','720p','']);
     expect(rows.map((r)=>r['sort_order']).toList(),[0,1,2,3,4]);
   });
