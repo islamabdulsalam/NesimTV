@@ -1,3 +1,4 @@
+import 'source_pairs.dart';
 import 'myseed.dart';
 import 'shoof.dart';
 import 'series_metadata_repair.dart';
@@ -666,9 +667,23 @@ class ShamTVBackgroundImportService {
                 return _comparisonTitle(record['title']?.toString() ?? '') == baseTitle &&
                     yearsCompatible;
               }).toList();
+        // Keep the incoming source independently refreshable. The public
+        // catalogue joins compatible editions; don't discard another provider.
+        final candidate=<String,dynamic>{'title':title,'release_year':year,'source_page_url':itemUrl};
+        final source=SourcePairs.origin(candidate);
+        final otherProvider=source.isNotEmpty && !sourceAlreadyExists &&
+          exactTitleMatches.isNotEmpty && exactTitleMatches.every((old)=>
+            SourcePairs.origin(old).isNotEmpty&&SourcePairs.origin(old)!=source);
+        if(otherProvider&&type=='movie')exactTitleMatches=[];
         var sameVariantAlreadyImported = false;
         Map<String, dynamic>? autoMergeSeries;
-        if(shoof && type=='series' && !sourceAlreadyExists && !repairOnly) {
+        final identity=SourcePairs.key(candidate,type);
+        final pairSeries=type=='series'&&identity.isNotEmpty&&!sourceAlreadyExists&&!repairOnly&&
+          known.any((old)=>SourcePairs.origin(old)!=source&&SourcePairs.key(old,type)==identity)&&
+          !known.any((old)=>SourcePairs.origin(old)==source&&SourcePairs.key(old,type)==identity);
+        if(pairSeries){
+          exactTitleMatches=[];
+        }else if(shoof && type=='series' && !sourceAlreadyExists && !repairOnly) {
           final edition=Shoof.edition([title,...packages.map((id)=>packageNames[id]??''),
             if(item['edition']=='sub') 'مترجم', if(item['edition']=='dub') 'مدبلج'].join(' '));
           if(edition=='mixed'||item['edition']=='mixed') throw const FormatException('تعارض بين النسخة المدبلجة والمترجمة');

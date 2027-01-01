@@ -1952,7 +1952,8 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
         params: {'p_package_id': packageId, 'p_offset': offset, 'p_limit': _packagePageSize});
     final data = Map<String, dynamic>.from(result as Map);
     final items = (data['items'] as List).map((row) => Map<String, dynamic>.from(row as Map)).toList();
-    return (items: items, nextOffset: offset + items.length,
+    final cards=await SupabaseService.joined(items,widget.contentType);
+    return (items: cards, nextOffset: offset + items.length,
         hasMore: data['has_more'] == true,
         totalCount: (data['total_count'] as num?)?.toInt() ?? offset + items.length);
   }
@@ -1975,7 +1976,7 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
         packageContents[packageId] = items;
         _packageOffsets[packageId] = page.nextOffset;
         _packageHasMore[packageId] = page.hasMore;
-        _packageTotals[packageId] = page.totalCount;
+        _packageTotals[packageId] = page.hasMore?page.totalCount:items.length;
       });
     } catch (_) {
       if (mounted && revision == _catalogRevision) {
@@ -2067,7 +2068,7 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
           nextContents[id] = page.items;
           nextOffsets[id] = page.nextOffset;
           nextHasMore[id] = page.hasMore;
-          nextTotals[id] = page.totalCount;
+          nextTotals[id] = page.hasMore?page.totalCount:page.items.length;
         }));
       }
       if (!mounted || revision != _catalogRevision) return;
@@ -4000,11 +4001,12 @@ class _StandbyState extends State<_Standby> with WidgetsBindingObserver {
 }
 class _FirstServer {
   final Player player=Player(configuration:const PlayerConfiguration(bufferSize:4*1024*1024));
-  late final VideoController controller=VideoController(player);
+  late final VideoController controller;
   final VodPlaybackLink link;
   final String? cacheKey;
   late final Future<bool> loaded;
   _FirstServer(this.link,this.cacheKey){
+    controller=VideoController(player);
     loaded=_load();
   }
   Future<bool> _load() async {
@@ -4316,10 +4318,10 @@ class _DetailsPageState extends State<DetailsPage> with WidgetsBindingObserver {
           final explicit=int.tryParse(RegExp(r'(?:الموسم|season)\s*(\d+)',caseSensitive:false).firstMatch(label)?.group(1)??'');
           for(final row in rows){
             final n=int.tryParse((row['display_season_number']??row['season_number'])?.toString()??'')??order;
-            final number=rows.length==1 ? (titledSeason(valueOf(member['title']))??explicit??(n==1?order:n)) : n;
+            final number=widget.item['_joinedSources']==true ? (rows.length==1?(titledSeason(valueOf(member['title']))??n):n) : rows.length==1 ? (titledSeason(valueOf(member['title']))??explicit??(n==1?order:n)) : n;
             final group=groups.putIfAbsent(number,()=> <String,dynamic>{
               'id':'merged-$number','season_number':number,
-              'name':rows.length==1 && explicit==null ? label : 'الموسم $number',
+              'name':widget.item['_joinedSources']!=true && rows.length==1 && explicit==null ? label : 'الموسم $number',
               '_sourceSeasonRows':<Map<String,dynamic>>[]
             });
             (group['_sourceSeasonRows'] as List).add({'season':row,'series':member});
@@ -7109,6 +7111,9 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
       (VodPagePolicy.isPage(url) || ShamTVVideoProviders.detect(url) != null);
 
   final _vodCache = VodPlaybackCache();
+  final Stopwatch _startup=Stopwatch();
+  int _linkMs=0;
+  String _pathLabel='';
   bool _vodAttemptInProgress = false;
   String? _activeVodCacheKey;
   String? _activeVodCacheUrl;
@@ -7161,6 +7166,8 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
           return VodPlaybackLink(url,_headersForServer(null,url));
         },
         open: (candidate,cached) async {
+          _linkMs=_startup.elapsedMilliseconds;
+          _pathLabel=cached?'محفوظ أو مجهّز':'جلب';
           if (!active()) return false;
           try {
             // Stop the previous stream so its position cannot be mistaken
@@ -7271,6 +7278,9 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
       return;
     }
     try {
+      _startup..reset()..start();
+      _linkMs=0;
+      _pathLabel=first==null?'مباشر':'مسبق';
       var raw=url??widget.url;
       _clearActiveVodCache();
       final usesVodCache = _isVodPage(raw) && VodPagePolicy.isPage(raw);
@@ -7324,7 +7334,14 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
       }
       }
       if (!mounted) return;
-      if(widget.contentType!='channel' && mounted)setState(() => opening=false);
+      _startup.stop();
+      if(widget.contentType!='channel' && mounted){
+        setState(() => opening=false);
+        if(AuthService.isAdmin){
+          final total=_startup.elapsedMilliseconds;
+          _message('S'+(currentServerIndex+1).toString()+' • '+_pathLabel+' • الرابط '+_linkMs.toString()+' ملث • بدء الفيديو '+(total-_linkMs).toString()+' ملث');
+        }
+      }
       await _savePreferredServer();
       final prefs = await SharedPreferences.getInstance();
       final savedRate = prefs.getDouble('${_settingsPrefix}_rate') ?? 1.0;
@@ -8587,7 +8604,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
     while (DateTime.now().isBefore(deadline)) {
       if (!mounted) throw StateError('تم إغلاق صفحة المشغل');
       if (player.state.position > Duration.zero) return;
-      await Future.delayed(const Duration(milliseconds: 250));
+      await Future.delayed(const Duration(milliseconds: 60));
     }
     throw TimeoutException('انتهت مهلة انتظار بدء الفيديو');
   }
@@ -10554,6 +10571,44 @@ class _ShamTVServerResolverPageState extends State<ShamTVServerResolverPage> {
   Timer? timeoutTimer;
   String currentUrl = '';
   String get providerName => ShamTVVideoProviders.detect(widget.url) ?? 'مشغّل الفيديو';
+  static final _targets=WatchTargets();
+  static final _reading=<String,Completer<void>>{};
+  late final String _user;
+  Completer<void>? _leader;
+  String _scope='';
+  bool _fromMemory=false;
+  void _releaseReaders(){
+    final leader=_leader;
+    if(leader!=null&&!leader.isCompleted)leader.complete();
+    if(leader!=null&&identical(_reading[_scope],leader))_reading.remove(_scope);
+    _leader=null;
+  }
+  Future<void> _startPage()async{
+    final source=Uri.parse(widget.url);
+    _user=AuthService.isInitialized?(AuthService.client.auth.currentUser?.id??'guest'):'guest';
+    if(MySeed.selector(source).isNotEmpty){
+      _scope=_user+'|'+source.removeFragment().toString();
+      final leader=_reading[_scope];
+      if(leader!=null)await leader.future.timeout(const Duration(seconds:2),onTimeout:(){});
+      if(!mounted)return;
+      final link=_targets.read(_user,source);
+      if(link!=null){
+        final target=source.resolve(link);
+        if(_validPageUrl(target.toString())&&target.scheme=='https'&&target.port==443&&
+           target.host.contains('.')&&InternetAddress.tryParse(target.host)==null&&!MySeed.watchPage(target)){
+          _fromMemory=true;_choiceOpened=true;
+          currentUrl=target.toString();
+          visitedUrls.add(currentUrl);
+          await controller.loadRequest(target,headers:_safeHeaders(referer:source.removeFragment().toString()));
+          return;
+        }
+      }
+      if(!_reading.containsKey(_scope)){
+        final c=Completer<void>();_leader=c;_reading[_scope]=c;
+      }
+    }
+    await controller.loadRequest(source,headers:_safeHeaders());
+  }
   bool _choiceOpened=false;
   bool get internal => VodPagePolicy.isPage(widget.url);
   bool checking = false;
@@ -10716,8 +10771,8 @@ class _ShamTVServerResolverPageState extends State<ShamTVServerResolverPage> {
         onWebResourceError: (error) {
           if (error.isForMainFrame == true) _showFallback('تعذّر تحميل صفحة السيرفر');
         },
-      ))
-      ..loadRequest(Uri.parse(widget.url), headers: _safeHeaders());
+      ));
+    unawaited(_startPage().catchError((Object _)=>_showFallback()));
     timeoutTimer = Timer(Duration(seconds: internal ? 18 : 90), ()=>_showFallback('انتهت مهلة انتظار رابط الفيديو'));
   }
 
@@ -10734,11 +10789,12 @@ class _ShamTVServerResolverPageState extends State<ShamTVServerResolverPage> {
           _showFallback('خيار غير صالح');return;
         }
         final value=await controller.runJavaScriptReturningResult(
-          "JSON.stringify({link:document.querySelector("+jsonEncode(selector)+")?.getAttribute('data-link')||''})");
+          """JSON.stringify(Object.fromEntries(Array.from(document.querySelectorAll('li[data-server][data-qu][data-link]'),e=>['ms-'+e.dataset.qu+'-'+e.dataset.server,e.dataset.link])))""");
         dynamic data=value;
         if(data is String)data=jsonDecode(data);
         if(data is String)data=jsonDecode(data);
-        final link=data is Map ? data['link']?.toString()??'' : '';
+        if(data is Map&&mounted)_targets.record(_user,source,data);
+        final link=_targets.read(_user,source)??'';
         if(!mounted)return;
         if(link.isEmpty){
           if(++scanAttempts<5){
@@ -10746,6 +10802,7 @@ class _ShamTVServerResolverPageState extends State<ShamTVServerResolverPage> {
           }else{_showFallback('خيار المشاهدة غير متاح');}
           return;
         }
+        _releaseReaders();
         final target=current.resolve(link);
         if(!_validPageUrl(target.toString())||target.scheme!='https'||target.port!=443||
            !target.host.contains('.')||InternetAddress.tryParse(target.host)!=null||
@@ -10817,6 +10874,8 @@ class _ShamTVServerResolverPageState extends State<ShamTVServerResolverPage> {
   }
 
   void _showFallback([String reason='لم يظهر رابط فيديو']) {
+    _releaseReaders();
+    if(_fromMemory)_targets.invalidate(_user,Uri.parse(widget.url));
     if (!mounted || fallbackVisible) return;
     if(widget.onPrepared!=null){timeoutTimer?.cancel();widget.onPrepared!({'reason':reason});return;}
     if(internal) {
@@ -10841,6 +10900,7 @@ class _ShamTVServerResolverPageState extends State<ShamTVServerResolverPage> {
 
   @override
   void dispose() {
+    _releaseReaders();
     timeoutTimer?.cancel();
     super.dispose();
   }
