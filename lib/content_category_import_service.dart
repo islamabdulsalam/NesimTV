@@ -15,6 +15,43 @@ class ContentCategoryImportService {
   static const int detailConcurrency = 2;
   static const int maxHtmlBytes = 2 * 1024 * 1024;
 
+
+  /// Loads one public catalogue page without importing individual titles.
+  static Future<({List<Map<String,dynamic>> items,String? next})> browsePage(String rawUrl) async {
+    final uri=_validatedUri(rawUrl);
+    if(!MySeed.site(uri)||!uri.path.startsWith('/category/')){
+      throw const FormatException('أدخل رابط قسم ماي سيد');
+    }
+    final html=await _fetch(uri);
+    return parseBrowsePage(uri,html);
+  }
+
+  static ({List<Map<String,dynamic>> items,String? next}) parseBrowsePage(Uri uri,String html){
+    if(!MySeed.site(uri)||!uri.path.startsWith('/category/'))throw const FormatException('رابط القسم غير صالح');
+    if(ContentPageImportService.isRejectedContentHtml(uri.toString(),html))throw const FormatException('المصدر لم يعرض القسم المطلوب');
+    final items=_extractCards(html,uri,100,browse:true);
+    final next=_findNextPage(html,uri);
+    String section(Uri value)=>value.path.replaceFirst(RegExp(r'/page/\d+/?$'),'/').replaceFirst(RegExp(r'/$'),'');
+    final validNext=next!=null && next!=uri && MySeed.site(next) && section(next)==section(uri);
+    return (items:items,next:validNext?next.toString():null);
+  }
+
+  static String _mySeedPoster(String anchor,Uri base){
+    final image=RegExp(r'<img\b[^>]*>',caseSensitive:false).firstMatch(anchor);
+    final attrs=image==null?<String,String>{}:_attributes(image.group(0)!);
+    final css=RegExp(r'''background-image\s*:\s*url\(\s*["']?([^"')]+)''',caseSensitive:false).firstMatch(anchor)?[1];
+    final candidates=[attrs['data-src'],attrs['data-lazy-src'],attrs['data-original'],attrs['src'],css];
+    for(final value in candidates){
+      final raw=_clean(value);
+      if(raw.isEmpty||raw.startsWith('data:'))continue;
+      try{
+        final imageUri=_validatedUri(base.resolve(raw).toString());
+        if(imageUri.scheme=='https')return imageUri.toString();
+      }catch(_){}
+    }
+    return '';
+  }
+
   static Future<List<Map<String, dynamic>>> scan(
     String rawUrl, {
     int pageLimit = 0,
@@ -259,7 +296,7 @@ class ContentCategoryImportService {
     throw Exception('تعذر قراءة صفحة القسم بعد 3 محاولات: $lastError');
   }
 
-  static List<Map<String, dynamic>> _extractCards(String html, Uri base, int itemLimit) {
+  static List<Map<String, dynamic>> _extractCards(String html, Uri base, int itemLimit,{bool browse=false}) {
     final found = <String, Map<String, dynamic>>{};
     final anchorPattern = RegExp(r'<a\b[^>]*>[\s\S]*?</a>', caseSensitive: false);
     for (final match in anchorPattern.allMatches(html)) {
@@ -274,7 +311,15 @@ class ContentCategoryImportService {
       if(MySeed.site(base)){
         if(!opening.contains('movie__block') || MySeed.kind(resolved).isEmpty) continue;
         final canonical=MySeed.detail(resolved).toString();
-        found[canonical]={'page_url':canonical,'title':MySeed.parts(resolved).last};
+        if(!browse){
+          found[canonical]={'page_url':canonical,'title':MySeed.parts(resolved).last};
+          if(found.length>=itemLimit)break;
+          continue;
+        }
+        final headings=RegExp(r'<h[1-6]\b[^>]*>([\s\S]*?)</h[1-6]>',caseSensitive:false).allMatches(anchor);
+        final heading=headings.isEmpty?null:headings.last;
+        final title=_first(_clean(heading?[1]),_first(_clean(attrs['title']),MySeed.parts(resolved).last.replaceAll('-',' ')));
+        found[canonical]={'page_url':canonical,'title':title,'poster_url':_mySeedPoster(anchor,base),'media_type':MySeed.kind(MySeed.detail(resolved))};
         if(found.length>=itemLimit)break;
         continue;
       }
