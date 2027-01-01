@@ -6,6 +6,35 @@ import '../lib/vod_playback_cache.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  test('detail and play share one request, isolate edits, expire and retry',()async{
+    var time=DateTime.utc(2027);
+    final lists=VodServerLists(clock:()=>time);
+    int calls=0;
+    Future<List<Map<String,dynamic>>> rows()async=>[{'id':++calls}];
+    final both=await Future.wait([lists.get('a',rows),lists.get('a',rows)]);
+    expect(calls,1);
+    both.first.first['id']=99;
+    expect(both.last.first['id'],1);
+    time=time.add(const Duration(seconds:91));
+    expect((await lists.get('a',rows)).first['id'],2);
+    await expectLater(lists.get('b',()async=>throw StateError('fail')),throwsStateError);
+    expect((await lists.get('b',rows)).first['id'],3);
+    lists.clear();
+    expect((await lists.get('a',rows)).first['id'],4);
+  });
+  test('tap reuses a matching pending link and saves only after playback',()async{
+    SharedPreferences.setMockInitialValues({});
+    final cache=VodPlaybackCache();
+    const link=VodPlaybackLink('https://media.example/video.mp4',{});
+    final key=VodPlaybackCache.key('test','movie:42','source');
+    final result=await cache.play(key,active:()=>true,
+      preparing:()=>Future.value(link),
+      resolve:()async=>throw StateError('second resolution'),
+      open:(candidate,cached)async=>candidate.url==link.url);
+    expect(result?.url,link.url);
+    expect((await cache.read(key))?.url,link.url);
+  });
+
   testWidgets('automatic preparation leaves navigation usable without backend', (tester) async {
     var tapped=false;
     await tester.pumpWidget(MaterialApp(

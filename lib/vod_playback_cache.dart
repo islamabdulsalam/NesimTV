@@ -139,6 +139,7 @@ class VodPlaybackCache {
     required bool Function() active,
     bool allowCache = true,
     VodPlaybackLink? prepared,
+    Future<VodPlaybackLink?>? Function()? preparing,
   }) async {
     final previous = allowCache ? ((await read(cacheKey)) ?? prepared) : null;
     if (!active()) return null;
@@ -148,11 +149,47 @@ class VodPlaybackCache {
       await forget(cacheKey,expectedUrl:previous.url);
     }
     if (!active()) return null;
-    final fresh = await resolve();
+    // Reuse the current resolver only on a cache miss. A failed saved link
+    // always gets an independent retry, not the same stale candidate.
+    final pending=previous==null && allowCache ? preparing?.call() : null;
+    final candidate=pending==null ? null : await pending;
+    if(!active())return null;
+    final fresh = candidate ?? await resolve();
     if (fresh == null || !active()) return null;
     final issued = _seconds;
     if (!await open(fresh,false) || !active()) return null;
     if (allowCache) await remember(cacheKey,fresh,issued);
     return fresh;
+  }
+}
+
+// Keep one short-lived list per title on the details screen. A tap while
+// loading joins the same request. Never let player sorting mutate the list.
+class VodServerLists {
+  final _requests=<String,Future<List<Map<String,dynamic>>>>{};
+  final _started=<String,DateTime>{};
+  final DateTime Function() now;
+  VodServerLists({DateTime Function()? clock}):now=clock??DateTime.now;
+  void clear(){_requests.clear();_started.clear();}
+  Future<List<Map<String,dynamic>>> get(String key,
+      Future<List<Map<String,dynamic>>> Function() fetch) async {
+    final start=_started[key];
+    if(start==null || now().difference(start)>=const Duration(seconds:90)){
+      if(_requests.length>=32){
+        final first=_requests.keys.first;
+        _requests.remove(first);_started.remove(first);
+      }
+      _started[key]=now();
+      _requests[key]=Future.sync(fetch);
+    }
+    final pending=_requests[key]!;
+    void discard(){
+      if(identical(_requests[key],pending)){_requests.remove(key);_started.remove(key);}
+    }
+    try{
+      final rows=await pending;
+      if(rows.isEmpty)discard();
+      return rows.map((r)=>Map<String,dynamic>.from(r)).toList();
+    }catch(_){discard();rethrow;}
   }
 }
