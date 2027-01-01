@@ -1,9 +1,25 @@
+import 'package:flutter/material.dart';
+import '../lib/vod_preparation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../lib/vod_playback_cache.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  testWidgets('automatic preparation leaves navigation usable without backend', (tester) async {
+    var tapped=false;
+    await tester.pumpWidget(MaterialApp(
+      builder:(context,child)=>VodAutoHost(child:child!),
+      home:Scaffold(body:TextButton(onPressed:(){tapped=true;},child:const Text('details'))),
+    ));
+    VodPreparation.warm('episode',['one']);
+    await tester.pump();
+    expect(find.text('تجهيز السيرفرات'),findsNothing);
+    await tester.tap(find.text('details'));
+    expect(tapped,isTrue);
+    await tester.pumpWidget(const SizedBox.shrink());
+    expect(tester.takeException(),isNull);
+  });
   const source = 'https://shooof.online/play/demo?serv=1';
   const other = 'https://shooof.online/play/demo?serv=2';
   const good = VodPlaybackLink('https://media.example/a.m3u8',
