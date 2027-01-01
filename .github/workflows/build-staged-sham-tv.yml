@@ -3,7 +3,7 @@ name: Build staged SHAM TV APK (no release)
 on:
   push:
     branches:
-      - work/shamtv-jan02-catalogue-ui-playback-plus
+      - work/shamtv-linked-catalogue-preview-plus
     paths:
       - '.github/workflows/build-staged-sham-tv.yml'
       - 'lib/shamtv_background_import_service.dart'
@@ -65,7 +65,7 @@ jobs:
         run: flutter analyze --no-fatal-warnings --no-fatal-infos
 
       - name: Run import recovery, metadata and navigation tests
-        run: flutter test test/direct_source_regressions_test.dart test/direct_packages_test.dart test/direct_catalogue_test.dart test/engine_settings_test.dart test/myseed_test.dart test/vod_playback_cache_test.dart test/shoof_test.dart test/merged_search_test.dart test/vod_page_policy_test.dart test/dec27_metadata_and_channel_names_test.dart test/live_quick_navigation_test.dart test/import_outcomes_test.dart test/akwam_test.dart
+        run: flutter test test/linked_catalogue_preview_test.dart test/direct_source_regressions_test.dart test/direct_packages_test.dart test/direct_catalogue_test.dart test/engine_settings_test.dart test/myseed_test.dart test/vod_playback_cache_test.dart test/shoof_test.dart test/merged_search_test.dart test/vod_page_policy_test.dart test/dec27_metadata_and_channel_names_test.dart test/live_quick_navigation_test.dart test/import_outcomes_test.dart test/akwam_test.dart
 
       - name: Configure Android release signing
         env:
@@ -97,8 +97,8 @@ jobs:
           case "${GITHUB_REF_NAME}" in
             work/shamtv-dec27-nav-regular)
               APP=SHAM-TV; PACKAGE_ID=com.shamtv.app; BUILD_NUMBER=336 ;;
-            work/shamtv-jan02-catalogue-ui-playback-plus)
-              APP=SHAM-TV-Plus; PACKAGE_ID=com.shamtv.landscape; BUILD_NUMBER=510 ;;
+            work/shamtv-linked-catalogue-preview-plus)
+              APP=SHAM-TV-Plus; PACKAGE_ID=com.shamtv.landscape; BUILD_NUMBER=511 ;;
             *) echo "Refusing to build an unexpected branch"; exit 1 ;;
           esac
           test -n "$VERSION_NAME"

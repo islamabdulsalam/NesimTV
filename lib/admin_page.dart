@@ -1,4 +1,5 @@
 import 'engine_settings.dart';
+import 'linked_catalogue_preview.dart';
 import 'myseed.dart';
 import 'shoof.dart';
 import 'series_metadata_repair.dart';
@@ -6559,6 +6560,8 @@ final result = await showDialog<Map<String, dynamic>>(
           subtitle: 'كل أدوات الاستيراد والمراقبة الحالية دون تغيير وظائفها',
           icon: Icons.cloud_sync_outlined,
           children: [
+            _homeCard(title:'ربط سيرفرات المحتوى الموجود (تجريبي)',subtitle:'مطابقة فهرس مرخّص دون إعادة استيراد أو تعديل قاعدة البيانات',icon:Icons.link,
+              onTap:()=>Navigator.push(context,MaterialPageRoute(builder:(_)=>const LinkedCataloguePreviewPage()))),
             _homeCard(title:'استيراد قوائم YouTube',subtitle:'إضافة كورس كمسلسل أو باقة قنوات',icon:Icons.video_library_outlined,
               onTap:()=>Navigator.push(context,MaterialPageRoute(builder:(_)=>const YoutubePlaylistImportPage()))),
             _homeCard(title:'مصادر Xtream',subtitle:'إدارة الحسابات وجلب الأفلام والمسلسلات والقنوات إلى الباقات',icon:Icons.dns_outlined,
