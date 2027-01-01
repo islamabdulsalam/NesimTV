@@ -536,6 +536,7 @@ Future<List<Map<String,dynamic>>> _existingVodChoices(
   final pages=<String>{};
   void addPage(dynamic value){final p=valueOf(value).trim();if(p.isNotEmpty)pages.add(p);}
   addPage(item['source_page_url']);
+  if(item['_linkedNew']==true){for(final p in (item['_directPages'] as List? ?? const [])){addPage(p);}}
   final ids=<String>{};
   if(type=='movie'){
     ids.add(id);
@@ -552,6 +553,7 @@ Future<List<Map<String,dynamic>>> _existingVodChoices(
       if(valueOf(v).isNotEmpty)ids.add(valueOf(v));
     }
     for(final p in (item['_previewEpisodePages'] as List? ?? const [])){addPage(p);}
+    for(final p in (item['_directPages'] as List? ?? const [])){addPage(p);}
   }
   List<Map<String,dynamic>> fresh=[];
   try{
@@ -562,6 +564,7 @@ Future<List<Map<String,dynamic>>> _existingVodChoices(
   // Successful direct discovery is authoritative; do not mix old rotations
   // with a new provider list, or touch Supabase playback storage.
   if(fresh.isNotEmpty)return fresh;
+  if(item['_linkedOnly']==true||id.startsWith('linked-episode:')||item['_linkedNew']==true)return [];
   final saved=<Map<String,dynamic>>[];
   final fetch=fallback??((String target)=>SupabaseService.getPlaybackServers(contentType:type,contentId:target));
   try{saved.addAll(await fetch(id));}catch(_){}
@@ -1242,6 +1245,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         builder: (_) => DetailsPage(
           item: item,
           isSeries: isSeries,
+          directTrial:item['_linkedNew']==true,
         ),
       ),
     );
@@ -1819,6 +1823,8 @@ class PackageCatalogPage extends StatefulWidget {
 
 class _PackageCatalogPageState extends State<PackageCatalogPage> {
   Map<String,List<String>> _directSources={};
+  Map<String,List<Map<String,dynamic>>> _linkedExtras={};
+  bool _refreshingLinked=false;
   bool get _directSelected=>_directSources[selectedPackageId]?.isNotEmpty==true;
   String get themeSection => widget.contentType == 'movie'
       ? 'movies'
@@ -1993,7 +1999,7 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
         }
         final grouped = await SupabaseService.groupForSearch(rows, widget.contentType);
         grouped.sort((a, b) => _seriesDisplayDate(b).compareTo(_seriesDisplayDate(a)));
-        allCatalogItems = grouped;
+        allCatalogItems = [...grouped,...await PackageSourceLinks.instance.allExtraCards(widget.contentType,existing:grouped)];
         _allCatalogItemsLoaded = true;
       } catch (_) {
         // Search can still use the items already loaded in package batches.
@@ -2118,6 +2124,7 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
       }
       final loadedPackages = await loadOrderedPackages(widget.contentType);
       final directSources=await DirectPackageSettings.load();
+      final linkedExtras=await PackageSourceLinks.instance.extraCards(loadedPackages,widget.contentType);
       final nextContents = <String, List<Map<String, dynamic>>>{};
       final nextOffsets = <String, int>{};
       final nextHasMore = <String, bool>{};
@@ -2137,6 +2144,7 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
       setState(() {
         packages = loadedPackages;
         _directSources=directSources;
+        _linkedExtras=linkedExtras;
         packageContents..clear()..addAll(nextContents);
         _packageOffsets..clear()..addAll(nextOffsets);
         _packageHasMore..clear()..addAll(nextHasMore);
@@ -2146,6 +2154,7 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
         }
         _allCatalogItemsLoaded = false;
       });
+      if(selectedPackageId!=null)unawaited(_refreshLinkedPackage(selectedPackageId!));
       if (_searchFocused || _searchQuery.isNotEmpty || _selectedSearchCategory != null) {
         unawaited(() async {
           final pendingSearch = _searchCatalogFuture;
@@ -2201,11 +2210,31 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
     })).toList();
   }
 
+  List<Map<String,dynamic>> _extraFor(String? id)=>PackageCatalogueUnion.filterExistingCards(
+    _linkedExtras[id]??const [],packageContents[id]??const [],widget.contentType);
+  List<Map<String,dynamic>> _displayPackage(String? id)=>[..._extraFor(id),...?packageContents[id]];
+  int _displayTotal(String? id,int fallback)=>(_packageTotals[id]??packageContents[id]?.length??fallback)+_extraFor(id).length;
+  Future<void> _refreshLinkedPackage(String id)async{
+    final package=packages.firstWhere((p)=>valueOf(p['id'])==id,orElse:()=> <String,dynamic>{});
+    if(package.isEmpty||_refreshingLinked)return;
+    _refreshingLinked=true;
+    try{
+      final changed=await PackageSourceLinks.instance.refreshIfDue(id,widget.contentType,valueOf(package['name']));
+      if(!mounted||!changed)return;
+      final extras=await PackageSourceLinks.instance.extraCards(packages,widget.contentType);
+      if(!mounted)return;
+      setState((){_linkedExtras=extras;_allCatalogItemsLoaded=false;});
+      if(_searchFocused||_searchQuery.trim().isNotEmpty)unawaited(_loadAllCatalogItemsForSearch());
+    }finally{
+      _refreshingLinked=false;
+      if(mounted&&selectedPackageId!=null&&selectedPackageId!=id)unawaited(_refreshLinkedPackage(selectedPackageId!));
+    }
+  }
   List<Map<String, dynamic>> get selectedItems {
     if (_searchQuery.trim().isNotEmpty || _selectedSearchCategory != null) {
       return _filterCatalogItems(allCatalogItems);
     }
-    return selectedPackageId == null ? [] : _filterCatalogItems(packageContents[selectedPackageId!] ?? []);
+    return selectedPackageId == null ? [] : _filterCatalogItems(_displayPackage(selectedPackageId));
   }
 
   void _openPackage(String id) {
@@ -2213,6 +2242,7 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
       selectedPackageId = id;
       sidebarOpen = false;
     });
+    unawaited(_refreshLinkedPackage(id));
   }
 
   Widget _poster(Map<String, dynamic> item, {double width = 66}) {
@@ -2248,7 +2278,7 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
 
   Widget _packageShelf(Map<String, dynamic> package, double cardWidth) {
     final id = package['id'].toString();
-    final contents = _filterCatalogItems(packageContents[id] ?? []);
+    final contents = _filterCatalogItems(_displayPackage(id));
     final name = package['name']?.toString() ?? 'باقة';
 
     return Padding(
@@ -2271,7 +2301,7 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
                 ),
               ),
               Text(
-                '${_packageTotals[id] ?? contents.length} ${appText('عنصر', 'items', 'içerik')}',
+                '${_displayTotal(id,contents.length)} ${appText('عنصر', 'items', 'içerik')}',
                 style: TextStyle(color: sectionSecondaryText, fontSize: 10),
               ),
               TextButton(
@@ -2529,7 +2559,7 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
                 ),
               ),
               Text(
-                '${_packageTotals[selectedPackageId] ?? contents.length}',
+                '${_displayTotal(selectedPackageId,contents.length)}',
                 style: TextStyle(color: sectionSecondaryText, fontSize: 12),
               ),
             ],
@@ -3876,7 +3906,8 @@ class _FavoritesPageState extends State<FavoritesPage> {
             trailing: IconButton(icon: Icon(Icons.favorite, color: gold), tooltip: 'إزالة من المفضلة',
               onPressed: () async => ShamTVLocalStore.removeFavorite(record['contentType'].toString(), record['contentId'].toString())),
             onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => DetailsPage(
-              item: item, isSeries: record['isSeries'] == true, isChannel: record['isChannel'] == true))),
+              item: item, isSeries: record['isSeries'] == true, isChannel: record['isChannel'] == true,
+              directTrial:item['_linkedNew']==true))),
           ));
         });
       }),
@@ -4204,6 +4235,8 @@ class _DetailsPageState extends State<DetailsPage> with WidgetsBindingObserver {
   final Map<String, List<Map<String, dynamic>>> _episodesBySeason = {};
   final Set<String> _loadingEpisodeSeasons = {};
   final Map<String, String> _episodeSeasonErrors = {};
+  Map<int,List<Map<String,dynamic>>> _linkedEpisodeRows={};
+  int _seasonGeneration=0;
 
   final _directLoads=<String,Future<List<Map<String,dynamic>>>>{};
   final _directReadAt=<String,DateTime>{};
@@ -4306,7 +4339,8 @@ class _DetailsPageState extends State<DetailsPage> with WidgetsBindingObserver {
           final e=grouped.putIfAbsent(season,()=>{}).putIfAbsent(episode,()=> {
             'id':valueOf(widget.item['id'])+'#'+season.toString()+'/'+episode.toString(),
             'episode_number':episode,'title':'الحلقة '+episode.toString(),
-            'source_page_url':page,'_directPages':<String>[],
+            'source_page_url':page,'_directPages':<String>[],'_linkedOnly':widget.item['_linkedNew']==true,
+            '_previewSeasonNumber':season,
           });
           final urls=e['_directPages'] as List<String>;
           if(!urls.contains(page))urls.add(page);
@@ -4338,7 +4372,7 @@ class _DetailsPageState extends State<DetailsPage> with WidgetsBindingObserver {
       }
     }
   }
-  Future<void> _playDirect(String type,String contentId,String title)async{
+  Future<void> _playDirect(String type,String contentId,String title,{List<Map<String,dynamic>> episodeQueue=const [],int episodeIndex=-1})async{
     if(_directOpening||!mounted)return;
     setState(()=>_directOpening=true);
     try{
@@ -4356,7 +4390,7 @@ class _DetailsPageState extends State<DetailsPage> with WidgetsBindingObserver {
       if(_waiting!=null&&!VodPreparation.resolving.containsKey(key))setState(_endProbe);
       await Navigator.push(context,MaterialPageRoute(builder:(_)=>ShamTVPlayerPage(
         firstServer:warm,url:url,title:title,servers:rows,initialServerIndex:selected,
-        contentType:type,contentId:contentId,directTrial:true,
+        contentType:type,contentId:contentId,directTrial:true,episodeQueue:episodeQueue,episodeIndex:episodeIndex,
       )));
     }catch(_){
       if(mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('تعذّر تجهيز التشغيل. حاول مرة أخرى.')));
@@ -4374,6 +4408,45 @@ class _DetailsPageState extends State<DetailsPage> with WidgetsBindingObserver {
   Future<List<Map<String,dynamic>>> _servers(String type,String id){
     if(widget.directTrial)return _directRows(type,id);
     return _lists.get('$_owner:$type:$id',()=>SupabaseService.getPlaybackServers(contentType:type,contentId:id));
+  }
+  List<String> _workSeriesIds(){
+    final primary=DirectCatalogueMerge.edition(widget.item);
+    final ids=<String>{valueOf(widget.item['id']),
+      for(final row in (widget.item['_similarGroupMembers'] as List? ?? const []).whereType<Map>())
+        if(DirectCatalogueMerge.edition(row)==primary)valueOf(row['id'])}..removeWhere((id)=>id.isEmpty);
+    return ids.toList();
+  }
+  List<Map<String,dynamic>> _unionSeason(List<Map<String,dynamic>> rows,Map<String,dynamic> season){
+    final n=int.tryParse(valueOf(season['season_number']));
+    if(n==null||n<1||!_linkedEpisodeRows.containsKey(n))return rows;
+    return PackageCatalogueUnion.mergeEpisodes(rows,_linkedEpisodeRows[n]!,valueOf(widget.item['id']),n,_workSeriesIds());
+  }
+  Future<void> _augmentSeasons(Future<Map<int,List<Map<String,dynamic>>>> future,int generation)async{
+    try{
+      final received=await future;
+      if(!mounted||generation!=_seasonGeneration||received.isEmpty)return;
+      _linkedEpisodeRows=received;
+      final loaded=List<Map<String,dynamic>>.of(seasons);
+      final known=loaded.map((s)=>int.tryParse(valueOf(s['season_number']))).toSet();
+      for(final n in received.keys){
+        if(known.add(n))loaded.add({'id':'linked-season:$n','season_number':n,'name':'الموسم $n','_linkedOnly':true});
+      }
+      loaded.sort((a,b)=>(int.tryParse(valueOf(a['season_number']))??999999).compareTo(int.tryParse(valueOf(b['season_number']))??999999));
+      for(final season in loaded){
+        final id=valueOf(season['id']);
+        if(_episodesBySeason.containsKey(id)||season['_linkedOnly']==true){
+          _episodesBySeason[id]=_unionSeason(_episodesBySeason[id]??[],season);
+        }
+      }
+      final selected=selectedSeasonId;
+      setState((){
+        seasons=loaded;
+        selectedSeasonId=selected??(loaded.isEmpty?null:valueOf(loaded.first['id']));
+        if(seasons.isNotEmpty){seasonsError=null;seasonsLoading=false;}
+      });
+      // The user's selected season remains selected when new metadata arrives.
+      if(selected==null&&loaded.isNotEmpty)await _loadEpisodesForSeason(loaded.first);
+    }catch(_){/* Stored seasons remain available. */}
   }
   List<String> _seriesLinkIds(Map<String,dynamic> episode){
     final source=episode['_sourceSeries'];
@@ -4530,8 +4603,8 @@ class _DetailsPageState extends State<DetailsPage> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    if(!widget.directTrial)_loadFavoriteState();
-    else unawaited(_loadDirectMetadata());
+    _loadFavoriteState();
+    if(widget.directTrial)unawaited(_loadDirectMetadata());
     if(!widget.isChannel && !widget.isSeries){
       WidgetsBinding.instance.addPostFrameCallback((_){
         if(mounted)_warmDetails();
@@ -4640,6 +4713,9 @@ class _DetailsPageState extends State<DetailsPage> with WidgetsBindingObserver {
   Future<void> _loadSeasons() async {
     setState(() { seasonsLoading=true; seasonsError=null; });
     if(widget.directTrial){await _loadDirectSeasons();return;}
+    final generation=++_seasonGeneration;
+    _linkedEpisodeRows={};
+    final linked=PackageSourceLinks.instance.linkedEpisodes(_workSeriesIds()).catchError((Object _)=><int,List<Map<String,dynamic>>>{});
     try {
       final loaded=<Map<String,dynamic>>[];
       if(widget.item['_isSimilarGroup']==true && widget.item['_similarGroupType']?.toString()=='series'){
@@ -4704,9 +4780,11 @@ class _DetailsPageState extends State<DetailsPage> with WidgetsBindingObserver {
       }
       if(!mounted)return;
       setState(() { seasons=loaded;seasonsLoading=false;selectedSeasonId=loaded.isNotEmpty?loaded.first['id']?.toString():null; });
+      unawaited(_augmentSeasons(linked,generation));
       if(loaded.isNotEmpty)await _loadEpisodesForSeason(loaded.first);
     }catch(e){
       if(!mounted)return;setState(() { seasonsError=e.toString(); });
+      unawaited(_augmentSeasons(linked,generation));
     }finally{if(mounted)setState(() { seasonsLoading=false; });}
   }
 
@@ -4729,7 +4807,7 @@ class _DetailsPageState extends State<DetailsPage> with WidgetsBindingObserver {
           final episodes=await SupabaseService.getEpisodes(sourceId);
           for(final episode in episodes){rows.add({...episode,'_sourceSeries':sourceSeries,'_sourceSeasonId':sourceId});}
         }
-      }else{rows.addAll(await SupabaseService.getEpisodes(id));}
+      }else if(season['_linkedOnly']!=true){rows.addAll(await SupabaseService.getEpisodes(id));}
       final visible = visibleSeasonEpisodes(rows, mergeEqualNumbers: sources.isNotEmpty);
       final rawById={for(final row in rows)valueOf(row['id']):row};
       for(final episode in visible){
@@ -4745,11 +4823,11 @@ class _DetailsPageState extends State<DetailsPage> with WidgetsBindingObserver {
           ids.addAll(_seriesLinkIds(raw));
           pages.add(valueOf(raw['source_page_url']));
         }
-        episode['_previewSeriesIds']=ids.where((v)=>v.isNotEmpty).toList();
+        episode['_previewSeriesIds']={...ids,..._workSeriesIds()}.where((v)=>v.isNotEmpty).toList();
         episode['_previewEpisodePages']=pages.where((v)=>v.isNotEmpty).toList();
         episode['_previewSeasonNumber']=season['season_number'];
       }
-      if(!mounted)return;setState(() { _episodesBySeason[id]=visible; });
+      if(!mounted)return;setState(() { _episodesBySeason[id]=_unionSeason(visible,season); });
       if(selectedSeasonId==id)_warmSeason();
     }catch(e){
       if(!mounted)return;setState(() { _episodeSeasonErrors[id]=e.toString(); });
@@ -4774,7 +4852,7 @@ class _DetailsPageState extends State<DetailsPage> with WidgetsBindingObserver {
       episodeRecord['title'],
       'الحلقة ${episodeRecord['episode_number'] ?? index + 1}',
     );
-    if(widget.directTrial){await _playDirect('episode',valueOf(episode['id']),episodeTitle);return;}
+    if(widget.directTrial){await _playDirect('episode',valueOf(episode['id']),episodeTitle,episodeQueue:episodes,episodeIndex:index);return;}
     unawaited(saveWatchRecord(
       contentType: 'episode',
       item: episodeRecord,
@@ -11775,7 +11853,11 @@ class ShamTVSearch extends SearchDelegate {
     final movieResults = await SupabaseService.getMovies();
     final seriesResults = await SupabaseService.getSeries();
 
+    final extraMovies=await PackageSourceLinks.instance.allExtraCards('movie',existing:movieResults);
+    final extraSeries=await PackageSourceLinks.instance.allExtraCards('series',existing:seriesResults);
     final allResults = [
+      ...extraMovies.map((item)=>{...item,'_isSeries':false}),
+      ...extraSeries.map((item)=>{...item,'_isSeries':true}),
       ...movieResults.map((item) => {...item, '_isSeries': false}),
       ...seriesResults.map((item) => {...item, '_isSeries': true}),
     ];
@@ -11992,6 +12074,7 @@ class ShamTVSearch extends SearchDelegate {
                     builder: (_) => DetailsPage(
                       item: item,
                       isSeries: isSeries,
+                      directTrial:item['_linkedNew']==true,
                     ),
                   ),
                 );

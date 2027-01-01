@@ -53,6 +53,7 @@ class _PackageSourceLinkingPageState extends State<PackageSourceLinkingPage>{
     return e=='sub'||e=='dub'?e:'auto';
   }
   int count(Map config)=>config['matches'] is Map?(config['matches'] as Map).length:0;
+  int extras(Map config)=>config['extra'] is List?(config['extra'] as List).length:0;
   String label(String? e)=>e=='dub'?'مدبلج':e=='sub'?'مترجم':'حسب العنوان';
   @override
   void initState(){super.initState();if(hint!='auto')edition=hint;unawaited(_load());}
@@ -92,7 +93,6 @@ class _PackageSourceLinkingPageState extends State<PackageSourceLinkingPage>{
     try{
       final local=await PackageSourceLinks.packageItems(widget.id,widget.type);
       if(!active())return;
-      if(local.isEmpty){setState(()=>status='لا يوجد محتوى محفوظ في هذه الباقة.');return;}
       for(var i=0;i<configs.length;i++){
         if(!active())break;
         final cfg=configs[i];
@@ -105,8 +105,9 @@ class _PackageSourceLinkingPageState extends State<PackageSourceLinkingPage>{
           if(!active())break;
           final old=Map<String,dynamic>.from(cfg);
           // Empty or partial responses must not silently remove previous links.
-          if(result.matches.isEmpty&&count(cfg)>0){failed++;continue;}
+          if(result.matches.isEmpty&&result.extra.isEmpty&&(count(cfg)>0||extras(cfg)>0)){failed++;continue;}
           cfg['matches']=result.matches;
+          cfg['extra']=result.extra;
           cfg['pages']=result.pages;
           cfg['cards']=result.cards;
           cfg['scanned_at']=DateTime.now().toIso8601String();
@@ -114,7 +115,8 @@ class _PackageSourceLinkingPageState extends State<PackageSourceLinkingPage>{
         }catch(_){if(active())failed++;}
       }
       final unique=<String>{for(final cfg in configs)if(cfg['matches'] is Map)...(cfg['matches'] as Map).keys.map((k)=>k.toString())};
-      if(mounted)setState(()=>status='تم ربط ${unique.length} من ${local.length} عمل • أقسام مكتملة: $completed • تعذر: $failed${cancelled?' • توقف الفحص مع الاحتفاظ بالجاهز':''}');
+      final cards=await PackageSourceLinks.instance.extraCards([{'id':widget.id}],widget.type);
+      if(mounted)setState(()=>status='تم ربط ${unique.length} من ${local.length} عمل • عناوين إضافية: ${cards[widget.id]?.length??0} • أقسام مكتملة: $completed • تعذر: $failed${cancelled?' • توقف الفحص مع الاحتفاظ بالجاهز':''}');
     }catch(_){if(mounted)setState(()=>status='تعذر قراءة الباقة؛ لم تتغير المطابقات السابقة.');}
     finally{if(mounted)setState(()=>busy=false);}
   }
@@ -124,12 +126,12 @@ class _PackageSourceLinkingPageState extends State<PackageSourceLinkingPage>{
   Widget build(BuildContext context)=>Scaffold(
     appBar:AppBar(title:Text('ربط المصادر — ${widget.name}')),
     body:loading?const Center(child:CircularProgressIndicator()):ListView(padding:const EdgeInsets.all(16),children:[
-      const Text('أضف أقساماً من المصادر المصرّح بها. تُطابق العناوين داخل هذه الباقة فقط، دون إعادة الاستيراد أو تخزين روابط الفيديو.'),
+      const Text('أضف أقساماً من المصادر المصرّح بها. تُطابق العناوين والمواسم داخل الباقة، وتظهر الأعمال الجديدة والحلقات الناقصة دون إعادة الاستيراد أو تخزين روابط الفيديو.'),
       const SizedBox(height:12),
       Text('نسخة الباقة: ${label(hint)}'),
       for(var i=0;i<configs.length;i++)Card(child:ListTile(
         title:Text(configs[i]['url'].toString(),textDirection:TextDirection.ltr,maxLines:3,overflow:TextOverflow.ellipsis),
-        subtitle:Text('${label(configs[i]['edition']?.toString())} • مرتبط: ${count(configs[i])}'),
+        subtitle:Text('${label(configs[i]['edition']?.toString())} • مرتبط: ${count(configs[i])} • إضافي: ${extras(configs[i])}'),
         trailing:IconButton(onPressed:busy?null:()=>_remove(i),icon:const Icon(Icons.delete_outline)))),
       const SizedBox(height:10),
       TextField(controller:input,enabled:!busy,keyboardType:TextInputType.url,textDirection:TextDirection.ltr,
@@ -142,11 +144,11 @@ class _PackageSourceLinkingPageState extends State<PackageSourceLinkingPage>{
       const SizedBox(height:10),
       OutlinedButton.icon(onPressed:busy?null:_add,icon:const Icon(Icons.add),label:const Text('إضافة قسم')),
       const SizedBox(height:8),
-      FilledButton.icon(onPressed:busy?null:_run,icon:const Icon(Icons.link),label:const Text('فحص وربط المحتوى الموجود')),
+      FilledButton.icon(onPressed:busy?null:_run,icon:const Icon(Icons.link),label:const Text('فحص وربط وتحديث الباقة')),
       if(busy)...[const SizedBox(height:10),const LinearProgressIndicator(),
         TextButton(onPressed:()=>setState(()=>cancelled=true),child:const Text('إيقاف والاحتفاظ بالجاهز'))],
       const SizedBox(height:12),Text(status),
       const SizedBox(height:12),
-      const Text('هذه النسخة تحفظ ارتباطات الصفحات على جهاز التجربة فقط. لا تغيّر المحتوى والباقات أو بيانات Supabase.'),
+      const Text('هذه النسخة تحفظ فهرس العناوين والصفحات على جهاز التجربة فقط، وتحدّثه في الخلفية عند فتح الباقة. لا تغيّر سجلات Supabase.'),
     ]));
 }
