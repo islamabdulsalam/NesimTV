@@ -1,5 +1,6 @@
 import 'live_request_parser.dart';
 import 'direct_packages.dart';
+import 'package_source_linking_page.dart';
 import 'live_audio_url.dart';
 import 'catalogue_order.dart';
 import 'live_name_format.dart';
@@ -743,6 +744,13 @@ class _AdminPackagesPageState extends State<AdminPackagesPage> {
                               subtitle: Text('الترتيب: ${index + 1}',
                                   style: TextStyle(color: AppTheme.secondaryText)),
                               trailing: Wrap(children: [
+                                if(widget.contentType!='channel')
+                                  IconButton(
+                                    tooltip:'ربط مصادر بالمحتوى الموجود',
+                                    onPressed:()=>Navigator.push(context,MaterialPageRoute(builder:(_)=>PackageSourceLinkingPage(
+                                      id:item['id'].toString(),name:item['name'].toString(),type:widget.contentType))),
+                                    icon:Icon(Icons.hub_outlined,color:packageGold),
+                                  ),
                                 if(widget.contentType!='channel')
                                   IconButton(
                                     tooltip:'روابط الأقسام المباشرة',
