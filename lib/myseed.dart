@@ -102,14 +102,14 @@ class MySeed {
     if(!watchPage(u))return '';
     final m=RegExp(r'^ms-(\d{1,4})-(\d{1,4})$').firstMatch(u.fragment);
     if(m==null)return '';
-    return 'li[data-server="'+m[2]!+'"][data-qu="'+m[1]!+'"][data-link]';
+    return '[data-server="'+m[2]!+'"][data-qu="'+m[1]!+'"][data-link]';
   }
   static List<Map<String,dynamic>> choices(Uri page,String html){
     if(!watchPage(page))return [];
     final seen=<String>{}, keys=<String>{};
     final out=<Map<String,dynamic>>[];
     final attrs=RegExp(r'''(?:^|\s)(data-(?:server|qu|link))\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))''',caseSensitive:false);
-    for(final match in RegExp(r'<li\b([^>]*)>',caseSensitive:false).allMatches(html)){
+    for(final match in RegExp(r'<(?:li|button|a|div)\b([^>]*)>',caseSensitive:false).allMatches(html)){
       final a={for(final x in attrs.allMatches(match[1]!))x[1]!.toLowerCase():(x[2]??x[3]??x[4]??'').trim()};
       final id=a['data-server']??'', q=a['data-qu']??'', link=a['data-link']??'';
       if(!RegExp(r'^\d{1,4}$').hasMatch(id)||!RegExp(r'^\d{1,4}$').hasMatch(q)||
@@ -119,15 +119,24 @@ class MySeed {
       final absolute=page.resolveUri(target);
       if(absolute.scheme!='https'||absolute.host.isEmpty)continue;
       final key='ms-$q-$id';
-      if(keys.contains(key)||!seen.add(absolute.toString()))continue;
+      if(keys.contains(key))continue;
+      final tail=html.substring(match.end,(match.end+1200).clamp(0,html.length).toInt());
+      final block=RegExp(r'^([\s\S]*?)</(?:li|button|a|div)>',caseSensitive:false).firstMatch(tail)?[1]??'';
+      final visible=block.replaceAll(RegExp(r'<[^>]+>'),' ').replaceAll(RegExp(r'\s+'),' ').trim();
+      // Distinct, explicitly labelled source buttons may point at the same
+      // site's wrapper. Suppress ordinary duplicate markup but retain the
+      // real named choices.
+      final hasVisibleLabel=visible.isNotEmpty&&!RegExp(r'^S\d+$',caseSensitive:false).hasMatch(visible);
+      if(!seen.add(absolute.toString())&&!hasVisibleLabel)continue;
       keys.add(key);
-      final tail=html.substring(match.end);
-      final visible=RegExp(r'^([^<]{1,48})\s*</li>',caseSensitive:false).firstMatch(tail)?[1];
       final label=RegExp(r'''(?:^|\s)(?:data-name|data-title|title|aria-label)\s*=\s*["']([^"']+)["']''',caseSensitive:false).firstMatch(match[1]!)?[1];
-      final provider=StreamSourceDetector.explicitSourceName(label)??
+      final publicLabel=[label??'',visible].join(' ');
+      final isDirect=RegExp(r'مباشر|(?:^|\s)direct(?:\s|$)',caseSensitive:false).hasMatch(publicLabel);
+      final provider=isDirect?'سيرفر مباشر':StreamSourceDetector.explicitSourceName(label)??
         StreamSourceDetector.actualProvider(absolute.toString())??StreamSourceDetector.explicitSourceName(visible);
       out.add({'url':page.replace(fragment:key).toString(),'name':'S'+(out.length+1).toString(),
-        if(provider!=null)'provider_name':provider});
+        'quality':q,if(provider!=null)'provider_name':provider,
+        if(absolute.host!=page.host)'provider_host':absolute.host});
     }
     return out;
   }

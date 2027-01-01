@@ -3,12 +3,12 @@ import 'vod_page_policy.dart';
 
 class Shoof {
   static bool site(Uri? u) => u != null && u.scheme == 'https' &&
-      u.host == 'shooflive.vip' && u.port == 443 && u.userInfo.isEmpty;
+      const {'shooflive.vip','shooflive.cloud'}.contains(u.host) && u.port == 443 && u.userInfo.isEmpty;
   static String kind(Uri u) {
     if (!site(u)) return '';
     final p = u.pathSegments.where((v)=>v.isNotEmpty).toList();
     if (p.length != 2 || p.last.contains('/')) return '';
-    return const {'series':'series','movies':'movie','episode':'episode'}[p.first] ?? '';
+    return const {'series':'series','movies':'movie','movie':'movie','episode':'episode'}[p.first] ?? '';
   }
 
   static String clean(String s) => normalizeSeasonWords(s.toLowerCase())
@@ -81,38 +81,93 @@ class Shoof {
     return rows;
   }
 
-  static List<Map<String,dynamic>> providers(String html) {
-    final found=<String>{};
-    final pattern=RegExp(r'''https://shooof\.online/(?:play|albaplayer)/[^\s"'<>\\]+''');
-    for(final m in pattern.allMatches(html.replaceAll(r'\/','/').replaceAll('&amp;','&'))){
-      final u=Uri.tryParse(m[0]!);
-      if(u!=null && u.port==443 && VodPagePolicy.isPage(u.toString())) {
-        found.add(u.removeFragment().toString());
+  static const _serverNames={'cdnplus':'Cdnplus','anafast':'AnaFast','mp4plus':'MP4Plus','vidspeed':'VidSpeed','voe':'Voe'};
+  static String? _providerLabel(String text){
+    final normalized=text.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'),'');
+    for(final name in _serverNames.entries){
+      if(normalized.contains(name.key))return name.value;
+    }
+    return null;
+  }
+  static Map<String,String> _attrs(String tag){
+    final out=<String,String>{};
+    for(final m in RegExp(r'''([a-zA-Z_:][-a-zA-Z0-9_:.]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))''').allMatches(tag)){
+      out[m[1]!.toLowerCase()]=(m[2]??m[3]??m[4]??'').replaceAll('&amp;','&');
+    }
+    return out;
+  }
+
+  /// Only declared playback options, not social sharing, ads or trailers.
+  /// The visible source labels are kept; numeric IDs are never guessed.
+  static List<Map<String,dynamic>> providers(String html,{Uri? base}){
+    final rows=<String,Map<String,dynamic>>{};
+    final controls=RegExp(r'<(a|button|li|iframe)\b[^>]*>',caseSensitive:false);
+    for(final match in controls.allMatches(html)){
+      final opening=match.group(0)!;
+      final attrs=_attrs(opening);
+      final tail=html.substring(match.end,(match.end+1000).clamp(0,html.length).toInt());
+      final end=RegExp('</'+match.group(1)!+'>',caseSensitive:false).firstMatch(tail);
+      final inner=end==null?'':tail.substring(0,end.start);
+      final text=inner.replaceAll(RegExp(r'<[^>]+>'),' ').trim();
+      final label=_providerLabel([attrs['title'],attrs['aria-label'],attrs['data-name'],attrs['data-title'],text].whereType<String>().join(' '));
+      for(final k in ['href','src','data-url','data-src','data-link','data-embed','data-href']){
+        final raw=attrs[k]?.trim()??'';
+        if(raw.isEmpty||raw.startsWith('#')||raw.startsWith('javascript:'))continue;
+        final candidate=Uri.tryParse(raw);
+        final u=candidate==null?null:base?.resolveUri(candidate)??candidate;
+        if(u==null||u.scheme!='https'||u.port!=443||u.userInfo.isNotEmpty||u.host.isEmpty)continue;
+        final host=u.host.toLowerCase();
+        if(RegExp(r'(^|\.)(x\.com|twitter\.com|facebook\.com|t\.me|youtube\.com|youtu\.be|instagram\.com)$').hasMatch(host)||
+            RegExp(r'/(download|share|trailer)(/|$)',caseSensitive:false).hasMatch(u.path))continue;
+        final stable=VodPagePolicy.isPage(u.toString())&&
+          (host=='shooof.online'||u.queryParameters.containsKey('serv'));
+        // New providers are accepted only as a real, public labelled player
+        // choice. The website's navigation/control URL is preserved unchanged.
+        final labelled=label!=null&&
+          ((host=='shooof.online'&&(u.path.startsWith('/play/')||u.path.startsWith('/albaplayer/')))||
+            (site(u)&&u.queryParameters.containsKey('serv')&&u.path.contains('/servers'))||
+            (!site(u)&&u.path.isNotEmpty&&u.path!='/'));
+        if(!stable&&!labelled)continue;
+        final url=u.removeFragment().toString();
+        final old=rows[url];
+        if(old==null||label!=null&&old['provider_name']==null){
+          rows[url]={'url':url,'kind':'player_page',if(label!=null)'provider_name':label,if(label!=null)'name':label};
+        }
       }
     }
-    final players=found.where((v)=>Uri.parse(v).path.startsWith('/play/')).toList();
-    return [for(final url in (players.isEmpty ? found.toList() : players)) {'url':url}];
-  }
-  static Future<List<Map<String,dynamic>>> servers(Uri detail,String html,Future<String> Function(Uri) read) async {
-    var sources=providers(html);
-    if(sources.isEmpty) {
-      final page = Uri.https(detail.host,'/'+detail.pathSegments.take(2).join('/')+'/servers/');
-      sources=providers(await read(page));
+    final values=rows.values.toList();
+    final labelled=values.where((r)=>r['provider_name']!=null).toList();
+    if(labelled.isNotEmpty){
+      return [
+        ...labelled.where((r)=>r['provider_name']=='Cdnplus'),
+        ...labelled.where((r)=>r['provider_name']!='Cdnplus'),
+        ...values.where((r)=>r['provider_name']==null&&Uri.parse(r['url']).queryParameters.containsKey('serv'))
+      ];
     }
-    final outer=sources.where((v)=>Uri.parse(v['url']).path.startsWith('/albaplayer/')).toList();
-    if(sources.length==1 && (outer.isNotEmpty || !Uri.parse(sources.first['url']).queryParameters.containsKey('serv'))){
-      try {
-        final base=Uri.parse(sources.single['url']);
-        final body=await read(base);
-        final nested=providers(body);
-        final relative=RegExp(r'''(?:href|data-url|data-src)\s*=\s*["']([^"']*\?serv=\d+)["']''');
-        for(final m in relative.allMatches(body)){
-          final u=base.resolve(m[1]!);
-          if(u.host=='shooof.online' && u.path.startsWith('/play/') && VodPagePolicy.isPage(u.toString()) &&
-              !nested.any((r)=>r['url']==u.toString())) nested.add({'url':u.toString()});
-        }
-        if(nested.any((v)=>Uri.parse(v['url']).path.startsWith('/play/'))) return nested;
-      } catch (_) { /* Keep the public embed if it cannot be expanded. */ }
+    final players=values.where((r)=>Uri.parse(r['url']).path.startsWith('/play/')).toList();
+    return players.isEmpty?values:players;
+  }
+
+  static Future<List<Map<String,dynamic>>> servers(Uri detail,String html,Future<String> Function(Uri) read) async {
+    var sources=providers(html,base:detail);
+    final page=Uri.https(detail.host,'/'+detail.pathSegments.take(2).join('/')+'/servers/');
+    // Prefer the actual watch page. The detail page may contain only an
+    // unlabelled embed or a trailer.
+    if(sources.isEmpty||sources.every((r)=>r['provider_name']==null)){
+      try{
+        final siteSources=providers(await read(page),base:page);
+        if(siteSources.isNotEmpty)sources=siteSources;
+      }catch(_){}
+    }
+    if(sources.length==1 && sources.first['provider_name']==null){
+      final base=Uri.parse(sources.single['url']);
+      if(base.host=='shooof.online'&&
+          (base.path.startsWith('/albaplayer/')||!base.queryParameters.containsKey('serv'))){
+        try{
+          final nested=providers(await read(base),base:base);
+          if(nested.isNotEmpty)return nested;
+        }catch(_){}
+      }
     }
     return sources;
   }

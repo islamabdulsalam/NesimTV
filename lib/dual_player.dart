@@ -29,16 +29,34 @@ class DualPlayer {
   int _generation=0;
   Media? _media;
   late EngineRoute _route;
+  late String _mode;
+  // Short-lived results only, scoped to an exact media URI on this device.
+  static final _successful=<String,bool>{};
+  bool _requiresNative(Media media)=>!(media.uri.startsWith('http://')||media.uri.startsWith('https://'))||needsNative?.call()==true;
+  bool _autoRoute(Media media){
+    if(!Platform.isAndroid||_requiresNative(media))return false;
+    return _successful[media.uri]??EngineSettings.autoExo(media.uri,android:Platform.isAndroid);
+  }
   bool _nativeUsed=false;
   bool get changing=>_changing;
-  bool get matchesPreference=>_route.matchesPreference(Platform.isAndroid&&EngineSettings.exo(type));
-  void adoptPreference(){_route=EngineRoute(Platform.isAndroid&&EngineSettings.exo(type));_notify();}
+  bool get matchesPreference {
+    final preference=EngineSettings.mode(type);
+    if(_mode!=preference)return false;
+    if(preference=='auto')return !exo||_media==null||!_requiresNative(_media!);
+    return _route.matchesPreference(Platform.isAndroid&&preference=='exo');
+  }
+  void adoptPreference(){
+    _mode=EngineSettings.mode(type);
+    _route=EngineRoute(Platform.isAndroid&&(_mode=='auto'?(_media!=null&&_autoRoute(_media!)):_mode=='exo'));
+    _notify();
+  }
   double _volume=100,_rate=1;
   bool get exo=>_route.exo;
   String get label=>exo?'ExoPlayer':'MediaKit';
   DualPlayer(this.type,{bool warm=false}):native=warm
       ?Player(configuration:const PlayerConfiguration(bufferSize:4*1024*1024)):Player(){
-    _route=EngineRoute(Platform.isAndroid&&EngineSettings.exo(type));
+    _mode=EngineSettings.mode(type);
+    _route=EngineRoute(Platform.isAndroid&&_mode=='exo');
     _subs.addAll([
       native.stream.position.listen((v){if(!_dead&&!exo)_position.add(v);}),
       native.stream.duration.listen((v){if(!_dead&&!exo)_duration.add(v);}),
@@ -123,6 +141,7 @@ class DualPlayer {
   Future<void> open(Media media,{bool play=true})async{
     final id=++_generation;
     _media=media;_changing=true;
+    if(_mode=='auto')_route=EngineRoute(_autoRoute(media));
     _notify();
     try{
       if(exo && (!(media.uri.startsWith('http://')||media.uri.startsWith('https://')) || needsNative?.call()==true)){
@@ -131,7 +150,20 @@ class DualPlayer {
         _notify();
         throw UnsupportedError('هذا السيرفر يتطلب MediaKit');
       }
-      await _load(id,media,play,Duration.zero);
+      try{
+        await _load(id,media,play,Duration.zero);
+      }catch(_){
+        _check(id);
+        // Only automatic mode can try the other compatible engine.
+        if(_mode!='auto'||!Platform.isAndroid||_requiresNative(media))rethrow;
+        _route=EngineRoute(!exo);
+        _notify();
+        await _load(id,media,play,Duration.zero);
+      }
+      if(_mode=='auto'&&Platform.isAndroid&&!_requiresNative(media)){
+        if(_successful.length>=80)_successful.remove(_successful.keys.first);
+        _successful[media.uri]=exo;
+      }
     }finally{if(id==_generation)_changing=false;}
   }
   void _failed(String message){

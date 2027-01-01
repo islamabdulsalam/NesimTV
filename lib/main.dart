@@ -1,5 +1,6 @@
 import 'vod_preparation.dart';
 import 'direct_packages.dart';
+import 'direct_category_browser.dart';
 import 'myseed.dart';
 import 'network_protection.dart';
 import 'poster_badge.dart';
@@ -3963,6 +3964,21 @@ class _DirectPackageViewState extends State<DirectPackageView> {
     }
     if(mounted&&revision==_generation)setState(()=>_loading=false);
   }
+  Future<void> _openCategoryBrowser(String root)async{
+    final page=_next[root]??root;
+    final uri=Uri.tryParse(page);
+    if(uri==null||!mounted)return;
+    final revision=_generation;
+    final result=await Navigator.of(context).push<({List<Map<String,dynamic>> items,String? next})>(
+      MaterialPageRoute(builder:(_)=>DirectCategoryBrowser(page:uri,type:widget.type)));
+    if(!mounted||revision!=_generation||result==null)return;
+    setState((){
+      final visited=_visited.putIfAbsent(root,()=> <String>{})..add(page);
+      for(final row in result.items)DirectCatalogueMerge.add(_items,row,widget.type);
+      _next[root]=result.next!=null&&!visited.contains(result.next)?result.next:null;
+      _errors.remove(root);
+    });
+  }
   void _details(Map<String,dynamic> row){
     final url=valueOf(row['page_url']);
     if(url.isEmpty){widget.onStoredSelect(row);return;}
@@ -3996,7 +4012,10 @@ class _DirectPackageViewState extends State<DirectPackageView> {
       if(_errors.isNotEmpty)Padding(padding:const EdgeInsets.symmetric(horizontal:8),child:Row(children:[
         Expanded(child:Text(_errors.entries.map((e)=>(Uri.tryParse(e.key)?.host??e.key)+': '+e.value).join(' • '),
           maxLines:2,overflow:TextOverflow.ellipsis,style:TextStyle(color:_text,fontSize:12))),
-        TextButton(onPressed:_loading?null:()=>_more(retry:true),child:const Text('إعادة المحاولة'))
+        TextButton(onPressed:_loading?null:()=>_more(retry:true),child:const Text('إعادة المحاولة')),
+        PopupMenuButton<String>(enabled:!_loading,tooltip:'فتح القسم للتحقق',onSelected:_openCategoryBrowser,
+          itemBuilder:(_)=>_errors.keys.map((root)=>PopupMenuItem(value:root,child:Text('فتح '+(Uri.tryParse(root)?.host??root)))).toList(),
+          icon:const Icon(Icons.public))
       ])),
       Expanded(child:rows.isEmpty&&_loading?Center(child:CircularProgressIndicator(color:_primary)):
         rows.isEmpty?Center(child:Text('لا يوجد محتوى ظاهر',style:TextStyle(color:_text))):
@@ -4194,6 +4213,33 @@ class _DetailsPageState extends State<DetailsPage> with WidgetsBindingObserver {
       }catch(_){_directLoads.remove(id);rethrow;}
     });
   }
+  Future<void> _loadDirectMetadata()async{
+    // The synopsis and poster must not wait for playback-server discovery.
+    final pages=_directPages(widget.item);
+    for(var start=0;start<pages.length;start+=2){
+      final result=await Future.wait(pages.skip(start).take(2).map((page)async{
+        try{return await ContentPageImportService.inspect(page,metadataOnly:true);}
+        catch(_){return <String,dynamic>{};}
+      }));
+      if(!mounted)return;
+      setState((){
+        for(final details in result){
+          for(final key in ['poster_url','backdrop_url','description','release_year','rating','category','director','cast','runtime_minutes']){
+            final existing=valueOf(widget.item[key]);
+            final incoming=valueOf(details[key]);
+            if(key=='description'){
+              final old=ContentPageImportService.cleanPublicDescription(existing);
+              final story=ContentPageImportService.cleanPublicDescription(incoming);
+              widget.item[key]=old.isNotEmpty?old:story;
+            }else if(existing.isEmpty&&incoming.isNotEmpty){
+              widget.item[key]=details[key];
+            }
+          }
+        }
+      });
+    }
+  }
+
   Future<List<Map<String,dynamic>>> _readDirectRows(String type,String id)async{
     Map<String,dynamic> item=widget.item;
     if(type=='episode'){
@@ -4202,24 +4248,17 @@ class _DetailsPageState extends State<DetailsPage> with WidgetsBindingObserver {
     }
     final pages=_directPages(item);
     final rows=<Map<String,dynamic>>[];
-    final seen=<String>{};
     for(var start=0;start<pages.length;start+=3){
       final groups=await Future.wait(pages.skip(start).take(3).map((page)async{
         try{
           if(type=='episode')return {'stream_sources':await ContentPageImportService.browseEpisodeServers(page)};
-          return await ContentPageImportService.inspect(page);
+          return await ContentPageImportService.inspect(page,directCatalogue:true);
         }catch(_){return <String,dynamic>{};}
       }));
       if(!mounted)return [];
-      for(final details in groups){
-        for(final raw in (details['stream_sources'] as List? ?? const []).whereType<Map>()){
-          final url=valueOf(raw['url']).trim();
-          final uri=Uri.tryParse(url);
-          if(uri==null||uri.scheme!='https'||uri.host.isEmpty||!seen.add(url))continue;
-          rows.add({'stream_url':url,'server_name':StreamSourceDetector.namedServer(raw,rows.length),
-            'sort_order':rows.length,'is_active':true,
-            if(raw['headers'] is Map) 'request_headers':raw['headers']});
-        }
+      for(var offset=0;offset<groups.length;offset++){
+        final details=groups[offset];
+        DirectCatalogueMerge.addServerChoices(rows,details,pages[start+offset]);
         if(type=='movie'&&details.isNotEmpty&&mounted){
           setState((){
             for(final key in ['poster_url','backdrop_url','description','release_year','rating','category','director','cast','runtime_minutes']){
@@ -4270,7 +4309,16 @@ class _DetailsPageState extends State<DetailsPage> with WidgetsBindingObserver {
       seasons=loaded;seasonsLoading=false;selectedSeasonId=loaded.isEmpty?null:loaded.first['id'].toString();
       seasonsError=loaded.isEmpty?'لم نجد قائمة حلقات مقروءة في الأقسام المرتبطة':null;
     });
-    if(loaded.isNotEmpty)_warmSeason();
+    if(loaded.isNotEmpty){
+      _warmSeason();
+      // Do not read every episode's servers. Keep only the latest couple
+      // ready in the local, short-lived list cache.
+      final recent=_episodesBySeason[selectedSeasonId]??const <Map<String,dynamic>>[];
+      for(final row in recent.reversed.take(2)){
+        final id=valueOf(row['id']);
+        if(id.isNotEmpty)unawaited(_directRows('episode',id).catchError((Object _)=><Map<String,dynamic>>[]));
+      }
+    }
   }
   Future<void> _playDirect(String type,String contentId,String title)async{
     if(_directOpening||!mounted)return;
@@ -4290,10 +4338,14 @@ class _DetailsPageState extends State<DetailsPage> with WidgetsBindingObserver {
             builder:(_,snapshot)=>SizedBox(width:380,height:math.min(360.0,rows.length*76.0),child:ListView.builder(itemCount:rows.length,itemBuilder:(_,i){
               final key=keyFor(rows[i]);
               final ready=_slot.peek(key)?.ready==true||_Standby.batches[scope]?.ready(key)==true;
-              final host=Uri.tryParse(valueOf(rows[i]['stream_url']))?.host??'';
+              final prepared=_slot.peek(key)?.link.url;
+              final original=Uri.tryParse(valueOf(rows[i]['stream_url']));
+              final actualHost=prepared==null?valueOf(rows[i]['provider_host']):Uri.tryParse(prepared)?.host??'';
+              final host=actualHost.isNotEmpty?actualHost:
+                (VodPagePolicy.isPage(valueOf(rows[i]['stream_url']))?valueOf(rows[i]['catalogue_source']):original?.host??'');
               return ListTile(leading:Icon(ready?Icons.check_circle:Icons.play_circle_outline),
                 title:Text(valueOf(rows[i]['server_name'])),
-                subtitle:Text(host+(ready?' • مجهز':''),maxLines:1,overflow:TextOverflow.ellipsis),
+                subtitle:Text(host+(valueOf(rows[i]['quality']).isNotEmpty?' • '+valueOf(rows[i]['quality'])+'p':'')+(ready?' • مجهز':''),maxLines:1,overflow:TextOverflow.ellipsis),
                 onTap:()=>Navigator.pop(ctx,i));
             })));
         }),
@@ -4462,6 +4514,7 @@ class _DetailsPageState extends State<DetailsPage> with WidgetsBindingObserver {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     if(!widget.directTrial)_loadFavoriteState();
+    else unawaited(_loadDirectMetadata());
     if(!widget.isChannel && !widget.isSeries){
       WidgetsBinding.instance.addPostFrameCallback((_){
         if(mounted)_warmDetails();
@@ -11101,7 +11154,7 @@ class _ShamTVServerResolverPageState extends State<ShamTVServerResolverPage> {
           _showFallback('خيار غير صالح');return;
         }
         final value=await controller.runJavaScriptReturningResult(
-          """JSON.stringify(Object.fromEntries(Array.from(document.querySelectorAll('li[data-server][data-qu][data-link]'),e=>['ms-'+e.dataset.qu+'-'+e.dataset.server,e.dataset.link])))""");
+          """JSON.stringify(Object.fromEntries(Array.from(document.querySelectorAll('[data-server][data-qu][data-link]'),e=>['ms-'+e.dataset.qu+'-'+e.dataset.server,e.dataset.link])))""");
         dynamic data=value;
         if(data is String)data=jsonDecode(data);
         if(data is String)data=jsonDecode(data);

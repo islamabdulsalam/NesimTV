@@ -12,20 +12,38 @@ class EngineSettings {
   }
   static Map<String,String> encode(Map<String,bool> values)=>
       {for(final k in labels.keys)k:values[k]==true?'exo':'kit'};
-  static Map<String,bool> remote=decode(null);
+  static Map<String,String> decodeModes(dynamic data){
+    if(data is String){try{data=jsonDecode(data);}catch(_){data=null;}}
+    return {for(final section in labels.keys)
+      section:data is Map&&const {'auto','exo','kit'}.contains(data[section])?data[section] as String:'kit'};
+  }
+  static Map<String,String> remote=decodeModes(null);
   static String get localKey=>key+'_local_'+(AuthService.userId??'');
   static SharedPreferences? prefs;
-  static Map<String,bool>? get local {
+  static Map<String,String>? get local {
     final raw=prefs?.getString(localKey);
-    return AuthService.isAdmin&&AuthService.userId!=null&&raw!=null?decode(raw):null;
+    return AuthService.isAdmin&&AuthService.userId!=null&&raw!=null?decodeModes(raw):null;
   }
   static bool select(String type,Map<String,bool> options){
     return options[type=='episode'?'series':type]??false;
   }
-  static bool exo(String type)=>select(type,local??remote);
+  static String mode(String type)=>(local??remote)[type=='episode'?'series':type]??'kit';
+  static bool exo(String type)=>mode(type)=='exo';
+  /// Automatic routing is based on the actual media URI, not its website.
+  /// Standard Android streaming formats use ExoPlayer; special inputs and
+  /// separately attached tracks retain MediaKit. This is a compatibility
+  /// heuristic, not a promise that one engine is always faster.
+  static bool autoExo(String raw,{required bool android,bool needsNative=false}){
+    if(!android||needsNative)return false;
+    final uri=Uri.tryParse(raw);
+    if(uri==null||!{'http','https'}.contains(uri.scheme)||uri.host.isEmpty)return false;
+    final path=uri.path.toLowerCase();
+    if(RegExp(r'\.(?:mkv|avi|flv|wmv|asf|rmvb|ts|m2ts|mpeg|mpg|vob)$').hasMatch(path))return false;
+    return true;
+  }
   static void load(SharedPreferences value){
     prefs=value;
-    remote=decode(value.getString(key));
+    remote=decodeModes(value.getString(key));
   }
   static Future<void>? _task;
   static DateTime? _last;
@@ -43,22 +61,22 @@ class EngineSettings {
       final row=await AuthService.client.from('app_settings').select('setting_value')
         .eq('setting_key',key).maybeSingle().timeout(const Duration(seconds:6));
       if(version!=_revision)return;
-      remote=decode(row?['setting_value']);_last=DateTime.now();
-      await prefs?.setString(key,jsonEncode(encode(remote)));
+      remote=decodeModes(row?['setting_value']);_last=DateTime.now();
+      await prefs?.setString(key,jsonEncode(remote));
     }catch(_){/* Continue with the last successfully read settings. */}
   }
-  static Future<void> save(Map<String,bool> values,{required bool everyone})async{
+  static Future<void> save(Map<String,String> values,{required bool everyone})async{
     if(!AuthService.isAdmin||AuthService.userId==null)throw StateError('صلاحية الإدارة مطلوبة');
     final p=prefs??=await SharedPreferences.getInstance();
     final id=localKey;
-    final data=encode(values);
+    final data=decodeModes(values);
     if(everyone){
       final saved=await AuthService.client.from('app_settings')
         .upsert({'setting_key':key,'setting_value':data},onConflict:'setting_key')
         .select('setting_value').single().timeout(const Duration(seconds:10));
       _revision++;
-      remote=decode(saved['setting_value']);_last=DateTime.now();
-      await p.setString(key,jsonEncode(encode(remote)));
+      remote=decodeModes(saved['setting_value']);_last=DateTime.now();
+      await p.setString(key,jsonEncode(remote));
       await p.remove(id);
     }else if(!await p.setString(id,jsonEncode(data))){throw StateError('تعذر حفظ التجربة');}
   }
@@ -71,7 +89,7 @@ class EngineSettingsPage extends StatefulWidget {
 }
 class _EngineSettingsPageState extends State<EngineSettingsPage>{
   bool global=false,busy=true;
-  var values=<String,bool>{};
+  var values=<String,String>{};
   @override
   void initState(){super.initState();_init();}
   Future<void> _init()async{
@@ -121,12 +139,13 @@ class _EngineSettingsPageState extends State<EngineSettingsPage>{
         Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
           Text(e.value,style:const TextStyle(fontWeight:FontWeight.bold,fontSize:17)),
           const SizedBox(height:6),
-          SegmentedButton<bool>(segments:const [
-            ButtonSegment(value:false,label:Text('MediaKit')),
-            ButtonSegment(value:true,label:Text('ExoPlayer'))],
-            selected:{values[e.key]??false},onSelectionChanged:(v)=>setState(()=>values[e.key]=v.first)),
+          SegmentedButton<String>(segments:const [
+            ButtonSegment(value:'auto',label:Text('تلقائي')),
+            ButtonSegment(value:'kit',label:Text('MediaKit')),
+            ButtonSegment(value:'exo',label:Text('ExoPlayer'))],
+            selected:{values[e.key]??'kit'},onSelectionChanged:(v)=>setState(()=>values[e.key]=v.first)),
         ])),
-      const Text('يسري الاختيار عند فتح المشغّل الداخلي من جديد. يبقى المحرّك الذي اخترته ثابتاً عند الانتقال بين السيرفرات. بعض القنوات ذات الصوت المنفصل تحتاج MediaKit.'),
+      const Text('اختيار تلقائي يحدد المحرّك المناسب لكل رابط ويجرب الآخر عند تعذّر تهيئته إذا كان متوافقاً. الاختيار اليدوي يبقى ثابتاً عند الانتقال بين السيرفرات. بعض القنوات ذات الصوت المنفصل تحتاج MediaKit.'),
       const SizedBox(height:16),
       FilledButton(onPressed:()=>_save(),child:Text(global?'حفظ للجميع':'حفظ التجربة على جهازي')),
       if(!global&&EngineSettings.local!=null)TextButton(onPressed:()=>_save(clear:true),child:const Text('إنهاء التجربة والرجوع لإعدادات الجميع')),

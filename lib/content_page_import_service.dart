@@ -126,6 +126,7 @@ class ContentPageImportService {
     String rawUrl, {
     Future<List<Map<String, dynamic>>> Function(String url)? dynamicServerResolver,
     bool metadataOnly = false,
+    bool directCatalogue = false,
   }) async {
     if (isRejectedContentPage(rawUrl)) {
       throw const ContentPageNotImportableException(
@@ -180,6 +181,8 @@ class ContentPageImportService {
 
       final html = utf8.decode(response.bodyBytes, allowMalformed: true);
       final metadata = _parseHtml(html);
+      final story=publicStory(html);
+      metadata['description']=cleanPublicDescription(story.isNotEmpty?story:metadata['description']?.toString()??'');
       if (isRejectedContentPage(uri.toString(), title: metadata['title']?.toString())) {
         throw const ContentPageNotImportableException(
           'الصفحة التي أعادها الموقع هي تسجيل دخول أو صفحة رئيسية وليست صفحة فيلم أو مسلسل.',
@@ -187,7 +190,7 @@ class ContentPageImportService {
       }
       if(MySeed.site(uri)){
         final kind=MySeed.kind(uri);
-        if(kind=='episode')return inspect(MySeed.parent(uri,html).toString(),metadataOnly:metadataOnly);
+        if(kind=='episode')return inspect(MySeed.parent(uri,html).toString(),metadataOnly:metadataOnly,directCatalogue:directCatalogue);
         if(!{'movie','series'}.contains(kind))throw const FormatException('رابط ماي سيد غير مدعوم');
         metadata['media_type']=kind;
         final heading=RegExp(r'<h1\b[^>]*>([\s\S]*?)</h1>',caseSensitive:false).firstMatch(html);
@@ -204,7 +207,7 @@ class ContentPageImportService {
         if(uri.path.endsWith('/servers/')) uri=Uri.https(uri.host,uri.pathSegments.take(2).join('/')+'/');
         final kind = Shoof.kind(uri);
         if (kind=='episode') {
-          return inspect(Shoof.parent(uri,html).toString(),metadataOnly:metadataOnly);
+          return inspect(Shoof.parent(uri,html).toString(),metadataOnly:metadataOnly,directCatalogue:directCatalogue);
         }
         if(kind!='series' && kind!='movie') throw const FormatException('رابط العمل غير صالح');
         metadata['media_type']=kind;
@@ -222,7 +225,8 @@ class ContentPageImportService {
           metadata['edition']=Shoof.edition(listing.map((e)=>Uri.parse(e['source_page_url']).pathSegments[1]).join(' '));
         }
         if(!metadataOnly && kind=='movie') {
-          metadata['stream_sources']=(await Shoof.servers(uri,html,_fetchPublicHtml)).take(3).toList();
+          final choices=await Shoof.servers(uri,html,_fetchPublicHtml);
+          metadata['stream_sources']=directCatalogue?choices:choices.take(3).toList();
         }
       }
       if (metadataOnly || Shoof.site(uri) || MySeed.site(uri)) {
@@ -233,6 +237,14 @@ class ContentPageImportService {
         if ((metadata['title']?.toString() ?? '').trim().isEmpty) {
           throw Exception('لم نجد عنواناً واضحاً للعمل');
         }
+        return metadata;
+      }
+      if(directCatalogue&&isAkwamHost(uri.host)&&
+          (uri.path.startsWith('/movie/')||uri.path.startsWith('/episode/'))){
+        metadata['stream_sources']=await _browseAkwamOptions(uri,html,_fetchPublicHtml);
+        metadata['poster_url']=_resolveImage(uri,metadata['poster_url']?.toString()??'');
+        metadata['backdrop_url']=_resolveImage(uri,metadata['backdrop_url']?.toString()??'');
+        metadata['page_url']=uri.toString();
         return metadata;
       }
       final sources = <Map<String, dynamic>>[
@@ -722,6 +734,9 @@ class ContentPageImportService {
   static Future<List<Map<String,dynamic>>> browseEpisodes(String page) async {
     var uri=_validatedUri(page);
     if(MySeed.site(uri)||Shoof.site(uri)){
+      if((MySeed.site(uri)&&MySeed.kind(uri)=='series')||(Shoof.site(uri)&&Shoof.kind(uri)=='series')){
+        return shoofEpisodes(uri);
+      }
       final meta=await inspect(page,metadataOnly:true);
       uri=_validatedUri(meta['page_url'].toString());
       if(meta['media_type']!='series')return [];
@@ -743,9 +758,41 @@ class ContentPageImportService {
   static Future<List<Map<String,dynamic>>> browseEpisodeServers(String page) async {
     final uri=_validatedUri(page);
     if(MySeed.site(uri)||Shoof.site(uri))return shoofServers(uri);
-    final result=await inspect(page);
+    final result=await inspect(page,directCatalogue:true);
     return (result['stream_sources'] as List? ?? const []).whereType<Map>()
         .map((row)=>Map<String,dynamic>.from(row)).toList();
+  }
+
+  /// Akwam's first-level public watch link represents the actual option.
+  /// A download button or trailer is not another server. Never scrape a
+  /// private stream endpoint or guess a signed media URL.
+  static Future<List<Map<String,dynamic>>> _browseAkwamOptions(Uri uri,String html,Future<String> Function(Uri) read) async {
+    final watch=_findPublicWatchUrl(html,uri);
+    if(watch==null)return [];
+    final watchUri=_validatedUri(watch);
+    final body=await read(watchUri);
+    return parseAkwamWatchChoices(watchUri,body);
+  }
+
+  static List<Map<String,dynamic>> parseAkwamWatchChoices(Uri watchUri,String html){
+    if(!isAkwamHost(watchUri.host)||watchUri.scheme!='https'||!watchUri.path.startsWith('/watch/')||
+        isRejectedContentHtml(watchUri.toString(),html))return [];
+    final choices=<String,Map<String,dynamic>>{};
+    for(final row in _extractAkwamServerButtons(html,watchUri)){
+      final raw=row['url']?.toString()??'';
+      final u=Uri.tryParse(raw);
+      final name=row['name']?.toString()??'';
+      if(u==null||u.scheme!='https'||u.userInfo.isNotEmpty||
+        RegExp(r'(^|\.)(youtube\.com|youtu\.be|x\.com|twitter\.com|facebook\.com|t\.me|instagram\.com)$').hasMatch(u.host)||
+        RegExp(r'تحميل|download|trailer|اعلان|إعلان|share|مشاركة',caseSensitive:false).hasMatch(name+' '+u.path))continue;
+      choices[u.toString()]=row;
+    }
+    // A page containing the site's own player is itself a single watch
+    // option. Do not count the download control as a second server.
+    if(choices.isEmpty&&RegExp(r'''<video\b|(?:id|class)\s*=\s*["'][^"']*(?:video-player|videoPlayer|plyr|jwplayer|player)[^"']*["']''',caseSensitive:false).hasMatch(html)){
+      choices[watchUri.toString()]={'url':watchUri.toString(),'name':'سيرفر مباشر','provider_name':'سيرفر مباشر','kind':'player_page'};
+    }
+    return choices.values.toList();
   }
 
   static Future<List<Map<String,dynamic>>> shoofEpisodes(Uri uri) async =>
@@ -1124,6 +1171,42 @@ class ContentPageImportService {
       if (found.length >= 80) break;
     }
     return found.values.take(80).toList();
+  }
+
+  /// Read the visible story paragraph, not a search-engine boilerplate title.
+  static String cleanPublicDescription(String raw){
+    // Site marketing belongs outside the synopsis. Keep the story itself,
+    // without site-brand phrases or links.
+    final brand=RegExp(r'(?:شوف\s*لايف|ماي\s*سيد|عرب\s*سيد|[أا]كوام|توك\s*توك\s*سينما|shoof\s*live(?:\.[a-z0-9]+)?|my\s*seed(?:\.[a-z0-9]+)?|arab\s*seed(?:\.[a-z0-9]+)?|akwam(?:\.[a-z0-9]+)?|tuktuk\s*cinemas(?:\.[a-z0-9]+)?)',caseSensitive:false);
+    final parts=raw.split(RegExp(r'(?<=[.!؟\n])\s+'));
+    final out=<String>[];
+    for(var text in parts){
+      final promotional=brand.hasMatch(text)&&RegExp(r'^(?:شاهد|مشاهدة|تحم[ي]?ل|متوفر|تابع|زور|ادخل|watch|download|available)',caseSensitive:false).hasMatch(text.trim());
+      if(promotional)continue;
+      text=text.replaceAll(RegExp(r'https?://[^\s<>]+',caseSensitive:false),'')
+        .replaceAll(RegExp(r'(?:على|عبر|من خلال|في موقع|موقع|منصة|on|via)\s*'+brand.pattern,caseSensitive:false),'')
+        .replaceAll(brand,'').replaceAll(RegExp(r'\s+'),' ').trim();
+      if(text.isNotEmpty)out.add(text);
+    }
+    return out.join(' ').trim();
+  }
+
+  static String publicStory(String html){
+    for(final h in RegExp(r'<h[1-6]\b[^>]*>([\s\S]*?)</h[1-6]>',caseSensitive:false).allMatches(html)){
+      final label=_clean(h[1]);
+      if(!RegExp(r'^(?:قصة (?:الفيلم|المسلسل|العمل)|القصة(?: والوصف)?|الوصف|story|synopsis|plot)$',caseSensitive:false).hasMatch(label))continue;
+      final tail=html.substring(h.end,(h.end+12000).clamp(0,html.length).toInt());
+      final until=RegExp(r'<h[1-6]\b',caseSensitive:false).firstMatch(tail);
+      final section=until==null?tail:tail.substring(0,until.start);
+      final paragraphs=RegExp(r'<p\b[^>]*>([\s\S]*?)</p>',caseSensitive:false).allMatches(section)
+        .map((m)=>_clean(m[1])).where((t)=>t.length>=25).take(3).toList();
+      if(paragraphs.isNotEmpty)return paragraphs.join('\n');
+    }
+    for(final m in RegExp(r'''<(?:p|div)\b[^>]*(?:itemprop\s*=\s*["']description["']|class\s*=\s*["'][^"']*(?:story|synopsis|plot)[^"']*["'])[^>]*>([\s\S]*?)</(?:p|div)>''',caseSensitive:false).allMatches(html)){
+      final t=_clean(m[1]);
+      if(t.length>=30&&t.length<=2500)return t;
+    }
+    return '';
   }
 
   static Map<String, dynamic> _parseHtml(String html) {
