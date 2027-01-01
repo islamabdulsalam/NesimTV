@@ -33,8 +33,11 @@ void main(){
       expect(result.next,isNull);
     }
   });
-  test('movie details and foreign hosts are not category pages',(){
+  test('movie details are not MySeed category pages; public generic category cards are accepted',(){
     expect(()=>ContentCategoryImportService.parseBrowsePage(Uri.parse('https://myseed.sbs/فيلم-test/'),''),throwsFormatException);
-    expect(()=>ContentCategoryImportService.parseBrowsePage(Uri.parse('https://example.org/category/movies/'),''),throwsFormatException);
+    final result=ContentCategoryImportService.parseBrowsePage(Uri.parse('https://example.org/category/movies/'),
+      '<title>أفلام</title><a href="/movie/test"><img src="/poster.png"><h3>فيلم Example 2026</h3></a>');
+    expect(result.items.single['title'],'فيلم Example 2026');
+    expect(result.items.single['media_type'],'movie');
   });
 }
