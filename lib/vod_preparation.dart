@@ -31,15 +31,19 @@ class _VodAutoHostState extends State<VodAutoHost> with WidgetsBindingObserver {
     timer=Timer.periodic(const Duration(seconds:30),(_)=>_check());
     WidgetsBinding.instance.addPostFrameCallback((_)=>_check());
   }
-  void add(String type,List<String> ids,{bool priority=false,String? job}){
+  void add(String type,List<String> ids,{bool priority=false,String? job,List<Map<String,dynamic>>? loaded}){
     if(!mounted||!AuthService.isInitialized||ids.isEmpty)return;
     if(owner!=account){owner=account;queue.clear();jobs.clear();}
     if(job!=null && !jobs.add(job))return;
     final unique=ids.where((e)=>e.isNotEmpty).toSet().toList();
     if(unique.isEmpty)return;
-    if(queue.any((e)=>e.type==type && e.ids.join(',')==unique.join(',')))return;
+    final existing=queue.indexWhere((e)=>e.type==type && e.ids.join(',')==unique.join(','));
+    if(existing>=0){
+      if(priority && existing>0)setState(()=>queue.insert(0,queue.removeAt(existing)));
+      return;
+    }
     late final VodPreparation task;
-    task=VodPreparation(key:UniqueKey(),type:type,ids:unique,onDone:(){
+    task=VodPreparation(key:UniqueKey(),type:type,ids:unique,loaded:loaded,onDone:(){
       if(!mounted||!queue.contains(task))return;
       setState(()=>queue.remove(task));
     });
@@ -88,9 +92,11 @@ class VodPreparation extends StatefulWidget {
   static _VodAutoHostState? host;
   final String type;
   final List<String> ids;
+  final List<Map<String,dynamic>>? loaded;
+  static final resolving=<String,Future<VodPlaybackLink?>>{};
   final VoidCallback onDone;
-  const VodPreparation({super.key,required this.type,required this.ids,required this.onDone});
-  static void warm(String type,List<String> ids)=>host?.add(type,ids,priority:true);
+  const VodPreparation({super.key,this.loaded,required this.type,required this.ids,required this.onDone});
+  static void warm(String type,List<String> ids,{List<Map<String,dynamic>>? loaded})=>host?.add(type,ids,priority:true,loaded:loaded);
   static Future<void> show(BuildContext context,String type,List<String> ids) async {
     await host?._check();
   }
@@ -148,6 +154,14 @@ class _VodPreparationState extends State<VodPreparation> {
   }
 
   Future<void> _collect() async {
+    if(widget.loaded!=null){
+      for(final row in widget.loaded!){
+        if(!VodPagePolicy.isPage(row['stream_url']?.toString()??''))continue;
+        if(['cookie','drm_key','license_url'].any((k)=>(row[k]?.toString()??'').isNotEmpty))continue;
+        rows.add({...row,'target':widget.ids.first});
+      }
+      return;
+    }
     final db=AuthService.client;
     final ids=<String>{};
     if(widget.type=='series'){
@@ -223,8 +237,17 @@ class _VodPreparationState extends State<VodPreparation> {
     if(!active)return;
     final c=Completer<Map<String,dynamic>>();
     pending=c;
+    final request=c.future.then<VodPlaybackLink?>((result){
+      final url=VodPagePolicy.choose([result['url']]);
+      final headers=Map<String,String>.from(result['headers'] as Map? ?? {});
+      if(url.isEmpty||!VodPlaybackCache.canStoreHeaders(headers))return null;
+      return VodPlaybackLink(url,headers);
+    });
+    VodPreparation.resolving[key]=request;
+    try{
     setState(()=>page=source);
     final result=await c.future.timeout(const Duration(seconds:22),onTimeout:()=>{'reason':'انتهت مهلة التجهيز'});
+    if(!c.isCompleted)c.complete({});
     pending=null;
     if(!active)return;
     setState(()=>page=null);
@@ -256,6 +279,10 @@ class _VodPreparationState extends State<VodPreparation> {
     if(!active)return;
     await cache.remember(key,link,now);
     if(await cache.read(key)!=null){local++;}else{_fail('تعذّر حفظ الرابط على الجهاز');}
+    }finally{
+      if(!c.isCompleted)c.complete({});
+      if(identical(VodPreparation.resolving[key],request))VodPreparation.resolving.remove(key);
+    }
   }
 
   Future<void> _run() async {

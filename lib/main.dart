@@ -4114,10 +4114,36 @@ class _DetailsPageState extends State<DetailsPage> {
   final Set<String> _loadingEpisodeSeasons = {};
   final Map<String, String> _episodeSeasonErrors = {};
 
+  final _lists=VodServerLists();
+  String get _owner=>AuthService.isInitialized ? AuthService.client.auth.currentUser?.id??'guest' : 'guest';
+  Future<List<Map<String,dynamic>>> _servers(String type,String id){
+    return _lists.get('$_owner:$type:$id',()=>SupabaseService.getPlaybackServers(contentType:type,contentId:id));
+  }
+
+  Future<void> _prime(String type,List<String> ids) async {
+    if(ids.isEmpty||ids.first.isEmpty)return;
+    final owner=_owner;
+    try{
+      final first=await _servers(type,ids.first);
+      if(!mounted||owner!=_owner)return;
+      final prefs=await SharedPreferences.getInstance();
+      if(!mounted||owner!=_owner)return;
+      final preferred=prefs.getString('shamtv_preferred_server_$type-${ids.first}');
+      final index=first.indexWhere((e)=>valueOf(e['id']??e['server_name'])==preferred);
+      if(index>0)first.insert(0,first.removeAt(index));
+      // Keep the first title ahead of the rest of a season or merged group.
+      if(ids.length>1)VodPreparation.warm(type,ids.skip(1).toList());
+      if(first.any((s)=>VodPagePolicy.isPage(valueOf(s['stream_url'])))){
+        VodPreparation.warm(type,[ids.first],loaded:first);
+      }
+    }catch(_){/* A tap retries an unsuccessful prefetch. */}
+  }
   void _warmDetails(){
+    _lists.clear();
     final item=widget.item;
     final ids={valueOf(item['id']),for(final row in (item['_similarGroupMembers'] as List? ?? []).whereType<Map>()) valueOf(row['id'])}..remove('');
-    VodPreparation.warm(widget.isSeries?'series':'movie',ids.toList());
+    if(widget.isSeries){VodPreparation.warm('series',ids.toList());return;}
+    unawaited(_prime('movie',ids.toList()));
   }
   Future<void> _openFocusedAdmin() async {
     if (!AuthService.isAdmin || widget.isChannel) return;
@@ -4346,7 +4372,7 @@ class _DetailsPageState extends State<DetailsPage> {
       }else{rows.addAll(await SupabaseService.getEpisodes(id));}
       final visible = visibleSeasonEpisodes(rows, mergeEqualNumbers: sources.isNotEmpty);
       if(!mounted)return;setState(() { _episodesBySeason[id]=visible; });
-      VodPreparation.warm('episode',visible.map((e)=>valueOf(e['id'])).toList());
+      unawaited(_prime('episode',visible.map((e)=>valueOf(e['id'])).toList()));
     }catch(e){
       if(!mounted)return;setState(() { _episodeSeasonErrors[id]=e.toString(); });
     }finally{if(mounted)setState(() { _loadingEpisodeSeasons.remove(id); });}
@@ -4363,7 +4389,7 @@ class _DetailsPageState extends State<DetailsPage> {
     final record = Map<String, dynamic>.from(episode);
     if (valueOf(record['poster_url']).isEmpty) record['poster_url'] = posterUrl;
     final episodeTitle = valueOf(record['title'], 'الحلقة ${record['episode_number'] ?? index + 1}');
-    await saveWatchRecord(contentType: 'episode', item: record, title: episodeTitle, fallbackPoster: posterUrl);
+    unawaited(saveWatchRecord(contentType: 'episode', item: record, title: episodeTitle, fallbackPoster: posterUrl).catchError((Object _){}));
     await _chooseAndPlay(contentType: 'episode', contentId: episode['id'].toString(), title: episodeTitle,
       legacyUrl: episode['stream_url']?.toString(), episodeQueue: episodes, episodeIndex: index);
   }
@@ -4377,21 +4403,18 @@ class _DetailsPageState extends State<DetailsPage> {
     int episodeIndex = -1,
   }) async {
     if (contentType != 'episode') {
-      await saveWatchRecord(contentType: contentType, item: widget.item, title: title,
-        isSeries: widget.isSeries, isChannel: widget.isChannel);
+      unawaited(saveWatchRecord(contentType: contentType, item: widget.item, title: title,
+        isSeries: widget.isSeries, isChannel: widget.isChannel).catchError((Object _){}));
     }
     // Load the current row, ask the resolver for a different healthy source,
     // then reload. The old row is deleted only after replacement verification.
     List<Map<String, dynamic>> servers = [];
     try {
-      servers = await SupabaseService.getPlaybackServers(
-        contentType: contentType,
-        contentId: contentId,
-      );
+      servers = contentType=='channel' ? await SupabaseService.getPlaybackServers(contentType:contentType,contentId:contentId) : await _servers(contentType,contentId);
       if(contentType=='episode' && episodeIndex>=0 && episodeIndex<episodeQueue.length){
         final seen=servers.map((s)=>s['stream_url']).toSet();
         for(final id in (episodeQueue[episodeIndex]['_also'] as List? ?? const [])){
-          final extra=await SupabaseService.getPlaybackServers(contentType:'episode',contentId:id);
+          final extra=await _servers('episode',id.toString());
           servers.addAll(extra.where((s)=>seen.add(s['stream_url'])));
         }
       }
@@ -7198,6 +7221,7 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
       currentServerIndex = index;
       if (_youtubeId != null && mounted) setState(_clearYoutube);
       final link = await _vodCache.play(key,
+        preparing:()=>VodPreparation.resolving[key],
         active: active,
         allowCache: VodPlaybackCache.canStoreHeaders(_headersForServer(null,page)),
         prepared: !_vodRetriedDuringPlayback.contains(key) && index>=0 && index<_runtimeServers.length
@@ -10746,7 +10770,7 @@ class _ShamTVServerResolverPageState extends State<ShamTVServerResolverPage> {
         },
         onPageFinished: (url) {
           currentUrl = url;
-          Future<void>.delayed(const Duration(milliseconds: 900), _inspectPage);
+          Future<void>.delayed(Duration(milliseconds: internal ? 80 : 900), _inspectPage);
         },
         onWebResourceError: (error) {
           if (error.isForMainFrame == true) _showFallback('تعذّر تحميل صفحة السيرفر');
@@ -10775,7 +10799,12 @@ class _ShamTVServerResolverPageState extends State<ShamTVServerResolverPage> {
         if(data is String)data=jsonDecode(data);
         final link=data is Map ? data['link']?.toString()??'' : '';
         if(!mounted)return;
-        if(link.isEmpty){_showFallback('خيار المشاهدة غير متاح');return;}
+        if(link.isEmpty){
+          if(++scanAttempts<5){
+            Future<void>.delayed(const Duration(milliseconds:300),_inspectPage);
+          }else{_showFallback('خيار المشاهدة غير متاح');}
+          return;
+        }
         final target=current.resolve(link);
         if(!_validPageUrl(target.toString())||target.scheme!='https'||target.port!=443||
            !target.host.contains('.')||InternetAddress.tryParse(target.host)!=null||
@@ -10832,14 +10861,14 @@ class _ShamTVServerResolverPageState extends State<ShamTVServerResolverPage> {
       if (scanAttempts >= 45) {
         _showFallback();
       } else {
-        Future<void>.delayed(const Duration(seconds: 2), _inspectPage);
+        Future<void>.delayed(Duration(milliseconds:internal && scanAttempts<4 ? 400 : 2000), _inspectPage);
       }
     } catch (_) {
       scanAttempts++;
       if (scanAttempts >= 45) {
         _showFallback();
       } else {
-        Future<void>.delayed(const Duration(seconds: 2), _inspectPage);
+        Future<void>.delayed(Duration(milliseconds:internal && scanAttempts<4 ? 400 : 2000), _inspectPage);
       }
     } finally {
       checking = false;
