@@ -57,6 +57,74 @@ void main(){
     expect(rows.map((r)=>r['stream_url']),['https://media.example/video.mp4','https://other.example/video.mp4']);
     expect(PackageSourceLinks.mergeFallback([],saved),hasLength(2));
   });
+
+  test('new work and missing season join the existing package without changing the original records',(){
+    final old=[local('existing','مسلسل الاختبار الموسم 1 مترجم',year:2026)];
+    final source=[remote('مسلسل الاختبار الموسم 1 مترجم','existing',year:2026),
+      remote('مسلسل الاختبار الموسم 2 مترجم','season2',year:2026),
+      remote('مسلسل آخر مترجم','new',year:2026),
+      remote('مسلسل الاختبار الموسم 1 مدبلج','dub',year:2026)];
+    final result=PackageCatalogueUnion.partition(old,source,'series');
+    expect(result.matches['existing']!.map((r)=>r['season']),containsAll([1,2]));
+    expect(result.extra.map((r)=>r['page_url']),containsAll([
+      'https://catalogue.example/series/new','https://catalogue.example/series/dub']));
+    expect(result.extra,hasLength(2));
+    expect(old.single['id'],'existing');
+  });
+  test('an empty existing package still exposes verified new catalogue cards',(){
+    final result=PackageCatalogueUnion.partition([],[
+      remote('مسلسل جديد مترجم','new',year:2026)
+    ],'series');
+    expect(result.matches,isEmpty);
+    expect(PackageCatalogueUnion.cards(result.extra,'series'),hasLength(1));
+  });
+  test('new titles from two sources form a single poster, editions stay separate',(){
+    final a=remote('مسلسل جديد الموسم 1 مترجم','first',year:2026);
+    final b={...remote('مسلسل جديد الموسم 2 مترجم','second',year:2026),
+      'page_url':'https://second.example/series/second'};
+    final dub=remote('مسلسل جديد الموسم 1 مدبلج','dub',year:2026);
+    final cards=PackageCatalogueUnion.cards([a,b,dub],'series');
+    expect(cards,hasLength(2));
+    final sub=cards.singleWhere((c)=>c['edition']=='sub');
+    expect(sub['_directPages'],hasLength(2));
+    expect(sub['_linkedNew'],true);
+    expect(cards.singleWhere((c)=>c['edition']=='dub')['_directPages'],hasLength(1));
+    final clean=PackageCatalogueUnion.metadata({...a,'stream_sources':[{'url':'https://media.example/file.mp4'}],'cookie':'secret'},'series','auto')!;
+    expect(clean.containsKey('stream_sources'),false);
+    expect(clean.containsKey('cookie'),false);
+  });
+  test('one stored episode becomes three without duplicating episode one or inventing gaps',(){
+    Map<String,dynamic> ep(int s,int e,String host)=>{'season_number':s,'episode_number':e,
+      'source_page_url':'https://$host.example/episode/$s/$e'};
+    final external=PackageCatalogueUnion.episodes([ep(1,1,'source'),ep(1,2,'source'),ep(1,3,'source'),ep(2,1,'source')]);
+    expect(external.keys,[1,2]);
+    final old=[{'id':'real-id','episode_number':1,'title':'الحلقة 1','source_page_url':'https://local.example/episode/1/1'}];
+    final visible=PackageCatalogueUnion.mergeEpisodes(old,external[1]!,'series-id',1,['series-id']);
+    expect(visible.map((r)=>r['episode_number']),[1,2,3]);
+    expect(visible.first['id'],'real-id');
+    expect(visible.first['_previewEpisodePages'],hasLength(2));
+    expect(visible[1]['id'],'linked-episode:series-id:1:2');
+    expect(visible[1]['_linkedOnly'],true);
+    expect(visible[2]['_previewEpisodePages'],['https://source.example/episode/1/3']);
+    expect(old,hasLength(1));
+    expect(PackageCatalogueUnion.mergeEpisodes([],external[2]!,'series-id',2,['series-id']).single['episode_number'],1);
+  });
+  test('conflicting pages from one provider do not invent an episode',(){
+    final result=PackageCatalogueUnion.episodes([
+      {'season_number':1,'episode_number':2,'source_page_url':'https://source.example/episode/a'},
+      {'season_number':1,'episode_number':2,'source_page_url':'https://source.example/episode/b'},
+      {'season_number':1,'episode_number':3,'source_page_url':'https://source.example/episode/c'},
+      {'episode_number':4,'source_page_url':'https://source.example/episode/d'},
+    ]);
+    expect(result[1]!.map((r)=>r['episode_number']),[3]);
+  });
+  test('ambiguous remake with no year does not get a poster merged into the wrong work',(){
+    final rows=[remote('مسلسل مشابه مترجم','first',year:2020),
+      remote('مسلسل مشابه مترجم','second',year:2025),
+      remote('مسلسل مشابه مترجم','unknown')];
+    expect(PackageCatalogueUnion.cards(rows,'series'),hasLength(2));
+  });
+
   testWidgets('shared picker presents fetching message before real choices', (tester)async{
     final pending=Completer<List<Map<String,dynamic>>>();
     int? selected;
