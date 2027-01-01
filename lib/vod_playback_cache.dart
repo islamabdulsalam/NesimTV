@@ -222,6 +222,7 @@ class FirstServerSlot<T extends Object> {
     if(!current(token)||_value!=null){release(value);return false;}
     _key=key;_value=value;return true;
   }
+  T? peek(String key)=>_key==key?_value:null;
   T? claim(String key){
     final item=_key==key?_value:null;
     if(item!=null)_value=null;
@@ -255,6 +256,7 @@ class VodLinkBatch {
     }
     await Future.wait([worker(),worker()]);
   }
+  bool ready(String key)=>!stopped&&(_links[key]?.until??0)>clock();
   VodPlaybackLink? take(String key){
     requested.add(key);
     _claimed.add(key);

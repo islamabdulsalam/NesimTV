@@ -7,6 +7,7 @@ import 'package:http/http.dart' as http;
 import 'stream_source_detector.dart';
 import 'series_repair_report.dart';
 import 'episode_identity.dart';
+import 'season_numbers.dart';
 
 /// Raised when a URL resolves to an authentication or site landing page,
 /// rather than an actual movie or series detail page.
@@ -715,6 +716,36 @@ class ContentPageImportService {
       }
     }
     return unique.values.toList();
+  }
+
+  /// Read only the listing, not every episode's playback links.
+  static Future<List<Map<String,dynamic>>> browseEpisodes(String page) async {
+    var uri=_validatedUri(page);
+    if(MySeed.site(uri)||Shoof.site(uri)){
+      final meta=await inspect(page,metadataOnly:true);
+      uri=_validatedUri(meta['page_url'].toString());
+      if(meta['media_type']!='series')return [];
+      return shoofEpisodes(uri);
+    }
+    final links=await collectEpisodeLinks(uri,_fetchPublicHtml);
+    final season=titledSeason(Uri.decodeComponent(uri.path).replaceAll('-',' '))??1;
+    final rows=<Map<String,dynamic>>[];
+    for(final entry in links.entries){
+      final episodeUri=Uri.parse(entry.key);
+      final number=resolveAkwamEpisodeOrdinal(episodeUri,[routeEpisodeNumber(episodeUri),
+        episodeNumber(entry.value['title']??''),int.tryParse(entry.value['number']??'')]);
+      if(number==null||number<1)continue;
+      final title=(entry.value['title']??'')+' '+Uri.decodeComponent(episodeUri.path).replaceAll('-',' ');
+      rows.add({'episode_number':number,'season_number':titledSeason(title)??season,'source_page_url':entry.key});
+    }
+    return rows;
+  }
+  static Future<List<Map<String,dynamic>>> browseEpisodeServers(String page) async {
+    final uri=_validatedUri(page);
+    if(MySeed.site(uri)||Shoof.site(uri))return shoofServers(uri);
+    final result=await inspect(page);
+    return (result['stream_sources'] as List? ?? const []).whereType<Map>()
+        .map((row)=>Map<String,dynamic>.from(row)).toList();
   }
 
   static Future<List<Map<String,dynamic>>> shoofEpisodes(Uri uri) async =>

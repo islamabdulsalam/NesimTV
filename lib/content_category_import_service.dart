@@ -17,22 +17,26 @@ class ContentCategoryImportService {
 
 
   /// Loads one public catalogue page without importing individual titles.
-  static Future<({List<Map<String,dynamic>> items,String? next})> browsePage(String rawUrl) async {
+  static Future<({List<Map<String,dynamic>> items,String? next})> browsePage(String rawUrl,{String type='movie'}) async {
     final uri=_validatedUri(rawUrl);
-    if(!MySeed.site(uri)||!uri.path.startsWith('/category/')){
-      throw const FormatException('أدخل رابط قسم ماي سيد');
+    if(uri.scheme!='https'||ContentPageImportService.isRejectedContentPage(uri.toString())){
+      throw const FormatException('أدخل رابط قسم HTTPS عام');
     }
     final html=await _fetch(uri);
-    return parseBrowsePage(uri,html);
+    return parseBrowsePage(uri,html,type:type);
   }
 
-  static ({List<Map<String,dynamic>> items,String? next}) parseBrowsePage(Uri uri,String html){
-    if(!MySeed.site(uri)||!uri.path.startsWith('/category/'))throw const FormatException('رابط القسم غير صالح');
+  static ({List<Map<String,dynamic>> items,String? next}) parseBrowsePage(Uri uri,String html,{String type='movie'}){
+    if(uri.scheme!='https'||ContentPageImportService.isRejectedContentPage(uri.toString())||
+      (MySeed.site(uri)&&!uri.path.startsWith('/category/')))throw const FormatException('رابط القسم غير صالح');
     if(ContentPageImportService.isRejectedContentHtml(uri.toString(),html))throw const FormatException('المصدر لم يعرض القسم المطلوب');
-    final items=_extractCards(html,uri,100,browse:true);
+    final items=_extractCards(html,uri,100,browse:true).where((row){
+      final kind=row['media_type'];
+      return type=='movie'?kind=='movie'||kind==null:kind=='series'||kind=='episode'||kind==null;
+    }).toList();
     final next=_findNextPage(html,uri);
     String section(Uri value)=>value.path.replaceFirst(RegExp(r'/page/\d+/?$'),'/').replaceFirst(RegExp(r'/$'),'');
-    final validNext=next!=null && next!=uri && MySeed.site(next) && section(next)==section(uri);
+    final validNext=next!=null && next!=uri && next.scheme=='https' && next.host==uri.host && section(next)==section(uri);
     return (items:items,next:validNext?next.toString():null);
   }
 
@@ -319,11 +323,12 @@ class ContentCategoryImportService {
         final headings=RegExp(r'<h[1-6]\b[^>]*>([\s\S]*?)</h[1-6]>',caseSensitive:false).allMatches(anchor);
         final heading=headings.isEmpty?null:headings.last;
         final title=_first(_clean(heading?[1]),_first(_clean(attrs['title']),MySeed.parts(resolved).last.replaceAll('-',' ')));
-        found[canonical]={'page_url':canonical,'title':title,'poster_url':_mySeedPoster(anchor,base),'media_type':MySeed.kind(MySeed.detail(resolved))};
+        found[canonical]={'page_url':canonical,'title':title,'poster_url':_mySeedPoster(anchor,base),'media_type':MySeed.kind(MySeed.detail(resolved)),
+          'release_year':RegExp(r'\b(19\d{2}|20\d{2})\b').firstMatch(title+' '+Uri.decodeComponent(resolved.path))?[0]??''};
         if(found.length>=itemLimit)break;
         continue;
       }
-      if(Shoof.site(base) && !{'series','movie'}.contains(Shoof.kind(resolved))) continue;
+      if(Shoof.site(base) && !(browse?{'series','movie','episode'}:{'series','movie'}).contains(Shoof.kind(resolved))) continue;
       final path = resolved.path.toLowerCase();
       if (ContentPageImportService.isRejectedContentPage(resolved.toString())) continue;
       if (path.isEmpty || path == '/' || RegExp(r'\.(jpg|jpeg|png|webp|gif|css|js|pdf|zip)$').hasMatch(path)) continue;
@@ -336,7 +341,13 @@ class ContentCategoryImportService {
         final imageUri = Uri.tryParse(poster);
         if (imageUri != null) poster = base.resolveUri(imageUri).toString();
       }
-      final title = _clean(attrs['title'] ?? (imageMatch == null ? anchor : anchor.replaceFirst(imageMatch.group(0)!, '')));
+      final heading=RegExp(r'<h[1-6]\b[^>]*>([\s\S]*?)</h[1-6]>',caseSensitive:false).firstMatch(anchor);
+      final title = _clean(attrs['title'] ?? (browse&&heading!=null?heading[1]: (imageMatch == null ? anchor : anchor.replaceFirst(imageMatch.group(0)!, ''))));
+      if(browse){
+        if(RegExp(r'/(page|category|tag|genre|author|login|register)(/|$)').hasMatch(path))continue;
+        if(poster.isEmpty)poster=_mySeedPoster(anchor,base);
+        if(poster.isEmpty)continue;
+      }
       final pathLooksLikeContent = RegExp(r'/(movie|movies|film|films|series|tv|show|shows|anime|watch|content)/').hasMatch(path);
       final hasDescriptiveSlug = path.split('/').where((part) => part.isNotEmpty).length >= 2 &&
           !RegExp(r'/(page|category|tag|genre|author|login|register)/').hasMatch(path);
@@ -350,6 +361,9 @@ class ContentCategoryImportService {
         'page_url': url,
         'title': title,
         'poster_url': poster,
+        if(browse && Shoof.site(base)) 'media_type':Shoof.kind(resolved),
+        if(browse && !Shoof.site(base) && (RegExp(r'(^|\s)فيلم\s|/movies?/|/films?/',caseSensitive:false).hasMatch(title+' '+path))) 'media_type':'movie',
+        if(browse && !Shoof.site(base) && (RegExp(r'(^|\s)مسلسل\s|/series/|/shows?/|/episode/',caseSensitive:false).hasMatch(title+' '+path))) 'media_type':path.contains('/episode/')?'episode':'series',
         if (category.isNotEmpty) 'category': category,
       };
       if (found.length >= itemLimit) break;
@@ -415,7 +429,7 @@ class ContentCategoryImportService {
       final label = _clean(attrs['aria-label'] ?? attrs['title'] ?? '');
       final href = attrs['href'] ?? '';
       if (href.isEmpty) continue;
-      final isNext = (MySeed.site(base) && (attrs['class']??'').split(' ').contains('next')) || rel.split(RegExp(r'\s+')).contains('next') ||
+      final isNext = ((attrs['class']??'').split(' ').contains('next')) || rel.split(RegExp(r'\s+')).contains('next') ||
           RegExp(r'^(next|التالي|التالية|›|»|→)$', caseSensitive: false).hasMatch(label);
       if (!isNext) continue;
       final uri = _validatedCandidate(base, href);
