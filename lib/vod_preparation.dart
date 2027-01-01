@@ -1,3 +1,4 @@
+import 'package:media_kit/media_kit.dart' show Player, Media;
 import 'dart:async';
 import 'dart:io';
 import 'package:flutter/material.dart';
@@ -24,6 +25,28 @@ class _VodPreparationState extends State<VodPreparation> with WidgetsBindingObse
   final rows=<Map<String,dynamic>>[];
   int done=0, local=0, shared=0, failed=0;
   bool finished=false;
+  final reasons=<String,int>{};
+  String probeReason='تعذّر التحقق من الفيديو';
+  void _fail(String reason) {
+    failed++;
+    reasons[reason]=(reasons[reason]??0)+1;
+  }
+  // Some HLS origins reject partial GETs or return a redirect. Let the
+  // native player load metadata without playing or saving an unverified URL.
+  Future<bool> _nativeCheck(VodPlaybackLink link) async {
+    if(!active)return false;
+    final player=Player();
+    try {
+      await player.open(Media(link.url,httpHeaders:link.headers),play:false)
+          .timeout(const Duration(seconds:7));
+      for(int i=0;i<24 && active;i++){
+        if(player.state.duration>Duration.zero) return true;
+        await Future<void>.delayed(const Duration(milliseconds:200));
+      }
+      return false;
+    }catch(_){return false;}
+    finally{try{await player.dispose();}catch(_){}}
+  }
   String? message;
   String? page;
   Completer<Map<String,dynamic>>? pending;
@@ -96,6 +119,7 @@ class _VodPreparationState extends State<VodPreparation> with WidgetsBindingObse
   }
 
   Future<bool> _verify(VodPlaybackLink link) async {
+    probeReason='رابط غير صالح للفحص';
     final uri=Uri.tryParse(link.url);
     if(uri==null || uri.scheme!='https'||uri.port!=443||uri.userInfo.isNotEmpty||
       !uri.host.contains('.')||InternetAddress.tryParse(uri.host)!=null||
@@ -105,16 +129,20 @@ class _VodPreparationState extends State<VodPreparation> with WidgetsBindingObse
       final req=await client.getUrl(uri).timeout(const Duration(seconds:6));
       req.followRedirects=false;
       link.headers.forEach((k,v)=>req.headers.set(k,v));
-      req.headers.set('Range','bytes=0-4095');
+      if(!uri.path.toLowerCase().endsWith('.m3u8')) req.headers.set('Range','bytes=0-4095');
       final response=await req.close().timeout(const Duration(seconds:7));
-      if(response.statusCode!=200 && response.statusCode!=206)return false;
+      if(response.statusCode!=200 && response.statusCode!=206){
+        probeReason='ردّ السيرفر HTTP '+response.statusCode.toString();
+        return false;
+      }
       final data=<int>[];
       await for(final part in response.timeout(const Duration(seconds:5))){
         data.addAll(part.take(4096-data.length));
         if(data.length>=4096)break;
       }
+      probeReason='تعذّر تأكيد صيغة الفيديو';
       return VodPlaybackCache.isMediaPrefix(link.url,data);
-    }catch(_){return false;}finally{client.close(force:true);}
+    }catch(_){probeReason='تعذّر الاتصال بسيرفر الفيديو';return false;}finally{client.close(force:true);}
   }
 
   Future<void> _prepare(Map<String,dynamic> row) async {
@@ -127,7 +155,7 @@ class _VodPreparationState extends State<VodPreparation> with WidgetsBindingObse
     final c=Completer<Map<String,dynamic>>();
     pending=c;
     setState(()=>page=source);
-    final result=await c.future.timeout(const Duration(seconds:22),onTimeout:()=>{});
+    final result=await c.future.timeout(const Duration(seconds:22),onTimeout:()=>{'reason':'انتهت مهلة التجهيز'});
     pending=null;
     if(!active)return;
     setState(()=>page=null);
@@ -136,7 +164,8 @@ class _VodPreparationState extends State<VodPreparation> with WidgetsBindingObse
     final url=VodPagePolicy.choose([result['url']]);
     final now=DateTime.now().millisecondsSinceEpoch~/1000;
     final expires=VodPlaybackCache.expiresAt(url,now);
-    if(expires==null){failed++;return;}
+    if(url.isEmpty){_fail(result['reason']?.toString()??'لم يظهر رابط فيديو');return;}
+    if(expires==null){_fail('رابط منتهي أو غير قابل للحفظ');return;}
     final plain=VodPlaybackLink(url,{});
     if(AuthService.isAdmin && VodPlaybackCache.shareable(url) && await _verify(plain) && active){
       try{
@@ -148,11 +177,16 @@ class _VodPreparationState extends State<VodPreparation> with WidgetsBindingObse
     }
     final headers=Map<String,String>.from(result['headers'] as Map? ?? {});
     final link=VodPlaybackLink(url,headers);
-    if(!active||!VodPlaybackCache.canStoreHeaders(headers)||!await _verify(link)||!active){
-      failed++;return;
+    if(!active)return;
+    if(!VodPlaybackCache.canStoreHeaders(headers)){_fail('يتطلب بيانات جلسة خاصة');return;}
+    if(!await _verify(link)){
+      if(probeReason=='رابط غير صالح للفحص'||probeReason.startsWith('ردّ السيرفر HTTP ')|| !await _nativeCheck(link)){
+        _fail(probeReason);return;
+      }
     }
+    if(!active)return;
     await cache.remember(key,link,now);
-    if(await cache.read(key)!=null){local++;}else{failed++;}
+    if(await cache.read(key)!=null){local++;}else{_fail('تعذّر حفظ الرابط على الجهاز');}
   }
 
   Future<void> _run() async {
@@ -163,30 +197,47 @@ class _VodPreparationState extends State<VodPreparation> with WidgetsBindingObse
       if(rows.isEmpty)message='ما في سيرفرات شوف لايف أو ماي سيد قابلة للتجهيز';
       for(final row in rows){
         if(!active)return;
-        try{await _prepare(row);}catch(_){failed++;}
+        try{await _prepare(row);}catch(_){_fail('تعذّرت معالجة السيرفر');}
         if(!active)return;
         setState((){page=null;done++;});
+        if(done==6 && failed==done && rows.length>done && active){
+          final resume=await showDialog<bool>(context:context,builder:(dialog)=>AlertDialog(
+            title:const Text('توقّف الفحص مؤقتاً'),
+            content:Text('ما تجهّز أي رابط بأول 6 محاولات.\n'+
+              reasons.entries.map((e)=>e.key+' ('+e.value.toString()+')').join('\n')),
+            actions:[
+              TextButton(onPressed:()=>Navigator.pop(dialog,false),child:const Text('إيقاف')),
+              FilledButton(onPressed:()=>Navigator.pop(dialog,true),child:const Text('متابعة الفحص')),
+            ]));
+          if(resume!=true){message='توقّف الفحص وتم الاحتفاظ بالجاهز';break;}
+        }
         await Future<void>.delayed(const Duration(milliseconds:350));
       }
     }catch(_){message='تعذّر قراءة قائمة السيرفرات. تأكد من الاتصال وأعد المحاولة';}
     finally{if(mounted)setState((){finished=true;page=null;});}
   }
   @override
-  Widget build(BuildContext context)=>Scaffold(
+  Widget build(BuildContext context){
+    final sourcePage=page;
+    final target=pending;
+    return Scaffold(
     appBar:AppBar(title:const Text('تجهيز السيرفرات')),
     body:Stack(children:[
       if(page!=null) Offstage(child:ShamTVServerResolverPage(
-        key:ValueKey('$done-$page'),url:page!,title:'تجهيز السيرفر',onPrepared:_finish)),
+        key:ValueKey('$done-$page'),url:page!,title:'تجهيز السيرفر',onPrepared:(result){if(page==sourcePage && pending==target) _finish(result);})),
       Center(child:SingleChildScrollView(padding:const EdgeInsets.all(18),
         child:Column(mainAxisSize:MainAxisSize.min,children:[
           Text(message??(finished?'اكتمل الفحص':'جارٍ تجهيز روابط التشغيل')),
           const SizedBox(height:12),
           if(!finished)LinearProgressIndicator(value:rows.isEmpty?null:done/rows.length),
-          Text('$done / ${rows.length}'),
+          Text('تم فحص $done من أصل ${rows.length}'),
           Text('جاهز للجميع $shared  •  على هالجهاز $local  •  بحاجة لجلب $failed'),
+          for(final reason in reasons.entries)
+            Text(reason.key+' ('+reason.value.toString()+')',textAlign:TextAlign.center),
           const SizedBox(height:12),
           FilledButton(onPressed:()=>Navigator.pop(context),
             child:Text(finished?'تم':'إيقاف والاحتفاظ بالجاهز')),
         ]))),
     ]));
+  }
 }
