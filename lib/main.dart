@@ -670,6 +670,8 @@ class _ShamTVAppState extends State<ShamTVApp> with WidgetsBindingObserver {
         GlobalWidgetsLocalizations.delegate,
         GlobalCupertinoLocalizations.delegate,
       ],
+      builder:(context,child)=>NetworkProtectionController.instance.reason.value!=null
+          ? child! : VodAutoHost(child:child!),
       scaffoldMessengerKey: messengerKey,
       debugShowCheckedModeBanner: false,
       title: 'ShamTV',
@@ -4111,6 +4113,11 @@ class _DetailsPageState extends State<DetailsPage> {
   final Set<String> _loadingEpisodeSeasons = {};
   final Map<String, String> _episodeSeasonErrors = {};
 
+  void _warmDetails(){
+    final item=widget.item;
+    final ids={valueOf(item['id']),for(final row in (item['_similarGroupMembers'] as List? ?? []).whereType<Map>()) valueOf(row['id'])}..remove('');
+    VodPreparation.warm(widget.isSeries?'series':'movie',ids.toList());
+  }
   Future<void> _openFocusedAdmin() async {
     if (!AuthService.isAdmin || widget.isChannel) return;
     final members = (widget.item['_similarGroupMembers'] as List? ?? const [])
@@ -4134,12 +4141,18 @@ class _DetailsPageState extends State<DetailsPage> {
         }
       },
     )));
+    if(mounted)_warmDetails();
   }
 
   @override
   void initState() {
     super.initState();
     _loadFavoriteState();
+    if(!widget.isChannel && !widget.isSeries){
+      WidgetsBinding.instance.addPostFrameCallback((_){
+        if(mounted)_warmDetails();
+      });
+    }
     if (widget.isSeries) {
       unawaited(_loadEpisodeImagePreference());
       unawaited(_loadSeasons());
@@ -4332,6 +4345,7 @@ class _DetailsPageState extends State<DetailsPage> {
       }else{rows.addAll(await SupabaseService.getEpisodes(id));}
       final visible = visibleSeasonEpisodes(rows, mergeEqualNumbers: sources.isNotEmpty);
       if(!mounted)return;setState(() { _episodesBySeason[id]=visible; });
+      VodPreparation.warm('episode',visible.map((e)=>valueOf(e['id'])).toList());
     }catch(e){
       if(!mounted)return;setState(() { _episodeSeasonErrors[id]=e.toString(); });
     }finally{if(mounted)setState(() { _loadingEpisodeSeasons.remove(id); });}
@@ -4429,7 +4443,9 @@ class _DetailsPageState extends State<DetailsPage> {
     }
 
     final selectedPlayer = AppTheme.playerOptions['preferredPlayer'] as String;
-    if (selectedPlayer == 'internal') {
+    if (selectedPlayer == 'internal' ||
+        ((contentType=='movie'||contentType=='episode') && servers.isNotEmpty &&
+          VodPagePolicy.isPage(valueOf(servers.first['stream_url'])))) {
       await _startPlayback(
         servers.first['stream_url'].toString(),
         title,
@@ -4938,12 +4954,6 @@ class _DetailsPageState extends State<DetailsPage> {
       child: Scaffold(
         backgroundColor: bg,
         appBar: AppBar(backgroundColor: bg, title: Text(title), actions: [
-          if (!isChannel)
-            IconButton(tooltip:'تجهيز السيرفرات',icon:Icon(Icons.offline_bolt_outlined,color:gold),
-              onPressed:(){
-                final ids={valueOf(item['id']),for(final row in (item['_similarGroupMembers'] as List? ?? []).whereType<Map>()) valueOf(row['id'])}..remove('');
-                VodPreparation.show(context,isSeries?'series':'movie',ids.toList());
-              }),
           if (!isChannel && AuthService.isAdmin)
             IconButton(tooltip: 'إدارة المحتوى', icon: Icon(Icons.settings_outlined, color: gold),
               onPressed: _openFocusedAdmin),
@@ -7233,10 +7243,38 @@ class _ShamTVPlayerPageState extends State<ShamTVPlayerPage> {
     }
   }
 
+  Completer<Map<String,dynamic>>? _pendingPage;
+  Widget? _inlinePage;
+
+  Future<Map<String,dynamic>> _inlineResolve(String page) async {
+    final pending=Completer<Map<String,dynamic>>();
+    final old=_pendingPage;
+    if(old!=null&&!old.isCompleted)old.complete({'failed':true});
+    _pendingPage=pending;
+    setState((){
+      _inlinePage=ShamTVServerResolverPage(key:UniqueKey(),url:page,title:widget.title,
+        onPrepared:(value){
+          if(mounted&&pending==_pendingPage&&!pending.isCompleted){
+            pending.complete(value.containsKey('url')?value:{'failed':true});
+          }
+        });
+    });
+    try{
+      return await pending.future.timeout(const Duration(seconds:22),
+        onTimeout:()=>{'failed':true});
+    }finally{
+      if(mounted&&_pendingPage==pending){
+        setState((){_inlinePage=null;_pendingPage=null;});
+      }
+    }
+  }
+
   Future<String?> _resolveVodPage(String page, int index) async {
     if (!mounted || ModalRoute.of(context)?.isCurrent != true) return null;
-    final result = await Navigator.push<Map<String, dynamic>>(context,
-      MaterialPageRoute(builder: (_) => ShamTVServerResolverPage(url: page, title: widget.title)));
+    final result = VodPagePolicy.isPage(page)
+        ? await _inlineResolve(page)
+        : await Navigator.push<Map<String, dynamic>>(context,
+            MaterialPageRoute(builder: (_) => ShamTVServerResolverPage(url: page, title: widget.title)));
     if (!mounted || result == null) return null;
     if(result['failed']==true) return '';
     final direct = VodPagePolicy.choose([result['url']]);
@@ -9854,6 +9892,9 @@ void _toggleControlsLock() {
 
   @override
   void dispose() {
+    final pending=_pendingPage;
+    _pendingPage=null;
+    if(pending!=null&&!pending.isCompleted)pending.complete({'failed':true});
     AppTheme.revision.removeListener(_onPlayerThemeChanged);
     controlsTimer?.cancel();
     _liveWatchdogTimer?.cancel();
@@ -9880,6 +9921,14 @@ void _toggleControlsLock() {
 
   @override
   Widget build(BuildContext context) {
+    if(widget.contentType=='channel')return _playerBody(context);
+    return Stack(fit:StackFit.expand,children:[
+      _playerBody(context),
+      if(_inlinePage!=null)ExcludeFocus(child:Offstage(child:_inlinePage!)),
+    ]);
+  }
+
+  Widget _playerBody(BuildContext context) {
     final media = MediaQuery.of(context);
     final live = widget.contentType == 'channel';
     final youtube=_youtubeId;
@@ -10681,7 +10730,7 @@ class _ShamTVServerResolverPageState extends State<ShamTVServerResolverPage> {
     // Allow HTML5 players (including providers that rely on MSE) to start
     // playback after the user's tap without requiring a second native gesture.
     final webPlatform = controller.platform;
-    if (widget.onPrepared==null && webPlatform is AndroidWebViewController) {
+    if (webPlatform is AndroidWebViewController) {
       unawaited(webPlatform.setMediaPlaybackRequiresUserGesture(false));
     }
     controller
@@ -10698,19 +10747,19 @@ class _ShamTVServerResolverPageState extends State<ShamTVServerResolverPage> {
           Future<void>.delayed(const Duration(milliseconds: 900), _inspectPage);
         },
         onWebResourceError: (error) {
-          if (error.isForMainFrame == true) _showFallback();
+          if (error.isForMainFrame == true) _showFallback('تعذّر تحميل صفحة السيرفر');
         },
       ))
       ..loadRequest(Uri.parse(widget.url), headers: _safeHeaders());
-    timeoutTimer = Timer(Duration(seconds: internal ? 18 : 90), _showFallback);
+    timeoutTimer = Timer(Duration(seconds: internal ? 18 : 90), ()=>_showFallback('انتهت مهلة انتظار رابط الفيديو'));
   }
 
   Future<void> _inspectPage() async {
-    if (!mounted || checking || ModalRoute.of(context)?.isCurrent != true) return;
+    if (!mounted || checking || (widget.onPrepared==null && ModalRoute.of(context)?.isCurrent != true)) return;
     checking = true;
     try {
       final raw = await controller.runJavaScriptReturningResult(_scanScript);
-      if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
+      if (!mounted || (widget.onPrepared==null && ModalRoute.of(context)?.isCurrent != true)) return;
       dynamic decoded = raw;
       if (decoded is String) {
         decoded = jsonDecode(decoded);
@@ -10767,9 +10816,9 @@ class _ShamTVServerResolverPageState extends State<ShamTVServerResolverPage> {
     }
   }
 
-  void _showFallback() {
+  void _showFallback([String reason='لم يظهر رابط فيديو']) {
     if (!mounted || fallbackVisible) return;
-    if(widget.onPrepared!=null){widget.onPrepared!({});return;}
+    if(widget.onPrepared!=null){timeoutTimer?.cancel();widget.onPrepared!({'reason':reason});return;}
     if(internal) {
       if(ModalRoute.of(context)?.isCurrent==true) {
         timeoutTimer?.cancel();
