@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import '../lib/package_source_links.dart';
+import '../lib/admin_packages_page.dart';
 
 Map<String,dynamic> local(String id,String title,{int? year})=>
   {'id':id,'title':title,if(year!=null)'release_year':year};
@@ -9,6 +10,56 @@ Map<String,dynamic> remote(String title,String slug,{String type='series',int? y
   {'title':title,'page_url':'https://catalogue.example/$type/$slug','media_type':type,if(year!=null)'release_year':year};
 
 void main(){
+
+  test('unmarked local movie links to translated metadata; different year and dub remain separate',(){
+    final rows=[local('m','Example Film',year:2026)];
+    final source=[
+      remote('فلم Example Film 2026 مترجم','sub',type:'movie',year:2026),
+      remote('فيلم Example Film 2026 مدبلج','dub',type:'movie',year:2026),
+      remote('فيلم Example Film 2020 مترجم','remake',type:'movie',year:2020),
+    ];
+    final result=PackageCatalogueUnion.partition(rows,source,'movie');
+    expect(result.matches['m']!.single['page_url'],endsWith('/sub'));
+    expect(result.extra.map((r)=>r['page_url']),containsAll([
+      'https://catalogue.example/movie/dub','https://catalogue.example/movie/remake']));
+    expect(result.extra,hasLength(2));
+    expect(PackageLinkMatcher.match([local('space','The Raja Saab',year:2026)],
+      [remote('فيلم The Rajasaab 2026 مترجم','spelling',type:'movie',year:2026)],'movie')['space'],hasLength(1));
+    expect(PackageLinkMatcher.match([{...rows.single,'category':'دراما، مدبلج'}],
+      [source.first],'movie'),isEmpty);
+    expect(PackageLinkMatcher.match([rows.single,local('duplicate','Example Film',year:2026)],
+      [source.first],'movie'),isEmpty);
+  });
+  test('unmarked local series links translated same season and gains missing seasons',(){
+    final old=[local('s','مسلسل تجريبي الموسم 1',year:2026)];
+    final result=PackageCatalogueUnion.partition(old,[
+      remote('مسلسل تجريبي الموسم 1 مترجم','s1',year:2026),
+      remote('مسلسل تجريبي الموسم 2 مترجم','s2',year:2026),
+      remote('مسلسل تجريبي الموسم 1 مدبلج','dub',year:2026)
+    ],'series');
+    expect(result.matches['s']!.map((r)=>r['season']),containsAll([1,2]));
+    expect(result.extra.single['edition'],'dub');
+  });
+  testWidgets('package title has full width and five action buttons sit below on a narrow phone',(tester)async{
+    await tester.binding.setSurfaceSize(const Size(300,600));
+    addTearDown(()=>tester.binding.setSurfaceSize(null));
+    const name='أفلام هندية';
+    await tester.pumpWidget(MaterialApp(home:Scaffold(body:Directionality(
+      textDirection:TextDirection.rtl,
+      child:AdminPackageCard(name:name,position:1,onOrder:(){},
+        actions:List.generate(5,(i)=>IconButton(tooltip:'action $i',onPressed:(){},icon:const Icon(Icons.edit))),
+      ),
+    ))));
+    expect(tester.takeException(),isNull);
+    final title=find.text(name);
+    expect(tester.getSize(title).width,greaterThan(140));
+    expect(tester.getSize(title).height,lessThan(60));
+    for(var i=0;i<5;i++){
+      expect(tester.getTopLeft(find.byTooltip('action $i')).dy,
+        greaterThan(tester.getBottomLeft(title).dy));
+    }
+  });
+
   test('package matching separates seasons, language versions and unrelated titles',(){
     final rows=[local('sub1','مسلسل الاختبار الموسم الأول مترجم',year:2026),
       local('sub2','مسلسل الاختبار الموسم الثاني مترجم',year:2026),

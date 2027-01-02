@@ -103,16 +103,16 @@ class DirectCatalogueMerge {
     final explicit=(row['edition']??'').toString().toLowerCase();
     if(explicit=='mixed')return 'mixed';
     final page=Uri.tryParse((row['page_url']??row['source_page_url']??'').toString());
-    final text=[row['title']??'',page?.pathSegments.join(' ')??'',explicit].join(' ').toLowerCase();
+    final text=[row['title']??'',row['category']??'',page?.pathSegments.join(' ')??'',explicit].join(' ').toLowerCase();
     final dub=explicit=='dub'||RegExp(r'مدبلج|dubbed|mdblj|(?:^|[- ])dub(?:$|[- ])').hasMatch(text);
     final sub=explicit=='sub'||RegExp(r'مترجم|subbed|subtitled|mtrjm|(?:^|[- ])sub(?:$|[- ])').hasMatch(text);
     return dub&&sub?'mixed':dub?'dub':sub?'sub':'unknown';
   }
   static String normalizedTitle(String raw,String type){
-    var name=raw.toLowerCase();
+    var name=raw.trim().toLowerCase();
     for(var i=0;i<10;i++){name=name.replaceAll('٠١٢٣٤٥٦٧٨٩'[i],i.toString()).replaceAll('۰۱۲۳۴۵۶۷۸۹'[i],i.toString());}
     if(type=='series')name=name.replaceAll(RegExp(r'\s+(?:الحلقة|الموسم|episode|season|s\d+e\d+)\s*.*$',caseSensitive:false),'');
-    name=name.replaceFirst(RegExp(r'^(?:فيلم|مسلسل|movie|series)\s+'),'')
+    name=name.replaceFirst(RegExp(r'^(?:فيلم|فلم|مسلسل|movie|film|series)(?:\s+|\s*[:：-]\s*)'),'')
       .replaceAll(RegExp(r'مدبلج(?:ة)?|مترجم(?:ة)?|dubbed|subbed|subtitled|مشاهدة|كامل|اون لاين|online|1080p|720p|480p',caseSensitive:false),' ')
       .replaceAll(RegExp(r'\b(19\d{2}|20\d{2})\b'),' ')
       .replaceAll(RegExp(r'[أإآ]'),'ا').replaceAll('ى','ي').replaceAll(RegExp(r'[\u064b-\u065f\u0640]'),'')

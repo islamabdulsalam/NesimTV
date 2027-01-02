@@ -28,6 +28,13 @@ class PackageLinkMatcher {
     }
     return actual;
   }
+  // Legacy local titles are stored without a translation marker. Only the
+  // local side may use the catalogue's normal (subtitled) default. Explicit
+  // language markers and a classified package still take precedence.
+  static String localEdition(Map row,String hint){
+    final actual=edition(row,hint);
+    return actual=='unknown'?'sub':actual;
+  }
   static int? season(Map row){
     final explicit=_n(row['linked_season'])??_n(row['season_number']);
     if(explicit!=null&&explicit>0)return explicit;
@@ -48,10 +55,15 @@ class PackageLinkMatcher {
       if(copy[key]!=null)copy[key]=clean(_s(copy[key]));
     }
     if(copy['aliases'] is List)copy['aliases']=(copy['aliases'] as List).whereType<String>().map(clean).toList();
-    return DirectCatalogueMerge.names(copy,type);
+    final normalized=DirectCatalogueMerge.names(copy,type);
+    // Exact compact aliases cover punctuation/spacing variants in Latin
+    // catalogue titles without stripping sequel numbers.
+    return <String>{...normalized,for(final name in normalized)
+      if(RegExp(r'^[a-z0-9 ]+$').hasMatch(name)&&name.replaceAll(' ','').length>=7)
+        name.replaceAll(' ','')};
   }
   static bool compatible(Map a,Map b,String type,String localHint,String remoteHint){
-    final ea=edition(a,localHint),eb=edition(b,remoteHint);
+    final ea=localEdition(a,localHint),eb=edition(b,remoteHint);
     if(ea=='mixed'||eb=='mixed'||ea!=eb||(type=='series'&&ea=='unknown'))return false;
     final ay=DirectCatalogueMerge.year(a),by=DirectCatalogueMerge.year(b);
     if(ay.isNotEmpty&&by.isNotEmpty&&ay!=by)return false;
@@ -80,7 +92,7 @@ class PackageLinkMatcher {
       final ns=names(row,type);
       final siblings=<int>{for(final name in ns)...(own[name]??const <int>{})}..remove(i);
       bool ambiguousLocal(Map other){
-        if(edition(row,localHint)!=edition(other,localHint))return false;
+        if(localEdition(row,localHint)!=localEdition(other,localHint))return false;
         final y=DirectCatalogueMerge.year(row),z=DirectCatalogueMerge.year(other);
         if(y.isNotEmpty&&z.isNotEmpty&&y!=z)return false;
         return type=='movie'||season(row)==season(other);
@@ -96,7 +108,7 @@ class PackageLinkMatcher {
         if(DirectCatalogueMerge.year(other).isEmpty&&siblings.any((k){
           final candidate=local[k];
           final y=DirectCatalogueMerge.year(row),z=DirectCatalogueMerge.year(candidate);
-          return edition(row,localHint)==edition(candidate,localHint)&&y.isNotEmpty&&z.isNotEmpty&&y!=z;
+          return localEdition(row,localHint)==localEdition(candidate,localHint)&&y.isNotEmpty&&z.isNotEmpty&&y!=z;
         }))continue;
         final page=_s(other['page_url']),n=type=='series'?(season(other)??0):0;
         (groups[n]??={})[page]={'page_url':page,'season':n,'edition':edition(other,remoteHint)};
@@ -121,8 +133,8 @@ class PackageLinkMatcher {
 /// Union of verified catalogue metadata. An exact season match remains the
 /// first choice; an additional season can attach to a unique existing work.
 class PackageCatalogueUnion {
-  static bool sameWork(Map a,Map b,String type,{String localHint='auto',String remoteHint='auto'}){
-    final ea=PackageLinkMatcher.edition(a,localHint),eb=PackageLinkMatcher.edition(b,remoteHint);
+  static bool sameWork(Map a,Map b,String type,{String localHint='auto',String remoteHint='auto',bool localRecord=false}){
+    final ea=localRecord?PackageLinkMatcher.localEdition(a,localHint):PackageLinkMatcher.edition(a,localHint),eb=PackageLinkMatcher.edition(b,remoteHint);
     if(ea=='mixed'||eb=='mixed'||ea!=eb||(type=='series'&&ea=='unknown'))return false;
     final ay=DirectCatalogueMerge.year(a),by=DirectCatalogueMerge.year(b);
     if(ay.isNotEmpty&&by.isNotEmpty&&ay!=by)return false;
@@ -165,7 +177,7 @@ class PackageCatalogueUnion {
       if(linked.contains(page))continue;
       final nearby=<int>{for(final n in PackageLinkMatcher.names(row,type))...(index[n]??const <int>{})}
         .map((i)=>local[i]).where((r)=>_s(r['id']).isNotEmpty).toList();
-      final possible=nearby.where((r)=>sameWork(r,row,type,localHint:localHint,remoteHint:remoteHint)).toList();
+      final possible=nearby.where((r)=>sameWork(r,row,type,localHint:localHint,remoteHint:remoteHint,localRecord:true)).toList();
       if(possible.isNotEmpty){
         // An unmatched season belongs to the work only if there is no
         // ambiguity about title, release year or edition. Keep the original
@@ -173,7 +185,7 @@ class PackageCatalogueUnion {
         if(type=='series'&&PackageLinkMatcher.season(row)!=null&&
            possible.every((r)=>PackageLinkMatcher.season(r)!=PackageLinkMatcher.season(row))){
           final edition=PackageLinkMatcher.edition(row,remoteHint);
-          final years=nearby.where((r)=>PackageLinkMatcher.edition(r,localHint)==edition)
+          final years=nearby.where((r)=>PackageLinkMatcher.localEdition(r,localHint)==edition)
             .map(DirectCatalogueMerge.year).where((y)=>y.isNotEmpty).toSet();
           final seasonNumbers=possible.map(PackageLinkMatcher.season).toList();
           final remoteYear=DirectCatalogueMerge.year(row);
@@ -188,7 +200,7 @@ class PackageCatalogueUnion {
         continue;
       }
       final ambiguous=nearby.any((r){
-        final a=PackageLinkMatcher.edition(r,localHint),b=PackageLinkMatcher.edition(row,remoteHint);
+        final a=PackageLinkMatcher.localEdition(r,localHint),b=PackageLinkMatcher.edition(row,remoteHint);
         final ay=DirectCatalogueMerge.year(r),by=DirectCatalogueMerge.year(row);
         return (a==b||a=='unknown'||b=='unknown')&&(ay.isEmpty||by.isEmpty||ay==by);
       });
@@ -220,7 +232,7 @@ class PackageCatalogueUnion {
       final page=_s(row['page_url']);
       if(!seenPages.add(page))continue;
       final candidates=<int>{for(final n in PackageLinkMatcher.names(row,type))...(index[n]??const <int>{})};
-      if(candidates.any((i)=>sameWork(existing[i],row,type)))continue;
+      if(candidates.any((i)=>sameWork(existing[i],row,type,localRecord:true)))continue;
       final possibleYears=<String>{for(final name in PackageLinkMatcher.names(row,type))
         ...(yearsByName['${row['edition']}|$name']??const <String>{})};
       if(type=='series'&&DirectCatalogueMerge.year(row).isEmpty&&possibleYears.length>1)continue;
@@ -256,7 +268,7 @@ class PackageCatalogueUnion {
       for(final name in PackageLinkMatcher.names(row,type)){(index[name]??=[]).add(row);}
     }
     return cards.where((row)=>!PackageLinkMatcher.names(row,type).any((n)=>
-      (index[n]??const <Map<String,dynamic>>[]).any((old)=>sameWork(old,row,type)))).toList();
+      (index[n]??const <Map<String,dynamic>>[]).any((old)=>sameWork(old,row,type,localRecord:true)))).toList();
   }
 
   /// Exact ordinal union. Preserve real database IDs, and give only new
@@ -355,6 +367,7 @@ class PackageSourceLinks {
   /// Refresh the chosen package in the background, at most every six hours
   /// after a successful scan (and not more than once per half hour on failure).
   /// Old v2 links are automatically migrated by a complete metadata scan.
+  static const int matchRevision=2;
   Future<bool> refreshIfDue(String id,String type,String packageName)async{
     final pending=_refreshJobs[id];if(pending!=null)return pending;
     final configs=await categories(id);
@@ -362,7 +375,7 @@ class PackageSourceLinks {
     final now=DateTime.now();
     bool due(Map c){
       final time=DateTime.tryParse(_s(c['scanned_at']));
-      return c['extra'] is! List||time==null||now.difference(time)>const Duration(hours:6);
+      return c['match_revision']!=matchRevision||c['extra'] is! List||time==null||now.difference(time)>const Duration(hours:6);
     }
     if(!configs.any(due))return false;
     final recent=_refreshAttempts[id];
@@ -384,6 +397,7 @@ class PackageSourceLinks {
             cfg['matches']=result.matches;cfg['extra']=result.extra;
             cfg['pages']=result.pages;cfg['cards']=result.cards;
             cfg['scanned_at']=DateTime.now().toIso8601String();
+            cfg['match_revision']=matchRevision;
             changed=true;
           }catch(_){/* Retain the last successful snapshot. */}
         }
@@ -590,7 +604,7 @@ class PackageSourceLinks {
     final result=<Map<String,dynamic>>[],list=ids.toList();
     for(var offset=0;offset<list.length;offset+=80){
       final rows=await AuthService.client.from(type=='movie'?'movies':'series')
-        .select('id,title,release_year,source_page_url').inFilter('id',list.skip(offset).take(80).toList());
+        .select('id,title,release_year,source_page_url,category').inFilter('id',list.skip(offset).take(80).toList());
       result.addAll(rows.map((r)=>Map<String,dynamic>.from(r)));
     }
     return result;

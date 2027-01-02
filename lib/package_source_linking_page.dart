@@ -111,6 +111,7 @@ class _PackageSourceLinkingPageState extends State<PackageSourceLinkingPage>{
           cfg['pages']=result.pages;
           cfg['cards']=result.cards;
           cfg['scanned_at']=DateTime.now().toIso8601String();
+          cfg['match_revision']=PackageSourceLinks.matchRevision;
           if(!await _persist()){configs[i]=old;failed++;}else{completed++;}
         }catch(_){if(active())failed++;}
       }
