@@ -13,6 +13,49 @@ Color get packageBg => AppTheme.background;
 Color get packageGold => AppTheme.primary;
 Color get packagePanel => AppTheme.panel;
 
+
+/// Keep the order and title on their own row. Action buttons use the full
+/// card width, so narrow portrait screens never compress the Arabic title.
+class AdminPackageCard extends StatelessWidget {
+  final String name;
+  final int position;
+  final VoidCallback onOrder;
+  final VoidCallback? onTap;
+  final List<Widget> actions;
+  const AdminPackageCard({super.key,required this.name,required this.position,
+    required this.onOrder,this.onTap,required this.actions});
+
+  @override
+  Widget build(BuildContext context) => Card(
+    color: packagePanel,
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        ListTile(
+          onTap: onTap,
+          contentPadding: const EdgeInsets.symmetric(horizontal: 12),
+          leading: OutlinedButton(
+            onPressed: onOrder,
+            style: OutlinedButton.styleFrom(
+              minimumSize: const Size(44,42),
+              padding: const EdgeInsets.symmetric(horizontal:8),
+            ),
+            child: Text('${position}'),
+          ),
+          title: Text(name, maxLines: 2, overflow: TextOverflow.ellipsis,
+            style: TextStyle(color:AppTheme.text,fontWeight:FontWeight.bold)),
+          subtitle: Text('الترتيب: $position',style:TextStyle(color:AppTheme.secondaryText)),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(8,0,8,6),
+          child: Wrap(alignment:WrapAlignment.start,spacing:2,runSpacing:2,children:actions),
+        ),
+      ],
+    ),
+  );
+}
+
 class AdminPackagesPage extends StatefulWidget {
   final Future<void> Function(String) createChannel;
   final String contentType;
@@ -725,25 +768,13 @@ class _AdminPackagesPageState extends State<AdminPackagesPage> {
                         itemCount: packages.length,
                         itemBuilder: (context, index) {
                           final item = packages[index];
-                          return Card(
-                            color: packagePanel,
-                            child: ListTile(
-                              onTap: widget.contentType == 'channel'
-                                  ? () => _openChannelPackage(item)
-                                  : null,
-                              leading: OutlinedButton(
-                                onPressed: _reorderPackages,
-                                style: OutlinedButton.styleFrom(
-                                  minimumSize: const Size(44, 42),
-                                  padding: const EdgeInsets.symmetric(horizontal: 8),
-                                ),
-                                child: Text('${index + 1}'),
-                              ),
-                              title: Text(item['name']?.toString() ?? 'باقة',
-                                  style: TextStyle(color: AppTheme.text, fontWeight: FontWeight.bold)),
-                              subtitle: Text('الترتيب: ${index + 1}',
-                                  style: TextStyle(color: AppTheme.secondaryText)),
-                              trailing: Wrap(children: [
+                          return AdminPackageCard(
+                            name: item['name']?.toString() ?? 'باقة',
+                            position: index + 1,
+                            onOrder: _reorderPackages,
+                            onTap: widget.contentType == 'channel'
+                                ? () => _openChannelPackage(item) : null,
+                            actions: [
                                 if(widget.contentType!='channel')
                                   IconButton(
                                     tooltip:'ربط مصادر بالمحتوى الموجود',
@@ -772,8 +803,7 @@ class _AdminPackagesPageState extends State<AdminPackagesPage> {
                                     icon: Icon(Icons.edit_outlined, color: packageGold)),
                                 IconButton(onPressed: () => _deletePackage(item),
                                     icon: const Icon(Icons.delete_outline, color: Colors.redAccent)),
-                              ]),
-                            ),
+                            ],
                           );
                         },
                       ),
