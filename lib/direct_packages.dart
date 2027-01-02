@@ -90,6 +90,13 @@ class _DirectSourcesEditorState extends State<_DirectSourcesEditor>{
 }
 
 class DirectCatalogueMerge {
+  /// Presentation only: preserve the raw title, year, edition and identity.
+  static String displayTitle(String raw){
+    final original=raw.trim();
+    final label=original.replaceFirst(
+      RegExp(r'^(?:فيلم|فلم|مسلسل)(?:\s*[:：\-–—|]\s*|\s+)'), '').trim();
+    return label.isEmpty?original:label;
+  }
   static String title(Map<String,dynamic> row,String type) {
     var t=(row['title']??'').toString().trim();
     if(type=='series') {

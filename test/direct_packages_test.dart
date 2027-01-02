@@ -3,6 +3,22 @@ import '../lib/direct_packages.dart';
 import '../lib/stream_source_detector.dart';
 import '../lib/myseed.dart';
 void main(){
+  test('catalogue display strips only a leading type label, preserves the rest',(){
+    expect(DirectCatalogueMerge.displayTitle('فيلم Alpha 2026 مترجم'),'Alpha 2026 مترجم');
+    expect(DirectCatalogueMerge.displayTitle('فلم: 418'),'418');
+    expect(DirectCatalogueMerge.displayTitle('  مسلسل - أشرف تيك الموسم الثاني مدبلج  '),'أشرف تيك الموسم الثاني مدبلج');
+    expect(DirectCatalogueMerge.displayTitle('قصة فيلم قديم'),'قصة فيلم قديم');
+    expect(DirectCatalogueMerge.displayTitle('فيلم'),'فيلم');
+    expect(DirectCatalogueMerge.displayTitle('مسلسلات عربية'),'مسلسلات عربية');
+    final cards=<String,Map<String,dynamic>>{};
+    final original={'title':'فيلم Example 2026 مترجم','page_url':'https://one.example/movie/a','media_type':'movie'};
+    DirectCatalogueMerge.add(cards,original,'movie');
+    DirectCatalogueMerge.add(cards,{'title':'Example 2026 مترجم','page_url':'https://two.example/movie/a','media_type':'movie'},'movie');
+    expect(cards,hasLength(1));
+    expect(DirectCatalogueMerge.displayTitle(cards.values.single['title'] as String),'Example 2026 مترجم');
+    expect(original['title'],'فيلم Example 2026 مترجم');
+    expect(cards.values.single['_directPages'],hasLength(2));
+  });
   test('actual provider names replace S labels and unnamed choices keep numbering',(){
     expect(StreamSourceDetector.namedServer({'name':'S1','provider_name':'StreamTape'},0),'StreamTape');
     expect(StreamSourceDetector.namedServer({'name':'720p - Embed','url':'https://example.org/video/a'},1),'S2');
