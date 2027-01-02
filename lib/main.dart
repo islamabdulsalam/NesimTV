@@ -161,6 +161,16 @@ String valueOf(dynamic value, [String fallback = '']) {
   return value.toString();
 }
 
+// User-facing catalogue labels must not change source metadata or IDs.
+String mediaDisplayTitle(dynamic value,[String fallback='']) =>
+    DirectCatalogueMerge.displayTitle(valueOf(value,fallback));
+
+String watchRecordDisplayTitle(Map<String,dynamic> record,[String fallback='']){
+  final title=valueOf(record['title'],fallback);
+  return record['isChannel']==true||record['contentType']=='channel'
+      ? title : DirectCatalogueMerge.displayTitle(title);
+}
+
 String _serverDisplayName(Map<String, dynamic> server, int index) {
   final name = valueOf(server['server_name']).trim();
   final isGeneric = name.isEmpty ||
@@ -574,7 +584,7 @@ Future<void> openWatchRecord(BuildContext context, Map<String, dynamic> record) 
   final item = Map<String, dynamic>.from(record['item'] is Map ? record['item'] as Map : <String, dynamic>{});
   final type = record['contentType']?.toString() ?? 'movie';
   final id = record['contentId']?.toString() ?? item['id']?.toString() ?? '';
-  final title = record['title']?.toString() ?? 'ShamTV';
+  final title = watchRecordDisplayTitle(record,'ShamTV');
   final progressKey = record['progressKey']?.toString() ?? '$type-$id';
   try {
     final networkPrefs = await SharedPreferences.getInstance();
@@ -1377,7 +1387,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               ),
               child: Center(
                 child: Text(
-                  valueOf(item['title'], appText('بدون عنوان', 'Untitled', 'Başlıksız')),
+                  mediaDisplayTitle(item['title'], appText('بدون عنوان', 'Untitled', 'Başlıksız')),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   textAlign: TextAlign.center,
@@ -1484,7 +1494,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                         Image.network(poster, fit: BoxFit.cover, errorBuilder: (_, __, ___) =>
                           Container(color: panel, child: Icon(Icons.play_circle, color: gold, size: 42))))),
                     const SizedBox(height: 7),
-                    Text(valueOf(record['title'], appText('محتوى', 'Content', 'İçerik')), maxLines: 1, overflow: TextOverflow.ellipsis,
+                    Text(watchRecordDisplayTitle(record, appText('محتوى', 'Content', 'İçerik')), maxLines: 1, overflow: TextOverflow.ellipsis,
                       style: TextStyle(color: homeText, fontWeight: FontWeight.bold)),
                     Text('متابعة من ${formatWatchPosition(record['position'])}', style: TextStyle(color: gold, fontSize: 11)),
                   ]),
@@ -1529,7 +1539,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             final item = items[index];
             final active = index == _featuredIndex;
             final poster = valueOf(item['poster_url']);
-            final title = valueOf(item['title'], appText('محتوى', 'Content', 'İçerik'));
+            final title = mediaDisplayTitle(item['title'], appText('محتوى', 'Content', 'İçerik'));
             final year = valueOf(item['release_year']);
             final rating = valueOf(item['rating']);
             return AnimatedScale(
@@ -1734,7 +1744,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                         itemBuilder: (context, index) {
                           final item = items[index];
                           final imageUrl = valueOf(item['poster_url'], valueOf(item['backdrop_url'], valueOf(item['logo_url'])));
-                          final itemTitle = valueOf(item['title'], valueOf(item['name'], ''));
+                          final itemTitle = mediaDisplayTitle(item['title'], valueOf(item['name'], ''));
                           return ShamRemoteInkWell(
                             onTap: () => openDetails(item, isSeries: isSeries),
                             child: Container(
@@ -2593,7 +2603,7 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
                               borderRadius: const BorderRadius.vertical(bottom: Radius.circular(8)),
                             ),
                             child: Text(
-                              valueOf(item['title'],
+                              mediaDisplayTitle(item['title'],
                                   appText('بدون عنوان', 'Untitled', 'Başlıksız')),
                               maxLines: 2,
                               overflow: TextOverflow.ellipsis,
@@ -2758,7 +2768,7 @@ class _PackageCatalogPageState extends State<PackageCatalogPage> {
     height:42,alignment:Alignment.center,padding:const EdgeInsets.symmetric(horizontal:4),
     decoration:BoxDecoration(color:AppTheme.color('mediaTitleBackground'),
       borderRadius:const BorderRadius.vertical(bottom:Radius.circular(8))),
-    child:Text(valueOf(item['title'],appText('بدون عنوان','Untitled','Başlıksız')),
+    child:Text(mediaDisplayTitle(item['title'],appText('بدون عنوان','Untitled','Başlıksız')),
       maxLines:2,overflow:TextOverflow.ellipsis,textAlign:TextAlign.center,
       style:TextStyle(color:AppTheme.color('mediaTitleText'),fontWeight:FontWeight.bold,
         fontSize:titleFontSize.clamp(9,18).toDouble(),height:1.12)));
@@ -4098,7 +4108,7 @@ class _FavoritesPageState extends State<FavoritesPage> {
             leading: SizedBox(width: 48, height: 64, child: poster.isEmpty ? Icon(Icons.movie, color: gold) :
               ClipRRect(borderRadius: BorderRadius.circular(6), child: Image.network(poster, fit: BoxFit.cover,
                 errorBuilder: (_, __, ___) => Icon(Icons.movie, color: gold)))),
-            title: Text(valueOf(record['title'], appText('محتوى', 'Content', 'İçerik')), style: TextStyle(color: Colors.white)),
+            title: Text(watchRecordDisplayTitle(record, appText('محتوى', 'Content', 'İçerik')), style: TextStyle(color: Colors.white)),
             subtitle: Text(record['isSeries'] == true ? appText('مسلسل', 'Series', 'Dizi') : record['isChannel'] == true ? appText('قناة', 'Channel', 'Kanal') : appText('فيلم', 'Movie', 'Film'),
               style: TextStyle(color: gold)),
             trailing: IconButton(icon: Icon(Icons.favorite, color: gold), tooltip: 'إزالة من المفضلة',
@@ -4144,7 +4154,7 @@ class _WatchHistoryPageState extends State<WatchHistoryPage> {
             leading: SizedBox(width: 48, height: 64, child: poster.isEmpty ? Icon(Icons.play_circle, color: gold) :
               ClipRRect(borderRadius: BorderRadius.circular(6), child: Image.network(poster, fit: BoxFit.cover,
                 errorBuilder: (_, __, ___) => Icon(Icons.play_circle, color: gold)))),
-            title: Text(valueOf(record['title'], appText('محتوى', 'Content', 'İçerik')), style: TextStyle(color: Colors.white)),
+            title: Text(watchRecordDisplayTitle(record, appText('محتوى', 'Content', 'İçerik')), style: TextStyle(color: Colors.white)),
             subtitle: Text('${appText('آخر مشاهدة:', 'Last watched:', 'Son izleme:')} ${formatWatchPosition(record['position'])}', style: TextStyle(color: Colors.white70)),
             trailing: IconButton(icon: Icon(Icons.close, color: Colors.white70),
               onPressed: () async => ShamTVLocalStore.removeHistory(record['contentType'].toString(), record['contentId'].toString())),
@@ -4781,7 +4791,7 @@ class _DetailsPageState extends State<DetailsPage> with WidgetsBindingObserver {
         SimpleDialog(title: const Text('اختيار الجزء أو المسلسل لإدارته'),
           children: members.map((member) => SimpleDialogOption(
             onPressed: () => Navigator.pop(dialogContext,member),
-            child: Text(valueOf(member['title'], 'محتوى')),
+            child: Text(mediaDisplayTitle(member['title'], 'محتوى')),
           )).toList()));
     }
     if (!mounted || selected == null || valueOf(selected['id']).isEmpty) return;
@@ -5636,7 +5646,8 @@ class _DetailsPageState extends State<DetailsPage> with WidgetsBindingObserver {
     final item = widget.item;
     final isSeries = widget.isSeries;
     final isChannel = widget.isChannel;
-    final title = valueOf(item['title'] ?? item['name'], appText('بدون عنوان', 'Untitled', 'Başlıksız'));
+    final rawTitle = valueOf(item['title'] ?? item['name'], appText('بدون عنوان', 'Untitled', 'Başlıksız'));
+    final title = isChannel ? rawTitle : DirectCatalogueMerge.displayTitle(rawTitle);
     final poster = valueOf(item['poster_url'] ?? item['logo_url']);
     final backdrop = valueOf(item['backdrop_url']);
     final director = valueOf(item['director']);
@@ -5814,7 +5825,7 @@ class _DetailsPageState extends State<DetailsPage> with WidgetsBindingObserver {
             ),
             title: Text(valueOf(member['_groupLabel'], isSeriesGroup ? 'موسم' : 'جزء'),
                 style: TextStyle(color: gold, fontWeight: FontWeight.bold)),
-            subtitle: Text(valueOf(member['title']),
+            subtitle: Text(mediaDisplayTitle(member['title']),
                 maxLines: 1, overflow: TextOverflow.ellipsis,
                 style: const TextStyle(color: Colors.white70)),
             trailing: const Icon(Icons.play_circle_outline, color: Colors.white70),
@@ -12373,7 +12384,7 @@ class ShamTVSearch extends SearchDelegate {
                 ),
               ),
               title: Text(
-                valueOf(item['title'], appText('بدون عنوان', 'Untitled', 'Başlıksız')),
+                mediaDisplayTitle(item['title'], appText('بدون عنوان', 'Untitled', 'Başlıksız')),
                 style: TextStyle(color: Colors.white),
               ),
               subtitle: Text(
